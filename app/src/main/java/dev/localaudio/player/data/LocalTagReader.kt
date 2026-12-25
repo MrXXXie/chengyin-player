@@ -24,6 +24,7 @@ data class LocalAudioTags(
     val channels: Int = 0,
     val bitrateKbps: Int = 0,
     val codec: String = "",
+    val lyrics: String = "",
     val hasEmbeddedArt: Boolean = false
 )
 
@@ -197,6 +198,7 @@ object LocalTagReader {
             bitDepth = bits,
             channels = channels,
             codec = codec,
+            lyrics = id3?.lyrics.orEmpty(),
             hasEmbeddedArt = id3?.hasArt ?: false
         )
     }
@@ -290,6 +292,7 @@ object LocalTagReader {
             bitDepth = info?.bitDepth ?: 0,
             channels = info?.channels ?: 0,
             codec = "FLAC",
+            lyrics = tags["LYRICS"] ?: tags["UNSYNCEDLYRICS"].orEmpty(),
             hasEmbeddedArt = hasArt
         )
     }
@@ -428,6 +431,7 @@ object LocalTagReader {
             channels = channels,
             bitrateKbps = bitrateKbps,
             codec = "MP3",
+            lyrics = id3?.lyrics.orEmpty(),
             hasEmbeddedArt = id3?.hasArt ?: false
         )
     }
@@ -441,7 +445,8 @@ object LocalTagReader {
         val trackNumber: Int = 0,
         val discNumber: Int = 0,
         val year: Int = 0,
-        val hasArt: Boolean = false
+        val hasArt: Boolean = false,
+        val lyrics: String = ""
     )
 
     private fun parseId3Tag(data: ByteArray): Id3Data? {
@@ -521,7 +526,7 @@ object LocalTagReader {
         val track = parseIntPrefix(pick(fields, "TRCK", "TRK"))
         val disc = parseIntPrefix(pick(fields, "TPOS", "TPA"))
         val year = parseYear(pick(fields, "TDRC", "TYER", "TYE", "TDAT", "TDA"))
-        return Id3Data(title, artist, album, albumArtist, genre, track, disc, year, hasArt)
+        return Id3Data(title, artist, album, albumArtist, genre, track, disc, year, hasArt, fields["USLT"].orEmpty())
     }
 
     private fun pick(fields: Map<String, String>, vararg ids: String): String? {
@@ -533,6 +538,18 @@ object LocalTagReader {
         if (frame.isEmpty()) return
         if (major == 4 && (formatFlags and 0x08) != 0) return // compressed frames unsupported
         if (major == 3 && (formatFlags and 0x80) != 0) return // compressed
+        if ((id == "USLT" || id == "ULT") && frame.size > 5) {
+            val enc = frame[0].toInt() and 255
+            val width = if (enc in 1..2) 2 else 1
+            var i = 4
+            while (i + width <= frame.size) {
+                if (frame[i].toInt() == 0 && (width == 1 || frame[i + 1].toInt() == 0)) {
+                    fields["USLT"] = decodeId3Text(enc, frame.copyOfRange(i + width, frame.size))
+                    break
+                }
+                i += width
+            }
+        }
         if (!id.startsWith("T")) return
         val enc = frame[0].toInt() and 0xFF
         val text = decodeId3Text(enc, frame.copyOfRange(1, frame.size))

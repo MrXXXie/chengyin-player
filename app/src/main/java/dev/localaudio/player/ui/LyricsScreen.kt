@@ -234,6 +234,7 @@ fun LyricsScreen(
     uri: android.net.Uri?,
     coverFile: String?,
     onSeek: ((Long) -> Unit)?,
+    controls: @Composable () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val synced = remember(enrichment?.lyricsSynced) {
@@ -335,7 +336,7 @@ fun LyricsScreen(
                             Text("暂无歌词", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                "可在播放页点击「在线识别」补全歌词；支持 LRC / 增强逐字 LRC",
+                                "可在播放页点击「校正资料」补全歌词；支持 LRC / 增强逐字 LRC",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary,
                                 textAlign = TextAlign.Center
@@ -413,6 +414,7 @@ fun LyricsScreen(
                         Spacer(Modifier.height(40.dp))
                     }
                 }
+                controls()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

@@ -24,7 +24,10 @@ data class TrackEntity(
     val bitrateKbps: Int = 0,
     val codec: String = "",
     val tagSource: String = "",
-    val titleSource: String = ""
+    val titleSource: String = "",
+    val location: String = "",
+    val folder: String = "",
+    val localLyrics: String = ""
 )
 
 /** True for DSD-family files (DSF/DFF) that must go through DoP / native DSD instead of PCM codecs. */

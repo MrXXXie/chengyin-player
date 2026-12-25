@@ -2,19 +2,20 @@ package dev.localaudio.player.data
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
 /** Online enrichment result for one track. Never modifies the audio file itself. */
+@androidx.room.Entity(tableName = "corrections")
 data class TrackEnrichment(
-    val trackId: Long,
+    @androidx.room.PrimaryKey val trackId: Long,
     val title: String = "",
     val artist: String = "",
     val album: String = "",
@@ -37,11 +38,26 @@ object EnrichmentStore {
 
     private val mutex = Mutex()
     private var loaded = false
+    private lateinit var dao: TrackDao
+    private val scope = kotlinx.coroutines.CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
     private lateinit var file: File
 
     fun init(context: Context) {
         if (loaded) return
+        loaded = true
+        dao = AppDatabase.get(context.applicationContext).trackDao()
         file = File(context.applicationContext.filesDir, "enrichments.json")
+        scope.launch {
+            mutex.withLock {
+                val legacy = readLegacy()
+                val stored = runCatching { dao.corrections() }.getOrDefault(emptyList())
+                _items.value = legacy + stored.associateBy { it.trackId }
+            }
+        }
+    }
+
+    // Keep v1.1.0 data intact. A confirmed Room correction always wins over the legacy JSON.
+    private fun readLegacy(): Map<Long, TrackEnrichment> {
         val map = HashMap<Long, TrackEnrichment>()
         try {
             if (file.exists()) {
@@ -82,68 +98,15 @@ object EnrichmentStore {
             }
             map.clear()
         }
-        _items.value = map
-        loaded = true
+        return map
     }
 
     fun get(trackId: Long): TrackEnrichment? = _items.value[trackId]
 
     suspend fun put(item: TrackEnrichment) {
         mutex.withLock {
-            val map = LinkedHashMap(_items.value)
-            map[item.trackId] = item
-            _items.value = map
-            withContext(Dispatchers.IO) { persist(map) }
-        }
-    }
-
-    suspend fun putAll(items: List<TrackEnrichment>) {
-        if (items.isEmpty()) return
-        mutex.withLock {
-            val map = LinkedHashMap(_items.value)
-            items.forEach { map[it.trackId] = it }
-            _items.value = map
-            withContext(Dispatchers.IO) { persist(map) }
-        }
-    }
-
-    suspend fun clearTrack(trackId: Long) {
-        mutex.withLock {
-            val map = LinkedHashMap(_items.value)
-            map.remove(trackId)
-            _items.value = map
-            withContext(Dispatchers.IO) { persist(map) }
-        }
-    }
-
-    private fun persist(map: Map<Long, TrackEnrichment>) {
-        try {
-            val arr = JSONArray()
-            map.values.forEach { e ->
-                arr.put(
-                    JSONObject()
-                        .put("trackId", e.trackId)
-                        .put("title", e.title)
-                        .put("artist", e.artist)
-                        .put("album", e.album)
-                        .put("coverUrl", e.coverUrl)
-                        .put("coverFile", e.coverFile)
-                        .put("lyricsPlain", e.lyricsPlain)
-                        .put("lyricsSynced", e.lyricsSynced)
-                        .put("lyricsSource", e.lyricsSource)
-                        .put("source", e.source)
-                        .put("confidence", e.confidence)
-                        .put("updatedAt", e.updatedAt)
-                )
-            }
-            file.parentFile?.mkdirs()
-            val tmp = File(file.parentFile, file.name + ".tmp")
-            tmp.writeText(arr.toString(), Charsets.UTF_8)
-            if (!tmp.renameTo(file)) {
-                file.writeText(arr.toString(), Charsets.UTF_8)
-                tmp.delete()
-            }
-        } catch (_: Throwable) {
+            dao.saveCorrection(item)
+            _items.value = _items.value + (item.trackId to item)
         }
     }
 }

@@ -240,6 +240,7 @@ fun rememberArtworkColor(trackId: Long, uri: Uri? = null, coverFile: String? = n
 
 /** Called from Activity.onTrimMemory to release cached artwork promptly under memory pressure. */
 fun trimArtworkCaches(level: Int) {
+    wallpaperCache.evictAll()
     if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_MODERATE) {
         artCache.evictAll()
         bgCache.evictAll()

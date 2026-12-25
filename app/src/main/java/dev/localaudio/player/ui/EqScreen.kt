@@ -131,7 +131,7 @@ fun EqScreen(onDismiss: () -> Unit) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("调音台", style = MaterialTheme.typography.titleLarge, color = TextPrimary, fontWeight = FontWeight.Bold)
                     Text(
-                        "应用内 PEQ / DSP · 耳机库 ${meta?.count ?: library.size} 款 · AutoEq",
+                        "PEQ · AutoEq ${meta?.count ?: library.size} 款",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextTertiary,
                         maxLines = 1,

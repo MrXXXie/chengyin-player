@@ -29,6 +29,10 @@ import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.channels.FileChannel
+import dev.localaudio.player.playback.TrackQueue
+import dev.localaudio.player.playback.PlayMode
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import java.util.zip.CRC32
@@ -98,29 +102,92 @@ object UsbDirectPlayer {
         current?.requestSeek(positionMs)
     }
 
+    // Main-thread queue ownership. Only one worker may hold a DacSession at a time.
+    private val requests = java.util.concurrent.Executors.newSingleThreadExecutor {
+        Thread(it, "UsbDirectPlayback").apply { isDaemon = true }
+    }
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val playlist = MutableStateFlow(TrackQueue<TrackEntity>())
+    val queue = playlist.asStateFlow()
+
     fun stop() {
-        val p = current
+        val old = current
         current = null
-        p?.stop()
+        old?.stop()
+        UsbDirectStore.update {
+            it.copy(active = false, paused = false, message = "已停止 UAC 播放", isError = false)
+        }
     }
 
-    /**
-     * Called when the user taps a library track while UAC mode is enabled.
-     * @return true when the tap was handled by the UAC path (even if it ended with an error state).
-     */
-    fun play(context: Context, track: TrackEntity): Boolean {
-        if (!enabled) return false
+    fun mode(value: PlayMode) { playlist.value = playlist.value.changeMode(value) }
+
+    fun play(context: Context, list: List<TrackEntity>, index: Int) {
+        val item = list.getOrNull(index) ?: return
+        open(context, TrackQueue(list.toList(), mode = queue.value.mode).select(item), false)
+    }
+
+    fun step(context: Context, forward: Boolean) {
+        queue.value.step(forward)?.let { open(context, it, UsbDirectStore.snapshot().paused) }
+    }
+
+    fun select(context: Context, index: Int) {
+        queue.value.items.getOrNull(index)?.let { open(context, queue.value.select(it), false) }
+    }
+
+    fun append(tracks: List<TrackEntity>) {
+        val ids = queue.value.items.mapTo(hashSetOf()) { it.id }
+        val after = queue.value.append(tracks.filter { ids.add(it.id) })
+        if (queue.value.selected == null) after.selected?.let { t ->
+            UsbDirectStore.update { it.copy(trackId=t.id, title=t.title, artist=t.artist,
+                mimeType=t.mimeType,durationMs=t.durationMs,message="已加入队列") }
+        }
+        playlist.value = after
+    }
+
+    fun move(from: Int, to: Int) { playlist.value = queue.value.move(from, to) }
+
+    fun remove(context: Context, index: Int) {
+        val before = queue.value
+        val item = before.items.getOrNull(index) ?: return
+        val after = before.remove(item)
+        if (after.selected == null) {
+            stop()
+            playlist.value = after
+            UsbDirectStore.update { UsbDirectState(enabled = enabled, dacName = it.dacName) }
+        } else if (item == before.selected) {
+            open(context, after, !UsbDirectStore.snapshot().let { it.active && !it.paused })
+        } else playlist.value = after
+    }
+
+    fun toggle(context: Context) {
+        if (UsbDirectStore.snapshot().active) pauseOrResume()
+        else open(context, queue.value, false)
+    }
+
+    private fun open(context: Context, next: TrackQueue<TrackEntity>, paused: Boolean) {
+        if (!enabled) return
+        val track = next.selected ?: return
         val app = context.applicationContext
+        val old = current
+        current = null
+        old?.stop()
+        playlist.value = next
+        UsbDirectStore.update {
+            UsbDirectState(enabled = true, trackId = track.id, title = track.title,
+                artist = track.artist, mimeType = track.mimeType, durationMs = track.durationMs,
+                dsd = track.looksLikeDsd())
+        }
         val dacs = UsbDacManager.listDacs(app)
-        val dac = dacs.firstOrNull { it.deviceName == deviceName } ?: dacs.firstOrNull()
+        val dac = if (deviceName.isBlank()) dacs.firstOrNull()
+            else dacs.firstOrNull { it.deviceName == deviceName }
         if (dac == null) {
             UsbDirectStore.update {
                 it.copy(
-                    active = false, paused = false, message = "未检测到 USB DAC，无法 UAC 直连播放",
+                    active = false, paused = false, message = "未检测到所选 USB DAC，请在输出页重新选择设备",
                     isError = true
                 )
             }
-            return true
+            return
         }
         if (!UsbDac.hasPermission(app, dac)) {
             UsbDirectStore.update {
@@ -130,52 +197,34 @@ object UsbDirectPlayer {
                     isError = true
                 )
             }
-            return true
+            return
         }
-        // Stop any previous UAC playback and wait briefly so the DAC is released before reopening.
-        val old = current
-        current = null
-        old?.stopAndWait(1800)
-        val playback = Playback(app, dac, track)
+        val playback = Playback(app, dac, track, paused)
         current = playback
         UsbDirectStore.update {
             it.copy(
                 enabled = true,
                 active = true,
-                paused = false,
-                trackId = track.id,
-                mimeType = track.mimeType,
-                title = track.title,
-                artist = track.artist,
-                sourceInfo = "",
-                wireInfo = "",
-                positionMs = 0L,
-                durationMs = track.durationMs,
-                bitPerfect = "",
-                pcmCrc32 = "",
-                lossless = false,
-                dsd = false,
-                dsp = false,
-                dspLabel = "",
+                paused = paused,
                 message = "正在打开 USB DAC…",
                 isError = false,
                 dacName = dac.productName
             )
         }
         playback.start()
-        return true
     }
 
     private class Playback(
         private val context: Context,
         private val dac: DacDeviceInfo,
-        private val track: TrackEntity
+        private val track: TrackEntity,
+        initiallyPaused: Boolean
     ) {
         @Volatile
         private var running = true
 
         @Volatile
-        private var paused = false
+        private var paused = initiallyPaused
 
         @Volatile
         private var stopRequested = false
@@ -183,7 +232,7 @@ object UsbDirectPlayer {
         private val lock = ReentrantLock()
         private val cond = lock.newCondition()
 
-        private var worker: Thread? = null
+        private var worker: java.util.concurrent.Future<*>? = null
 
         @Volatile
         private var session: DacSession? = null
@@ -223,10 +272,11 @@ object UsbDirectPlayer {
         private var dspLabel: String = ""
 
         fun start() {
-            worker = Thread({ run() }, "UsbDirectPlayback").apply {
-                isDaemon = true
-                start()
-            }
+            worker = requests.submit { if (running) run() }
+        }
+
+        private fun update(block: (UsbDirectState) -> UsbDirectState) {
+            UsbDirectStore.update { if (current === this) block(it) else it }
         }
 
         fun togglePause() {
@@ -238,7 +288,7 @@ object UsbDirectPlayer {
                 if (paused) out?.pause() else out?.play()
             } catch (_: Throwable) {
             }
-            UsbDirectStore.update {
+            update {
                 it.copy(
                     paused = paused,
                     message = if (paused) "已暂停（DAC 保持锁定）" else "正在以 UAC 直连播放"
@@ -252,19 +302,7 @@ object UsbDirectPlayer {
             running = false
             paused = false
             lock.withLock { cond.signalAll() }
-            try {
-                worker?.interrupt()
-            } catch (_: Throwable) {
-            }
-        }
-
-        fun stopAndWait(timeoutMs: Long) {
-            stop()
-            try {
-                worker?.join(timeoutMs)
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-            }
+            worker?.cancel(true)
         }
 
         fun requestSeek(positionMs: Long) {
@@ -276,7 +314,7 @@ object UsbDirectPlayer {
             val target = ((clamped.toDouble() * rate) / 1000.0).toLong().coerceAtLeast(0L)
             pendingSeekFrame = target
             SpectrumStore.reset()
-            UsbDirectStore.update {
+            update {
                 it.copy(
                     positionMs = clamped,
                     pcmCrc32 = "",
@@ -284,7 +322,7 @@ object UsbDirectPlayer {
                     wireInfo = "",
                     sourceInfo = "",
                     lossless = false,
-                    dsd = false,
+                    dsd = track.looksLikeDsd(),
                     dsp = false,
                     dspLabel = "",
                     message = if (paused) "正在跳转…（保持暂停）" else "正在跳转…"
@@ -335,19 +373,18 @@ object UsbDirectPlayer {
             } else {
                 ""
             }
-            UsbDirectStore.update { st ->
+            update { st ->
                 st.copy(
                     active = running || st.active,
                     paused = paused,
                     positionMs = if (fmt != null) posMs.coerceIn(0L, if (track.durationMs > 0) track.durationMs else posMs) else st.positionMs,
                     wireInfo = wireInfo.ifBlank { st.wireInfo },
-                    bitPerfect = bp ?: st.bitPerfect
-                    ,
+                    bitPerfect = bp ?: st.bitPerfect,
                     pcmCrc32 = crcHex.ifBlank { st.pcmCrc32 },
-                    lossless = losslessChain || st.lossless,
-                    dsd = dsdChain || st.dsd,
-                    dsp = dspChain || st.dsp,
-                    dspLabel = if (dspLabel.isNotBlank()) dspLabel else st.dspLabel
+                    lossless = losslessChain,
+                    dsd = dsdChain,
+                    dsp = dspChain,
+                    dspLabel = dspLabel
                 )
             }
         }
@@ -393,7 +430,7 @@ object UsbDirectPlayer {
                         "-> wire=${fmt.sampleRate}Hz/${fmt.channels}ch/${fmt.validBits}bit subslot=${fmt.subslotBytes}B " +
                         "enc=${fmt.encoding} if=${fmt.interfaceNumber}/alt=${fmt.altSetting} rateDiffers=${fmt.rateDiffersFromRequest}"
                 )
-                if (fmt.rateDiffersFromRequest) {
+                if (fmt.rateDiffersFromRequest || fmt.sampleRate != dsdRate / 16) {
                     throw IllegalStateException(
                         "DAC 不支持 DoP 载波 ${dsdRate / 16}Hz（协商为 ${fmt.sampleRate}Hz），已拒绝重采样"
                     )
@@ -401,7 +438,7 @@ object UsbDirectPlayer {
                 if (fmt.encoding != StreamEncoding.DOP) {
                     throw IllegalStateException("DAC 未协商为 DoP 线格式（${fmt.encoding}），已拒绝 PCM 近似")
                 }
-                if (fmt.channels != ch || fmt.validBits != 24 || (fmt.subslotBytes != 3 && fmt.subslotBytes != 4)) {
+                if (fmt.channels != ch || fmt.bytesPerFrame != ch * fmt.subslotBytes || fmt.validBits != 24 || (fmt.subslotBytes != 3 && fmt.subslotBytes != 4)) {
                     throw IllegalStateException(
                         "DoP 线格式异常：channels=${fmt.channels} validBits=${fmt.validBits} subslot=${fmt.subslotBytes}"
                     )
@@ -423,13 +460,13 @@ object UsbDirectPlayer {
                 val dspBypass = DspStore.state.value.enabled
                 val desc = "${src.description} · 输出 ${fmt.sampleRate}Hz/${fmt.channels}ch/24bit DoP" +
                     if (dspBypass) " · EQ/DSP 自动旁路（DSD 保持无损）" else ""
-                UsbDirectStore.update { it.copy(sourceInfo = desc, dsd = true, lossless = true, dsp = false, dspLabel = "") }
+                update { it.copy(sourceInfo = desc, dsd = true, lossless = true, dsp = false, dspLabel = "") }
                 val durMs = if (track.durationMs > 0) track.durationMs else (src.totalByteFrames * 8000L / dsdRate)
                 crc.reset()
                 crcHex = ""
-                UsbDirectStore.update { it.copy(pcmCrc32 = "", durationMs = durMs) }
+                update { it.copy(pcmCrc32 = "", durationMs = durMs) }
                 publish(force = true)
-                UsbDirectStore.update {
+                update {
                     it.copy(message = if (paused) "已暂停（DAC 保持锁定）" else "正在以 USB DAC 直连播放")
                 }
 
@@ -492,16 +529,12 @@ object UsbDirectPlayer {
                     crcHex = "%08X".format(crc.value)
                     Log.i(TAG, "DoP EOF at t=${System.currentTimeMillis() - t0}ms startFrame=$startFrame written=$totalBytesWritten dsdBytes, draining")
                     dop.drain()
-                    val deadline = System.currentTimeMillis() + 4000
-                    while (running && !dop.isDrained && System.currentTimeMillis() < deadline) {
-                        Thread.sleep(20)
-                        publish()
-                    }
+                    if (!awaitDrain(dop, 4000L)) return false
                     publish(force = true)
                     if (running) {
                         crcHex = "%08X".format(crc.value)
                         Log.i(TAG, "DoP done at t=${System.currentTimeMillis() - t0}ms drained=${dop.isDrained} bp=${dop.bitPerfect.value}")
-                        UsbDirectStore.update { it.copy(message = "播放完成", isError = false) }
+                        update { it.copy(message = "播放完成", isError = false) }
                         return true
                     }
                 }
@@ -512,7 +545,24 @@ object UsbDirectPlayer {
         }
 
 
+        private fun awaitDrain(stream: PcmOutput, timeoutMs: Long): Boolean {
+            var deadline = android.os.SystemClock.elapsedRealtime() + timeoutMs
+            while (running && pendingSeekFrame < 0) {
+                if (paused) {
+                    waitWhilePaused()
+                    deadline = android.os.SystemClock.elapsedRealtime() + timeoutMs
+                    continue
+                }
+                if (stream.isDrained) return true
+                check(android.os.SystemClock.elapsedRealtime() < deadline) { "DAC 排空超时，已停止自动切歌" }
+                Thread.sleep(20)
+                publish()
+            }
+            return false
+        }
+
         private fun run() {
+            var ended = false
             try {
                 var startFrame = 0L
                 while (running) {
@@ -521,18 +571,19 @@ object UsbDirectPlayer {
                         pendingSeekFrame = -1L
                         startFrame = pending
                     }
-                    val completed = playSegment(startFrame)
-                    if (completed || !running) break
+                    ended = playSegment(startFrame)
+                    if (ended || !running) break
                     if (pendingSeekFrame < 0) break
                 }
             } catch (t: Throwable) {
+                ended = false
                 if (!stopRequested) {
                     val msg = if (t is DacException) {
                         "DAC 错误 ${t.code}: ${t.message}"
                     } else {
                         "${t.javaClass.simpleName}: ${t.message}"
                     }
-                    UsbDirectStore.update {
+                    update {
                         it.copy(
                             active = false,
                             paused = false,
@@ -549,13 +600,23 @@ object UsbDirectPlayer {
                 running = false
                 if (crc.value != 0L) crcHex = "%08X".format(crc.value)
                 SpectrumStore.reset()
-                UsbDirectStore.update {
+                update {
                     it.copy(
                         active = false,
                         paused = false,
                         pcmCrc32 = crcHex.ifBlank { it.pcmCrc32 },
                         message = if (stopRequested && !it.isError) "已停止 UAC 播放" else it.message
                     )
+                }
+                main.post {
+                    if (current === this) {
+                        current = null
+                        if (ended && !stopRequested && enabled) {
+                            queue.value.step(forward = true, automatic = true)?.let {
+                                open(context, it, false)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -598,7 +659,7 @@ object UsbDirectPlayer {
                 }
                 // Only integer WAV PCM and dr_flac FLAC are exact bit-preserving chains.
                 // WAV float32 is converted to int32 and is labeled as a conversion (not "位深保持").
-                losslessChain = track.codec == "WAV PCM" || track.codec == "FLAC"
+                losslessChain = src is FlacPcmSource || (src is WavPcmSource && !src.rawIsFloat)
                 val dspSnapshot = DspStore.state.value.takeIf { it.enabled && it.bands.isNotEmpty() && !it.isFlat }
                 if (dspSnapshot != null) {
                     // App-side PEQ works even though Android AudioEffects cannot attach to the
@@ -618,7 +679,7 @@ object UsbDirectPlayer {
                         "-> wire=${fmt.sampleRate}Hz/${fmt.channels}ch/${fmt.validBits}bit subslot=${fmt.subslotBytes} " +
                         "enc=${fmt.encoding} if=${fmt.interfaceNumber}/alt=${fmt.altSetting} rateDiffers=${fmt.rateDiffersFromRequest}"
                 )
-                if (fmt.rateDiffersFromRequest) {
+                if (fmt.rateDiffersFromRequest || fmt.sampleRate != src.sampleRate) {
                     throw IllegalStateException(
                         "DAC 不支持 ${src.sampleRate}Hz（协商为 ${fmt.sampleRate}Hz），已拒绝重采样"
                     )
@@ -655,14 +716,14 @@ object UsbDirectPlayer {
                 val needsConvert = !intMatches
                 val desc = "${src.description} · 输出 ${src.sampleRate}Hz/${src.channels}ch/${src.bits}bit" +
                     if (dspSnapshot != null) " · DSP:${dspSnapshot.label}（非源码位精确）" else ""
-                UsbDirectStore.update {
+                update {
                     it.copy(sourceInfo = desc, dsp = dspSnapshot != null, dspLabel = dspSnapshot?.label.orEmpty())
                 }
                 crc.reset()
                 crcHex = ""
-                UsbDirectStore.update { it.copy(pcmCrc32 = "") }
+                update { it.copy(pcmCrc32 = "") }
                 publish(force = true)
-                UsbDirectStore.update {
+                update {
                     it.copy(message = if (paused) "已暂停（DAC 保持锁定）" else "正在以 UAC 直连播放")
                 }
 
@@ -770,16 +831,12 @@ object UsbDirectPlayer {
                     crcHex = "%08X".format(crc.value)
                     Log.i(TAG, "EOF at t=${System.currentTimeMillis() - t0}ms startFrame=$startFrame written=$totalBytesWritten, draining")
                     stream.drain()
-                    val deadline = System.currentTimeMillis() + 3000
-                    while (running && !stream.isDrained && System.currentTimeMillis() < deadline) {
-                        Thread.sleep(20)
-                        publish()
-                    }
+                    if (!awaitDrain(stream, 3000L)) return false
                     publish(force = true)
                     if (running) {
                         crcHex = "%08X".format(crc.value)
                         Log.i(TAG, "done at t=${System.currentTimeMillis() - t0}ms drained=${stream.isDrained} bp=${stream.bitPerfect.value}")
-                        UsbDirectStore.update { it.copy(message = "播放完成", isError = false) }
+                        update { it.copy(message = "播放完成", isError = false) }
                         return true
                     }
                 }

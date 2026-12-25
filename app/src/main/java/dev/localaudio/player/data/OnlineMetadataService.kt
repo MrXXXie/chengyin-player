@@ -17,7 +17,6 @@ import kotlin.math.abs
 
 /**
  * Key-less online enrichment using services reachable from mainland China networks:
- *  - NetEase Cloud Music public web API (search / detail / lyric) — strong CJK coverage
  *  - iTunes Search API (song metadata + 600x600 artwork) — fallback / international
  *  - LRCLIB open lyrics API (synced + plain, custom User-Agent) — fallback lyrics
  * Deezer is intentionally not used: it times out on the target phone.
@@ -33,7 +32,6 @@ class OnlineMetadataService(private val context: Context) {
         val durationMs: Long,
         val coverUrl: String = "",
         val source: String = "",
-        val songId: Long = 0L,
         val confidence: Int = 0
     )
 
@@ -46,30 +44,18 @@ class OnlineMetadataService(private val context: Context) {
 
     suspend fun enrich(track: TrackEntity): TrackEnrichment = withContext(Dispatchers.IO) {
         val existing = EnrichmentStore.get(track.id)
-        val baseTitle = track.title.trim().takeIf { it.isNotBlank() && it != "未知曲目" }
-            ?: LocalTagReader.cleanFilename(track.displayName)
+        val baseTitle = track.title.trim()
+        require(baseTitle.isNotEmpty() && baseTitle != "未知曲目")
         val artistHint = track.artist.trim()
         val query = listOf(baseTitle, artistHint).filter { it.isNotBlank() }.joinToString(" ")
 
-        var meta: Candidate? = null
-        try {
-            meta = searchNetease(query, baseTitle, artistHint, track.durationMs)
-        } catch (t: Throwable) {
-            Log.w(TAG, "netease enrich failed: ${t.message}")
-        }
-        if (meta == null) {
-            try {
-                meta = searchItunes(query, baseTitle, artistHint, track.durationMs)
-            } catch (t: Throwable) {
-                Log.w(TAG, "itunes enrich failed: ${t.message}")
-            }
-        }
+        val meta = runCatching { searchItunes(query, baseTitle, artistHint, track.durationMs) }.getOrNull()
 
         var title = existing?.title.orEmpty()
         var artist = existing?.artist.orEmpty()
         var album = existing?.album.orEmpty()
-        var source = existing?.source.orEmpty()
-        var confidence = existing?.confidence ?: 0
+        var source = ""
+        var confidence = 0
         var coverUrl = existing?.coverUrl.orEmpty()
         val existingLyrics = existing?.let { ex ->
             if (ex.lyricsPlain.isNotBlank() || ex.lyricsSynced.isNotBlank()) {
@@ -78,7 +64,6 @@ class OnlineMetadataService(private val context: Context) {
                 null
             }
         }
-        var lyricsFromMeta: LyricsResult? = null
         var metaAccepted = false
 
         if (meta != null) {
@@ -96,20 +81,6 @@ class OnlineMetadataService(private val context: Context) {
                 source = meta.source
                 confidence = meta.confidence
                 normalizeCoverUrl(meta.coverUrl).takeIf { it.isNotBlank() }?.let { coverUrl = it }
-                if (meta.source == "网易云音乐" && meta.songId != 0L) {
-                    try {
-                        val lrc = fetchNeteaseLyrics(meta.songId)
-                        if (lrc.isNotBlank()) {
-                            lyricsFromMeta = LyricsResult(
-                                plain = lrcToPlain(lrc),
-                                synced = lrc,
-                                source = "网易云音乐"
-                            )
-                        }
-                    } catch (t: Throwable) {
-                        Log.w(TAG, "netease lyric failed: ${t.message}")
-                    }
-                }
             }
         }
 
@@ -117,27 +88,7 @@ class OnlineMetadataService(private val context: Context) {
         if (artist.isBlank()) artist = track.artist
         if (album.isBlank()) album = track.album
 
-        // If NetEase matched but gave no cover, try iTunes for artwork only.
         coverUrl = normalizeCoverUrl(coverUrl)
-        if (coverUrl.isBlank() || !isValidImageUrl(coverUrl)) {
-            try {
-                val coverCandidate = searchItunes(
-                    listOf(title, artist).filter { it.isNotBlank() }.joinToString(" "),
-                    title.ifBlank { baseTitle },
-                    artist.ifBlank { artistHint },
-                    track.durationMs
-                )
-                if (coverCandidate != null && coverCandidate.coverUrl.isNotBlank()) {
-                    coverUrl = normalizeCoverUrl(coverCandidate.coverUrl)
-                    if (source.isBlank()) {
-                        source = coverCandidate.source
-                        confidence = maxOf(confidence, coverCandidate.confidence)
-                    }
-                }
-            } catch (_: Throwable) {
-            }
-        }
-
         var coverFile = existing?.coverFile?.takeIf { it.isNotBlank() && File(it).exists() }.orEmpty()
         val reuseExistingCover = existing == null || meta == null || !metaAccepted || coverUrl.isBlank() ||
             existing.coverUrl == coverUrl
@@ -151,7 +102,7 @@ class OnlineMetadataService(private val context: Context) {
 
         val metadataChanged = metaAccepted &&
             (title != existing?.title || artist != existing?.artist || album != existing?.album)
-        var lyrics = lyricsFromMeta ?: if (!metadataChanged) existingLyrics else null
+        var lyrics = if (!metadataChanged) existingLyrics else null
         val canTryLrclib = metaAccepted || (track.titleSource == "embedded" && track.artist.isNotBlank())
         if ((lyrics == null || !lyrics.hasContent()) && canTryLrclib) {
             lyrics = try {
@@ -181,7 +132,7 @@ class OnlineMetadataService(private val context: Context) {
             confidence = confidence,
             updatedAt = System.currentTimeMillis()
         )
-        EnrichmentStore.put(result)
+
         Log.i(
             TAG,
             "enrich track=${track.id} score=$confidence source=$source cover=${coverFile.isNotBlank()} " +
@@ -191,90 +142,6 @@ class OnlineMetadataService(private val context: Context) {
     }
 
     private fun LyricsResult.hasContent(): Boolean = plain.isNotBlank() || synced.isNotBlank()
-
-    // ---------------------------------------------------------------------------------------
-    // NetEase Cloud Music
-    // ---------------------------------------------------------------------------------------
-
-    private fun searchNetease(query: String, baseTitle: String, artistHint: String, durationMs: Long): Candidate? {
-        val url = "https://music.163.com/api/search/get/web?s=${enc(query)}&type=1&offset=0&limit=6"
-        val body = httpGet(
-            url,
-            mapOf(
-                "User-Agent" to MOBILE_UA,
-                "Referer" to "https://music.163.com/",
-                "Accept" to "application/json"
-            ),
-            7000
-        ) ?: return null
-        val json = JSONObject(body)
-        val songs = json.optJSONObject("result")?.optJSONArray("songs") ?: return null
-        var best: Candidate? = null
-        for (i in 0 until songs.length()) {
-            val s = songs.optJSONObject(i) ?: continue
-            val name = s.str("name")
-            val artists = s.optJSONArray("artists")
-            val artistNames = ArrayList<String>()
-            if (artists != null) {
-                for (j in 0 until artists.length()) {
-                    artists.optJSONObject(j)?.str("name")?.takeIf { it.isNotBlank() }?.let { artistNames.add(it) }
-                }
-            }
-            val albumObj = s.optJSONObject("album")
-            val albumName = albumObj?.str("name").orEmpty()
-            val dur = s.optLong("duration")
-            val score = score(baseTitle, artistHint, durationMs, name, artistNames.joinToString("/"), dur)
-            if (score < 58) continue
-            val id = s.optLong("id")
-            if (id == 0L) continue
-            val cand = Candidate(
-                title = name,
-                artist = artistNames.joinToString("/"),
-                album = albumName,
-                durationMs = dur,
-                source = "网易云音乐",
-                songId = id,
-                confidence = score
-            )
-            if (best == null || cand.confidence > best!!.confidence) best = cand
-        }
-        val chosen = best ?: return null
-        // Song detail supplies the album artwork URL (search response only has picId).
-        try {
-            val detailUrl = "https://music.163.com/api/song/detail/?id=${chosen.songId}&ids=%5B${chosen.songId}%5D"
-            val detail = httpGet(
-                detailUrl,
-                mapOf("User-Agent" to MOBILE_UA, "Referer" to "https://music.163.com/", "Accept" to "application/json"),
-                7000
-            )
-            if (detail != null) {
-                val song = JSONObject(detail).optJSONArray("songs")?.optJSONObject(0)
-                val album = song?.optJSONObject("album")
-                val picUrl = album?.str("picUrl").orEmpty()
-                val albumName = album?.str("name").orEmpty()
-                if (picUrl.startsWith("http")) {
-                    return chosen.copy(coverUrl = picUrl, album = albumName.ifBlank { chosen.album })
-                }
-                if (albumName.isNotBlank()) return chosen.copy(album = albumName)
-            }
-        } catch (_: Throwable) {
-        }
-        return chosen
-    }
-
-    private fun fetchNeteaseLyrics(songId: Long): String {
-        val url = "https://music.163.com/api/song/lyric?id=$songId&lv=1&kv=1&tv=-1"
-        val body = httpGet(
-            url,
-            mapOf("User-Agent" to MOBILE_UA, "Referer" to "https://music.163.com/", "Accept" to "application/json"),
-            7000
-        ) ?: return ""
-        return try {
-            JSONObject(body).optJSONObject("lrc")?.str("lyric").orEmpty()
-        } catch (_: Throwable) {
-            ""
-        }
-    }
 
     // ---------------------------------------------------------------------------------------
     // iTunes Search API
@@ -306,7 +173,7 @@ class OnlineMetadataService(private val context: Context) {
                 if (score < 58) continue
                 val art100 = o.str("artworkUrl100")
                 val cover = if (art100.isNotBlank()) art100.replace("100x100bb", "600x600bb") else ""
-                val cand = Candidate(name, artist, album, dur, cover, "iTunes", 0, score)
+                val cand = Candidate(name, artist, album, dur, cover, "iTunes", score)
                 if (best == null || cand.confidence > best!!.confidence) best = cand
             }
             if (best != null && best!!.confidence >= 78) break
@@ -321,7 +188,7 @@ class OnlineMetadataService(private val context: Context) {
     private fun fetchLrclib(title: String, artist: String, album: String, durationMs: Long): LyricsResult? {
         val durSec = if (durationMs > 0) (durationMs / 1000).toInt() else 0
         val headers = mapOf(
-                "User-Agent" to "Chengyin/1.1.0 (Android; dev.localaudio.player)",
+                "User-Agent" to "Chengyin/1.2.0 (Android; dev.localaudio.player)",
             "Accept" to "application/json"
         )
         // 1) Exact signature lookup when we have enough information.
@@ -423,8 +290,8 @@ class OnlineMetadataService(private val context: Context) {
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
                 if (opts.outWidth < 64 || opts.outHeight < 64) return ""
                 val dir = File(app.filesDir, "covers").apply { mkdirs() }
-                val dest = File(dir, "cover_$trackId.jpg")
-                val tmp = File(dir, "cover_$trackId.tmp")
+                val dest = File(dir, "cover_${trackId}_${url.hashCode()}.jpg")
+                val tmp = File(dir, "cover_${trackId}_${url.hashCode()}.tmp")
                 tmp.writeBytes(bytes)
                 if (!tmp.renameTo(dest)) {
                     dest.writeBytes(bytes)
@@ -560,7 +427,7 @@ class OnlineMetadataService(private val context: Context) {
             connectTimeout = timeoutMs
             readTimeout = timeoutMs + 3000
             instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "Chengyin/1.1.0 (Android; dev.localaudio.player)")
+            setRequestProperty("User-Agent", "Chengyin/1.2.0 (Android; dev.localaudio.player)")
             setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
             headers.forEach { (k, v) -> setRequestProperty(k, v) }
         }
@@ -591,7 +458,7 @@ class OnlineMetadataService(private val context: Context) {
     companion object {
         private const val TAG = "OnlineMetadata"
         private const val MOBILE_UA =
-            "Chengyin/1.1.0 (Android; dev.localaudio.player) Mozilla/5.0 (Linux; Android 14; Mobile) " +
+            "Chengyin/1.2.0 (Android; dev.localaudio.player) Mozilla/5.0 (Linux; Android 14; Mobile) " +
                 "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
     }
 }

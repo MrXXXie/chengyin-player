@@ -7,7 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [TrackEntity::class], version = 2, exportSchema = false)
+@Database(entities = [TrackEntity::class, TrackEnrichment::class], version = 4, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun trackDao(): TrackDao
 
@@ -21,8 +21,27 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "localaudio.db"
-                ).addMigrations(MIGRATION_1_2).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { INSTANCE = it }
             }
+
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""CREATE TABLE IF NOT EXISTS corrections (
+                    trackId INTEGER NOT NULL PRIMARY KEY, title TEXT NOT NULL,
+                    artist TEXT NOT NULL, album TEXT NOT NULL, coverUrl TEXT NOT NULL,
+                    coverFile TEXT NOT NULL, lyricsPlain TEXT NOT NULL, lyricsSynced TEXT NOT NULL,
+                    lyricsSource TEXT NOT NULL, source TEXT NOT NULL, confidence INTEGER NOT NULL,
+                    updatedAt INTEGER NOT NULL)""")
+            }
+        }
+
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                for (column in listOf("location", "folder", "localLyrics")) {
+                    db.execSQL("ALTER TABLE tracks ADD COLUMN $column TEXT NOT NULL DEFAULT ''")
+                }
+            }
+        }
 
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {

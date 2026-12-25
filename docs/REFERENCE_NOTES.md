@@ -37,3 +37,12 @@
 | 封面/内存优化（分级解码、字节 LRU、onTrimMemory、prepareToDraw） | 已实现；未做内存占用对比测量 |
 | Olbyine 同格式切歌不重开流 / 错误原地重启 | 仅调研（AGPL 不复制、需 UAC 队列/会话架构，未实现） |
 | Twilight 的 SACD ISO / DST / 插件系统 / VST3 | 仅调研，未实现 |
+
+## v1.2.0 参考补充
+
+以下按仓库公开许可标识记录。仅研究交互与机制，未导入第三方代码、字体、素材、音频或曲库。项目仍为 GPL-3.0-only，保留 usbdac 对应源码、AutoEq MIT 和第三方声明。
+
+- [Auxio](https://github.com/OxygenCobalt/Auxio)、[Gramophone](https://github.com/FoedusProgramme/Gramophone)、[Phonograph Plus](https://github.com/chr56/Phonograph_Plus)、[Strawberry](https://github.com/strawberrymusicplayer/strawberry) 均标示 GPL-3.0，参考目录、专辑艺人、标签、队列和搜索。
+- [Metadator](https://github.com/BobbyESP/Metadator) 与 [Olbyine](https://github.com/Huliang2597/olbyine-music) 标示 AGPL-3.0，仅参考候选核对、封面展开和控制布局。[Twilight Echo](https://github.com/Px-asen/Twilight_Echo) 标示 Apache-2.0，参考专业参数分层。
+- [Android 共享媒体](https://developer.android.com/training/data-storage/shared/media) 与 [SAF](https://developer.android.com/training/data-storage/shared/documents-files) 用于两种授权范围。未使用全盘访问权限。
+- 手机端查询沿用 iTunes 和 [LRCLIB](https://lrclib.net/docs)，主动确认后才保存资料。第三方封面、歌词不随仓库发布。可选服务使用 [MusicBrainz](https://musicbrainz.org/doc/MusicBrainz_API) 文字搜索，未部署。未使用 [CAA](https://musicbrainz.org/doc/Cover_Art_Archive/API) 素材或 [AcoustID](https://acoustid.org/webservice) 指纹。正式外部使用前需再核对服务条款、提供者许可和封面授权。

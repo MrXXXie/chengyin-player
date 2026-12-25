@@ -12,18 +12,29 @@ interface TrackDao {
     @Query("SELECT * FROM tracks ORDER BY title COLLATE NOCASE ASC")
     fun observeAll(): Flow<List<TrackEntity>>
 
+    @Query("SELECT * FROM corrections")
+    suspend fun corrections(): List<TrackEnrichment>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveCorrection(item: TrackEnrichment)
+
     @Query("SELECT COUNT(*) FROM tracks")
     suspend fun count(): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(items: List<TrackEntity>)
 
-    @Query("DELETE FROM tracks")
-    suspend fun clear()
+    @Query("SELECT * FROM tracks")
+    suspend fun snapshot(): List<TrackEntity>
+
+    @Query("DELETE FROM tracks WHERE id IN (:ids)")
+    suspend fun forget(ids: List<Long>)
 
     @Transaction
     suspend fun replaceAll(items: List<TrackEntity>) {
-        clear()
-        upsertAll(items)
+        val previous = snapshot().associateBy { it.id }
+        val ids = items.mapTo(hashSetOf()) { it.id }
+        (previous.keys - ids).chunked(400).forEach { forget(it) }
+        items.filter { previous[it.id] != it }.chunked(128).forEach { upsertAll(it) }
     }
 }

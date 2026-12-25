@@ -8,24 +8,32 @@
 
 澄音（Chengyin）是一款面向本地曲库与 USB DAC 直连播放的 Android 高保真播放器。它的核心目标不是“能放”，而是：**在 USB DAC 直连档，把无损文件按源采样率与位深逐位送到外置 DAC；DSD 不转 PCM，直接以 DoP 封装送给 DAC；做不到无损的路径直接拒绝，而不是悄悄重采样/降位深。** 同时保留一个兼容性良好的系统混音档（Media3/ExoPlayer），并在界面上把二者清楚分开。
 
-> 当前版本：`1.1.0`（versionCode 9），包名 `dev.localaudio.player`，minSdk 34 / targetSdk 36 / arm64-v8a。
+> 本地候选版本：`1.2.0`（versionCode 10，尚未公开发布），包名 `dev.localaudio.player`，minSdk 34 / targetSdk 36 / arm64-v8a。
 > 官方 APK 见 [GitHub Releases](https://github.com/MrXXXie/chengyin-player/releases/latest)；仓库只含源码，不含 APK、签名密钥或任何个人数据。
 
 ## 下载安装
 
-- **最新正式版**：[下载 `澄音-v1.1.0-release.apk`](https://github.com/MrXXXie/chengyin-player/releases/latest)（Release 资产名 `chengyin-v1.1.0-release.apk`；Android 14+，arm64-v8a，62,195,833 B）
+- **上一公开版**：[下载 `澄音-v1.1.0-release.apk`](https://github.com/MrXXXie/chengyin-player/releases/tag/v1.1.0)（Release 资产名 `chengyin-v1.1.0-release.apk`；Android 14+，arm64-v8a，62,195,833 B）
 - SHA-256：`62263829590620E61AA9BDD0E444969360A804A01F884F231125A732876B10BA`
 - 构建类型：`release`（非 debuggable，无调试探针）；签名证书：Android Debug 自签名证书（SHA-256 指纹 `856cabff98744b5c72d138f079ca098c39d9fc0588989fef6a5fc752c5817a8e`）。可自行重新签名后分发；后续若更换私有发布密钥，旧版本需卸载重装。
-- 安装后首次启动需授予「音乐和音频」权限；连接 USB DAC 后在「输出」页选择 **USB DAC 直连** 并允许 USB 权限。
+- 全库扫描需要「音乐和音频」权限，单独授权文件或目录可不授予全库权限；连接 USB DAC 后在「输出」页选择 **USB DAC 直连** 并允许 USB 权限。
 
 ---
+
+## v1.2.0 使用说明
+
+- 首页“导入音乐”支持全库、多个本地目录、排除子目录和单文件。上下限分别切换 KB、MB、GB，按 1024 进制，留空不限。成功扫描按所选范围同步索引，不删除源文件。
+- 选择歌曲、文件夹、歌手、专辑或歌单后点曲目，以当前列表建队。加号追加到队列，歌单按钮加入歌单。歌曲更多菜单可收藏、校正元数据、在歌单中移动或移出。
+- 迷你条上滑展开。播放控制行左端选择顺序、列表循环、单曲循环或随机，右端打开队列。拖动左侧手柄排序。模式跨启动保存，队列在当前进程内有效。
+- 右上角设置提供外观预览、壁纸、底部导航和输出诊断。调音台在播放页直接可用。
+- [版本验证与边界](docs/VERIFICATION.md#v120) · [交互设计](docs/DESIGN.md) · [参考与许可](docs/REFERENCE_NOTES.md)
 
 ## 功能
 
 ### 1. 曲库与元数据
 - 扫描 MediaStore 音频曲库，解析 WAV（`fmt ` / `LIST INFO` / 内嵌 ID3）、FLAC（STREAMINFO / VORBIS_COMMENT）、MP3（ID3v2.2/2.3/2.4 + ID3v1），兼容 UTF-8 / GBK / UTF-16 标签与文件名清洗。
 - 技术字段：位深、采样率、声道、码率、编码格式；DSD 文件（DSF/DFF）识别与 DSD 过滤标签。
-- **在线补全（可选、用户触发）**：网易云音乐公开接口 + iTunes Search API + LRCLIB，按“标题 + 艺术家 + 时长”文本匹配补全曲名/艺术家/专辑/封面/歌词；仅发送文字元数据，不上传音频；只接受 HTTPS 封面；低置信匹配直接拒绝；支持逐首“在线识别/重新识别”与曲库批量补全（显示进度、可取消）。
+- **单曲校正**：通过歌曲更多菜单查看、编辑和保存本地资料。查询候选需另行点击，使用 iTunes Search API 与 LRCLIB。v1.2.0 停用非官方网易云接口及整库批量查询。
 - 歌词弹窗：支持同步 LRC 高亮与自动滚动、纯文本回退、来源标注、空态提示。
 
 ### 2. 两种输出档位
@@ -43,7 +51,7 @@
   - 若 DAC 不支持 DoP（`capabilities.supportsDop == false`）或超出 `dopMaxDsdBitRate`，直接拒绝并报错；
   - DSD 仅支持单声道/立体声 raw DSD（DFF 的 DST 压缩不支持）；原生 DSD（非 DoP）未实现（当前测试 DAC 不支持）。
 - **无损硬性校验**：协商结果必须 `rateDiffers == false`、`encoding == PCM`（或 DoP）且位深/声道/槽位匹配，否则拒绝；FLAC 按 STREAMINFO 总帧数、WAV 按 data 块校验提前 EOF；整帧写入校验；解码器输出编码校验。
-- **曲库扫描限制**：DSD 文件依赖 MediaStore 索引；部分系统可能不索引 `.dsf/.dff`，此时不会出现在曲库（已在 Android 16 测试机上实测 DSF 可被索引）。
+- **目录授权**：系统索引没有收录的 DSF/DFF 可通过“导入音乐”选择本机目录或单文件。扫描成功不代表设备支持解码。
 
 ### 4. 进度与跳转（Seek）
 - 系统混音页：可拖动进度条，拖动时显示目标时间，松开后 `seekTo`，并保持乐观进度显示直到播放器追上；修复了时长刷新打断手势、切歌残留等问题。
@@ -60,8 +68,8 @@
 - 应用图标：**「澄镜 · 声阑」**——270° 开口铂白 C 环 + 钛灰内静水弧 + 拉丝黄铜音核与 3 个锁相点；同时提供单色层（Android 13+ 主题图标）与顶栏品牌标。
 - 默认底部导航：**曲库 / 播放 / 输出**（64dp 极简栏、无 M3 椭圆指示胶囊、选中项顶部 16×2dp 黄铜短杠；播放页沉浸式隐藏底栏）；**「诊断」默认隐藏**，可在顶栏齿轮 →「底部导航」中自定义并持久化。
 - 曲库：单层紧凑顶栏（曲库 · 数量/时长 + 在线补全）、低噪搜索框、无描边筛选 chips、无边框曲目行与统一 16dp 对齐；播放中曲目以黄铜淡底与均衡条标识。
-- 播放页：方形大封面（244dp，16dp 圆角）替代圆形光晕；元信息收成单行小字；保留歌词/识别低噪动作、进度条与核心控制，移除冗余队列卡。
-- UAC 直连页：208dp 方形封面、单一状态胶囊（如 `DSD DoP · Verified` / `无损 · Verified`）、可拖进度条、黄铜色实时频谱（DSD 显示不转 PCM 说明）、直连技术详情默认折叠。
+- 播放页可选曜石黄铜、纯净极简或沉浸氛围，切换不重建音频会话。点封面看歌词，左右滑切歌，下滑收起。
+- 直连页显示协商格式、Verified 回读及 DSP 状态。详细参数和写入 CRC 在下方折叠面板。
 - 输出页：双模式卡片（系统混音 / USB DAC 直连）、**活跃输出摘要卡**（设备 + 采样率/格式/独占三列）、USB DAC 选择与授权；系统输出设备折叠；**高级与诊断默认折叠**（AAudio 探测、AudioTrack 直通探测、DAC 能力、测试音、完整诊断报告与诚实性说明全部收纳其中）。
 - 在线补全、歌词弹窗、本机与音频能力卡（机型/系统/固件/SoC/内存/屏幕/混音属性/AAudio 属性/输出设备/引擎版本）。
 
@@ -90,7 +98,7 @@
 | UAC Seek（WAV / MP3 / DSD64） | WAV `startFrame=779232`；MP3 `startFrame=238757`（44.1k/16）；DSD64 `startFrame=849542` 字节帧，剩余写入 1,127,156 B = (1,413,120−849,542)×2，精确；均 `bp=Verified` |
 | 暂停中 Seek（FLAC） | 保持暂停（`0:06/0:12`、无进度推进），重开流仍 24bit，恢复后继续，停止正常 |
 | 系统播放页 Seek | 44.1k MP3 拖动到 0:06/0:07，进度条正常续播 |
-| 在线补全 | 无标签测试 WAV 通过文件名匹配网易云（score 89），补全标题/艺术家/专辑，下载封面 1,529,918 B、同步歌词 5734 字符；批量进度/取消正常 |
+| 历史在线补全 | v1.1.0 的旧接口结果不作为本版验收依据。 |
 | 本机信息 | 机型、Android/固件/SoC/ABI/内存/屏幕刷新率、混音 48k/192 帧、AAudio 属性、输出设备采样率、引擎版本均成功读出 |
 
 > 详细构建/测试记录见 [`docs/VERIFICATION.md`](docs/VERIFICATION.md)。上述结果只证明**应用侧解码/转换/写入数据与 usbdac 驱动回读层**；**未做 DAC 外部环回**，不能据此宣称“端到端整机 bit-perfect”。
@@ -154,11 +162,11 @@ LocalAudioPlayer/
 ## 隐私与在线服务
 - **无账号、无遥测、无广告、无统计 SDK**。
 - 本地播放、解码、UAC 直通、DSD DoP 全部离线完成。
-- 仅当你主动点击「在线补全 / 在线识别」时，应用才通过 HTTPS 向下列服务发送**文字元数据**（标题、艺术家、专辑、时长；**绝不发送音频文件**）：
+- 仅当你主动点击「查询在线候选」时，应用才通过 HTTPS 向下列服务发送**文字元数据**（标题、艺术家、专辑、时长；**绝不发送音频文件**）：
   - iTunes Search API（Apple）— 元数据与封面；
-  - 网易云音乐公开 Web 接口（非官方、无需登录）— 中文曲目搜索/详情/歌词；接口稳定性与使用条款由上游控制，可能变化或限流；
-  - LRCLIB（lrclib.net）— 同步/纯文本歌词，User-Agent 标识为 `Chengyin/1.1.0 (Android; dev.localaudio.player)`。
-- 封面/歌词缓存在应用私有目录（`filesDir/covers`、`filesDir/enrichments.json`），不会修改你的音频文件；不随仓库分发任何曲库、封面或歌词数据。
+
+  - LRCLIB（lrclib.net）— 同步/纯文本歌词，User-Agent 标识为 `Chengyin/1.2.0 (Android; dev.localaudio.player)`。
+- 校正结果存入 Room，封面存放在应用私有目录。兼容旧版 enrichments.json，不写回音乐文件。壁纸仅在本机采样和显示。
 - 公开仓库不包含调试探针、设备标识、签名密钥或私人数据；诊断信息仅在应用内显示，不上传。
 
 ---
@@ -166,17 +174,17 @@ LocalAudioPlayer/
 ## 已知边界与诚实声明（请先读）
 1. **不是端到端 bit-perfect 证明**：应用侧能保证的是：源文件解码/转换后的 PCM/DSD 数据、写入 usbdac 的字节流 CRC32、usbdac 与 USB DAC 协商出的线格式，以及 usbdac 驱动的 `bp=Verified` 回读。没有做 DAC 外部环回（数字输入→ADC 回采）或模拟端零差测试；DAC 内部 ASRC/升频/滤波/音量不可从手机观测。
 2. **DoP 无损的含义**：DSD 位流被原样装入 24-bit PCM DoP 帧，由 DAC 端解码；这属于无损封装传递，不是把 DSD 解码成 PCM。DAC 是否真正解码 DoP 由硬件能力决定（`supportsDop` 已核对并真机验证）。
-3. **格式范围**：WAV（16/24/32-bit PCM；32-bit float 转换）、FLAC（16/24/32-bit）、DSF/DFF raw DSD（单/立体声，DoP；DFF 的 DST 压缩不支持）、MP3/AAC/OGG（系统解码为 16-bit 有损路径，界面标“有损源”）。其他无损格式（ALAC/APE/WV/AIFF）>16-bit 或未知位深会拒绝播放，不做静默降级。
-4. **DSD 曲库依赖 MediaStore 索引**：某些系统/文件管理器可能不索引 `.dsf/.dff`，此时文件不会显示；可尝试系统媒体扫描或重扫曲库。
+3. **格式范围**：WAV（16/24/32-bit PCM；32-bit float 转换）、FLAC（16/24/32-bit）、DSF/DFF raw DSD（单/立体声，DoP；DFF 的 DST 压缩不支持）、MP3/AAC/OGG（系统解码为 16-bit 有损路径，界面标明 PCM 转换）。其他无损格式（ALAC/APE/WV/AIFF）>16-bit 或未知位深会拒绝播放，不做静默降级。
+4. **DSD 曲库**：部分机型无法自动建立索引，可手动授权文件或包含它的文件夹。混音队列不纳入 DSD，直接选择时提示启用 USB。
 5. **UAC Seek**：通过关闭并重新打开 DAC 流/会话实现（实测打开约 14–33ms，松手到恢复出声约百毫秒级），可能有极短停顿或轻微爆音；尚未做人耳确认。Seek 后 CRC 只覆盖跳转后的写入段。FLAC/WAV/DSD 为帧/字节帧精确，MP3/AAC 落到最近同步帧。
 6. **系统混音档**：仍走 Android AudioFlinger 的 48 kHz 混音器，44.1 kHz 等会被系统重采样；只有 USB DAC 直连档才绕过 Android 重采样。
 7. **界面/系统兼容**：仅在 OPPO Android 16 + LINK20 DAC 上实测；其他机型/OEM 的 MediaStore、USB 权限、ColorOS/Android 版本差异未全面覆盖。AAudio 独占在 ColorOS 通常被系统白名单回退为 SHARED（应用内已如实说明）。
-8. **在线补全是文本匹配**（非音频指纹）；私人/小众/数字文件名曲目可能匹配不到；低分不写入。批量补全需在曲库点击并保持应用运行数分钟。
-9. **UAC 单曲独立线程**：无队列自动下一曲、无 MediaSession/通知栏媒体控制（系统混音档有）、无硬件音量 UI（usbdac 当前固定 -8 dB 硬件音量）；无 gapless/seamless。
+8. **资料检索**：只用文字和时长，不上传音频或指纹。网络失败可直接手动校正。可选服务见 [server](server/README.md)，默认不连接。
+9. **直连队列**：独立于 MediaSession。自动切歌等待排空，手动切歌中断旧任务。逐首关闭并重新协商，存在间隔，无 gapless、通知栏控制及硬件音量 UI。
 10. **构建与签名**：官方 APK 发布在 GitHub Releases；仓库不含 APK 与密钥。release 构建目前使用 Android Debug 自签名证书（便于直接安装与升级），如需私有签名请自行配置 `signingConfig` 后构建；使用不同签名覆盖安装前需卸载旧版。
 11. **DSP/EQ 边界**：PEQ 仅作用于 USB DAC 直连的 PCM 源，开启即非源码位精确；DSD/DoP 自动旁路以保持无损；系统混音档目前不受调音台 EQ 影响。耳机库为 AutoEq MIT 数据（736 款 oratory1990 测量），不是飞傲官方/云端耳机库。
-12. **全屏逐字歌词**：已实现并编译，v1.1.0 的真机目视/交互验收尚未单独完成（测试期间手机锁屏/私人曲目播放）；如遇排版/滚动问题请反馈 Issue。
-13. **尚未实现（调研后列入后续）**：Olbyine 式同格式切歌复用 DAC 流/错误原地重启（其驱动与代码为 AGPL，不复制；需基于 usbdac 重新设计与验证）、Twilight Echo 的 SACD ISO/DST 解码、插件系统/VST3、多音源（网易云/洛雪/SoundCloud/WebDAV 等流媒体）、桌面小组件/锁屏样式/TV 投屏、MV 歌词动画、gapless 与私有发布密钥签名。参考记录见 [`docs/REFERENCE_NOTES.md`](docs/REFERENCE_NOTES.md)。
+12. **歌词**：已用合成样本检查对唱、逐字、点行与切歌回退。支持内嵌 USLT 和 FLAC 歌词字段，授权目录中同名 LRC 优先于在线缓存。
+13. 同格式流复用、原地重启、SACD ISO、DST 及私有签名没有引入。项目只播放本地文件。
 
 ---
 

@@ -1,14 +1,12 @@
 package dev.localaudio.player.ui
 
-import android.Manifest
 import android.content.Context
-import android.content.pm.PackageManager
 import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.BackHandler
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -18,28 +16,21 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -54,38 +45,24 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Repeat
-import androidx.compose.material.icons.rounded.RepeatOne
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Subtitles
@@ -98,20 +75,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -141,25 +109,18 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.core.content.ContextCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
-import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.compose.material.icons.rounded.Tune
 import dev.localaudio.player.R
@@ -173,7 +134,6 @@ import dev.localaudio.player.audio.UsbDirectStore
 import dev.localaudio.player.data.LibraryRepository
 import dev.localaudio.player.data.EnrichmentStore
 import dev.localaudio.player.data.LocalTagReader
-import dev.localaudio.player.data.OnlineMetadataService
 import dev.localaudio.player.data.TrackEntity
 import dev.localaudio.player.data.TrackEnrichment
 import dev.localaudio.player.data.looksLikeDsd
@@ -182,7 +142,6 @@ import dev.localaudio.player.ui.theme.AmberDeep
 import dev.localaudio.player.ui.theme.AppTheme
 import dev.localaudio.player.ui.theme.Danger
 import dev.localaudio.player.ui.theme.Obsidian
-import dev.localaudio.player.ui.theme.OutlineSoft
 import dev.localaudio.player.ui.theme.Surface1
 import dev.localaudio.player.ui.theme.Surface2
 import dev.localaudio.player.ui.theme.Surface3
@@ -195,12 +154,6 @@ import dev.localaudio.player.ui.theme.TimeStyle
 import dev.localaudio.player.ui.theme.Violet
 import dev.localaudio.player.ui.theme.Stroke
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -251,8 +204,6 @@ data class PlayerSnapshot(
     val mediaId: String = "",
     val uri: Uri? = null,
     val mimeType: String = "",
-    val queueCount: Int = 0,
-    val queueIndex: Int = 0
 )
 
 internal fun formatMs(ms: Long): String {
@@ -285,10 +236,6 @@ internal fun formatColor(mime: String): Color = when (formatLabel(mime)) {
     else -> TextSecondary
 }
 
-private fun hasAudioPermission(context: Context): Boolean =
-    ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_AUDIO) ==
-        PackageManager.PERMISSION_GRANTED
-
 internal fun cleanText(value: String, fallback: String): String =
     value.takeIf {
         it.isNotBlank() && !it.equals("<unknown>", ignoreCase = true) && it.trim() != "—"
@@ -305,6 +252,8 @@ internal fun formatDurationLong(ms: Long): String {
 fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
     AppTheme {
         val context = LocalContext.current
+        var look by remember { mutableStateOf(Look.load(context)) }
+        var appearance by remember { mutableStateOf(false) }
         val scope = rememberCoroutineScope()
         val initialTabs = remember { loadBottomTabs(context) }
         var bottomTabs by remember { mutableStateOf(initialTabs) }
@@ -319,14 +268,15 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
         val enrichments by EnrichmentStore.items.collectAsStateWithLifecycle(
             initialValue = emptyMap<Long, TrackEnrichment>()
         )
+        val transport = rememberTransport(controller, usbState, enrichments)
         val systemTrackId = snapshot.mediaId.toLongOrNull() ?: -1L
         val uacTrackId = if (usbState.enabled) usbState.trackId else -1L
         val systemEnrichment = enrichments[systemTrackId]
         val uacEnrichment = enrichments[uacTrackId]
         val uacTrack = tracks.firstOrNull { it.id == uacTrackId }
         val systemTrack = tracks.firstOrNull { it.id == systemTrackId }
-        val useUacTrack = usbState.enabled && usbState.trackId >= 0
-        val activeId = if (useUacTrack) usbState.trackId else systemTrackId
+        val useUacTrack = usbState.enabled
+        val activeId = if (usbState.enabled) usbState.trackId else systemTrackId
         val activeEnrichment = if (useUacTrack) uacEnrichment else systemEnrichment
         val activeCover = activeEnrichment?.coverFile?.takeIf { it.isNotBlank() }
         val activeUri = if (useUacTrack) {
@@ -335,109 +285,27 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
             snapshot.uri
         }
         val accent = rememberArtworkColor(activeId, activeUri, activeCover)
-        val backdrop = rememberArtworkBitmap(activeId, activeUri, coverFile = activeCover)
+        val inPlayer = tab == MainTab.PLAYER
+        val wall = look.photo.isNotBlank() && (inPlayer && look.scope != 0 || tab == MainTab.LIBRARY && look.scope != 1)
+        val backdrop = if (!wall && look.style != 1)
+            rememberArtworkBitmap(activeId, activeUri, coverFile = activeCover) else null
         val uacActive = usbState.enabled && usbState.active
         var libraryQuery by rememberSaveable { mutableStateOf("") }
-        var libraryFilter by rememberSaveable { mutableStateOf("ALL") }
+
         val snackbar = remember { SnackbarHostState() }
 
-        var hasPermission by remember { mutableStateOf(hasAudioPermission(context)) }
-        val permissionLauncher = rememberLauncherForActivityResult(
-            ActivityResultContracts.RequestPermission()
-        ) { granted -> hasPermission = granted }
-        val lifecycleOwner = LocalLifecycleOwner.current
-        DisposableEffect(lifecycleOwner) {
-            val observer = LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_RESUME) {
-                    hasPermission = hasAudioPermission(context)
-                }
-            }
-            lifecycleOwner.lifecycle.addObserver(observer)
-            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-        }
-
-        var scanning by remember { mutableStateOf(false) }
-        var scanMessage by remember { mutableStateOf("") }
-        val scanNow: () -> Unit = {
-            if (!scanning) {
-                scope.launch {
-                    scanning = true
-                    scanMessage = ""
-                    try {
-                        val n = repository.scan()
-                        scanMessage = "扫描完成：$n 首"
-                    } catch (e: Exception) {
-                        scanMessage = "扫描失败：${e.message}"
-                    } finally {
-                        scanning = false
-                    }
-                }
-            }
-        }
-
+        var importing by remember { mutableStateOf(false) }
+        val scanNow = { importing = true }
+        if (importing) ImportDialog(repository) { importing = false }
         var lyricsTrackId by remember { mutableStateOf<Long?>(null) }
         var showEq by remember { mutableStateOf(false) }
-        var enriching by remember { mutableStateOf(false) }
-        var enrichDone by remember { mutableStateOf(0) }
-        var enrichTotal by remember { mutableStateOf(0) }
-        var enrichJob by remember { mutableStateOf<Job?>(null) }
-        val enrichService = remember { OnlineMetadataService(context.applicationContext) }
-        val startEnrich: () -> Unit = {
-            val job = enrichJob
-            if (enriching && job != null) {
-                job.cancel()
-                scope.launch { snackbar.showSnackbar("已停止在线补全") }
-            } else if (!enriching) {
-                val latest = EnrichmentStore.items.value
-                // Retry only tracks that were never attempted; individual rows can be re-matched explicitly.
-                val targets = tracks.filter { t -> latest[t.id] == null }
-                if (targets.isEmpty()) {
-                    scope.launch { snackbar.showSnackbar("曲库信息已是最新") }
-                } else {
-                    enriching = true
-                    enrichDone = 0
-                    enrichTotal = targets.size
-                    enrichJob = scope.launch {
-                        try {
-                            coroutineScope {
-                                targets.chunked(2).forEach { pair ->
-                                    pair.map { t ->
-                                        async(Dispatchers.IO) { runCatching { enrichService.enrich(t) } }
-                                    }.awaitAll()
-                                    enrichDone += pair.size
-                                }
-                            }
-                            snackbar.showSnackbar("在线补全完成：${targets.size} 首")
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Throwable) {
-                            snackbar.showSnackbar("在线补全中断：${e.message}")
-                        } finally {
-                            enriching = false
-                        }
-                    }
-                }
-            }
-        }
-        val enrichTrack: (TrackEntity) -> Unit = { t ->
-            scope.launch {
-                snackbar.showSnackbar("正在在线识别…")
-                val r = runCatching { enrichService.enrich(t) }
-                val e = r.getOrNull()
-                snackbar.showSnackbar(
-                    if (e != null && e.confidence > 0) "已在线匹配：${e.source}" else "未找到高置信匹配，已保留本地信息"
-                )
-            }
-        }
+        var matching by remember { mutableStateOf<TrackEntity?>(null) }
+        val enrichTrack: (TrackEntity) -> Unit = { matching = it }
+        matching?.let { MetadataDialog(it) { matching = null } }
 
         LaunchedEffect(usbState.message, usbState.isError) {
             if (usbState.isError && usbState.message.isNotBlank()) {
                 snackbar.showSnackbar(usbState.message)
-            }
-        }
-        LaunchedEffect(scanMessage) {
-            if (scanMessage.isNotBlank()) {
-                snackbar.showSnackbar(scanMessage)
             }
         }
         BackHandler(enabled = tab != MainTab.LIBRARY) {
@@ -449,7 +317,9 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                 .fillMaxSize()
                 .background(Obsidian)
         ) {
-            if (backdrop != null) {
+            if (wall) Wallpaper(look)
+            else if (look.style == 1 && inPlayer) Box(Modifier.fillMaxSize().background(Surface1))
+            else if (backdrop != null) {
                 Image(
                     bitmap = backdrop.asImageBitmap(),
                     contentDescription = null,
@@ -459,7 +329,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                         .fillMaxSize()
                         .blur(56.dp, BlurredEdgeTreatment.Unbounded)
                         .graphicsLayer {
-                            alpha = 0.38f
+                            alpha = if (look.style == 2) .78f else .38f
                             scaleX = 1.35f
                             scaleY = 1.35f
                         }
@@ -471,7 +341,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                         .background(
                             Brush.verticalGradient(
                                 listOf(
-                                    accent.copy(alpha = 0.22f),
+                                    accent.copy(alpha = if(look.style==2) .65f else .22f),
                                     Color(0xFF11141A),
                                     Obsidian
                                 )
@@ -485,207 +355,228 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                Obsidian.copy(alpha = 0.34f),
+                                Obsidian.copy(alpha = if(wall) .62f else .34f),
                                 Obsidian.copy(alpha = 0.80f),
                                 Obsidian
                             )
                         )
                     )
             )
-            androidx.compose.material3.Scaffold(
-                containerColor = Color.Transparent,
-                contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                snackbarHost = { SnackbarHost(snackbar) },
-                topBar = {
-                    if (tab != MainTab.PLAYER) {
-                        AppTopBar(
-                            accent = accent,
-                            scanning = scanning,
-                            onScan = scanNow,
-                            usbActive = uacActive,
-                            onSettings = { showSettings = true },
-                            onEq = { showEq = true }
-                        )
-                    }
-                },
-                bottomBar = {
-                    Column {
+            androidx.compose.runtime.CompositionLocalProvider(LocalLook provides look.style) {
+            SharedTransitionLayout {
+                val shared = this
+                androidx.compose.material3.Scaffold(
+                    containerColor = Color.Transparent,
+                    contentColor = TextPrimary,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                    snackbarHost = { SnackbarHost(snackbar) },
+                    topBar = {
                         if (tab != MainTab.PLAYER) {
-                            if (usbState.enabled) {
-                                if (usbState.active || usbState.title.isNotBlank()) {
-                                    NowPlayingBar(
-                                        title = cleanText(uacEnrichment?.title ?: usbState.title, "UAC 直连播放"),
-                                        artist = cleanText(uacEnrichment?.artist ?: usbState.artist, "未知艺术家"),
-                                        artworkId = usbState.trackId,
-                                        artworkUri = if (usbState.trackId >= 0) LibraryRepository.trackUri(usbState.trackId) else null,
-                                        coverFile = uacEnrichment?.coverFile,
-                                        isPlaying = usbState.active && !usbState.paused,
-                                        accent = if (usbState.active) Teal else Teal.copy(alpha = 0.55f),
-                                        progress = if (usbState.durationMs > 0) usbState.positionMs.toFloat() / usbState.durationMs else 0f,
-                                        statusLabel = when {
-                                            !usbState.active -> "UAC 已停止"
-                                            usbState.paused -> "UAC 已暂停"
-                                            else -> "UAC 直连 · ${usbState.dacName.ifBlank { "USB DAC" }}"
-                                        },
-                                        enabled = usbState.active,
-                                        onToggle = { if (usbState.active) UsbDirectPlayer.pauseOrResume() },
-                                        onOpen = { tab = MainTab.PLAYER }
-                                    )
-                                }
-                            } else {
-                                AnimatedVisibility(
-                                    visible = snapshot.hasItem,
-                                    enter = slideInVertically(tween(220)) { it / 2 } + fadeIn(tween(180)),
-                                    exit = slideOutVertically(tween(180)) { it / 2 } + fadeOut(tween(140))
-                                ) {
-                                    NowPlayingBar(
-                                        title = cleanText(systemEnrichment?.title ?: snapshot.title, "未知曲目"),
-                                        artist = cleanText(systemEnrichment?.artist ?: snapshot.artist, "未知艺术家"),
-                                        artworkId = snapshot.mediaId.toLongOrNull() ?: -1L,
-                                        artworkUri = snapshot.uri,
-                                        coverFile = systemEnrichment?.coverFile,
-                                        isPlaying = snapshot.isPlaying,
-                                        accent = accent,
-                                        progress = if (snapshot.durationMs > 0) snapshot.positionMs.toFloat() / snapshot.durationMs else 0f,
-                                        statusLabel = if (outputState.mode == OutputMode.EXCLUSIVE) "AAudio 独占请求" else "系统混音",
-                                        enabled = true,
-                                        onToggle = {
-                                            if (snapshot.isPlaying) controller?.pause() else controller?.play()
-                                        },
-                                        onOpen = { tab = MainTab.PLAYER }
-                                    )
-                                }
-                            }
+                            AppTopBar(
+                                accent = accent,
+                                usbActive = uacActive,
+                                onSettings = { appearance = true },
+                                onEq = { showEq = true }
+                            )
                         }
-                        if (tab != MainTab.PLAYER) {
-                            AppBottomBar(tab, bottomTabs) { tab = it }
-                        }
-                    }
-                }
-            ) { padding ->
-                Crossfade(targetState = tab, label = "mainTab") { current ->
-                    Box(
-                        modifier = Modifier
-                            .padding(padding)
-                            .fillMaxSize()
-                    ) {
-                        when (current) {
-                            MainTab.LIBRARY -> LibraryScreen(
-                                tracks = tracks,
-                                enrichments = enrichments,
-                                hasPermission = hasPermission,
-                                scanning = scanning,
-                                enriching = enriching,
-                                enrichDone = enrichDone,
-                                enrichTotal = enrichTotal,
-                                onEnrich = startEnrich,
-                                currentMediaId = if (usbState.enabled) {
-                                    usbState.trackId.takeIf { it >= 0 }?.toString()
+                    },
+                    bottomBar = {
+                        Column {
+                            AnimatedVisibility(visible = tab != MainTab.PLAYER && transport.rows.isNotEmpty(),
+                                enter = fadeIn(), exit = fadeOut()) {
+                                val visibility = this
+                                val miniCover = with(shared) {
+                                    Modifier.sharedElement(rememberSharedContentState("cover:$activeId"), visibility)
+                                }
+                                if (usbState.enabled) {
+                                    if (usbState.active || usbState.title.isNotBlank()) {
+                                        NowPlayingBar(
+                                            transport = transport, coverModifier = miniCover,
+                                            title = cleanText(uacEnrichment?.title ?: usbState.title, "UAC 直连播放"),
+                                            artist = cleanText(uacEnrichment?.artist ?: usbState.artist, "未知艺术家"),
+                                            artworkId = usbState.trackId,
+                                            artworkUri = if (usbState.trackId >= 0) LibraryRepository.trackUri(usbState.trackId) else null,
+                                            coverFile = uacEnrichment?.coverFile,
+                                            isPlaying = usbState.active && !usbState.paused,
+                                            accent = if (usbState.active) Teal else Teal.copy(alpha = 0.55f),
+                                            progress = if (usbState.durationMs > 0) usbState.positionMs.toFloat() / usbState.durationMs else 0f,
+                                            statusLabel = when {
+                                                !usbState.active -> "UAC 已停止"
+                                                usbState.paused -> "UAC 已暂停"
+                                                else -> "UAC 直连 · ${usbState.dacName.ifBlank { "USB DAC" }}"
+                                            },
+                                            enabled = transport.rows.isNotEmpty(),
+                                            onToggle = transport.toggle,
+                                            onOpen = { tab = MainTab.PLAYER }
+                                        )
+                                    }
                                 } else {
-                                    snapshot.mediaId.takeIf { it.isNotBlank() }
-                                },
-                                isPlaying = if (usbState.enabled) {
-                                    usbState.active && !usbState.paused
-                                } else {
-                                    snapshot.isPlaying
-                                },
-                                query = libraryQuery,
-                                onQueryChange = { libraryQuery = it },
-                                filter = libraryFilter,
-                                onFilterChange = { libraryFilter = it },
-                                onRequestPermission = {
-                                    permissionLauncher.launch(Manifest.permission.READ_MEDIA_AUDIO)
-                                },
-                                onScan = scanNow,
-                                onPlay = { list, index ->
-                                    val chosen = list[index]
-                                    if (chosen.looksLikeDsd() && !UsbDirectStore.snapshot().enabled) {
-                                        scope.launch {
-                                            snackbar.showSnackbar("DSD 需通过 USB DAC 直连（DoP）播放，请先在「输出」页启用 USB DAC 直连")
-                                        }
-                                    } else if (UsbDirectStore.snapshot().enabled) {
-                                        controller?.pause()
-                                        UsbDirectPlayer.play(context, chosen)
-                                    } else {
-                                        playFrom(list, index, controller)
+                                    if (snapshot.hasItem) {
+                                        NowPlayingBar(
+                                            transport = transport, coverModifier = miniCover,
+                                            title = cleanText(systemEnrichment?.title ?: snapshot.title, "未知曲目"),
+                                            artist = cleanText(systemEnrichment?.artist ?: snapshot.artist, "未知艺术家"),
+                                            artworkId = snapshot.mediaId.toLongOrNull() ?: -1L,
+                                            artworkUri = snapshot.uri,
+                                            coverFile = systemEnrichment?.coverFile,
+                                            isPlaying = snapshot.isPlaying,
+                                            accent = accent,
+                                            progress = if (snapshot.durationMs > 0) snapshot.positionMs.toFloat() / snapshot.durationMs else 0f,
+                                            statusLabel = if (outputState.mode == OutputMode.EXCLUSIVE) "AAudio 独占请求" else "系统混音",
+                                            enabled = true,
+                                            onToggle = transport.toggle,
+                                            onOpen = { tab = MainTab.PLAYER }
+                                        )
                                     }
                                 }
-                            )
-
-                            MainTab.PLAYER -> {
-                                if (usbState.enabled) {
-                                    UsbDirectPlayerScreen(
-                                        state = usbState,
-                                        accent = accent,
-                                        onBack = { tab = MainTab.LIBRARY },
-                                        enrichment = uacEnrichment,
-                                        onShowLyrics = {
-                                            if (usbState.trackId >= 0) lyricsTrackId = usbState.trackId
-                                        },
-                                        onEnrich = { uacTrack?.let(enrichTrack) },
-                                        enriching = enriching,
-                                        onOpenEq = { showEq = true }
-                                    )
-                                } else {
-                                    PlayerScreen(
-                                        controller = controller,
-                                        snapshot = snapshot,
-                                        outputState = outputState,
-                                        accent = accent,
-                                        onBack = { tab = MainTab.LIBRARY },
-                                        enrichment = systemEnrichment,
-                                        onShowLyrics = {
-                                            if (systemTrackId >= 0) lyricsTrackId = systemTrackId
-                                        },
-                                        onEnrich = { systemTrack?.let(enrichTrack) },
-                                        enriching = enriching,
-                                        onOpenEq = { showEq = true }
-                                    )
-                                }
                             }
+                            if (tab != MainTab.PLAYER) {
+                                AppBottomBar(tab, bottomTabs) { tab = it }
+                            }
+                        }
+                    }
+                ) { padding ->
+                    AnimatedContent(targetState = tab, label = "mainTab") { current ->
+                        val visibility = this
+                        val fullCover = with(shared) {
+                            Modifier.sharedElement(rememberSharedContentState("cover:$activeId"), visibility)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .padding(padding)
+                                .fillMaxSize()
+                        ) {
+                            when (current) {
+                                MainTab.LIBRARY -> LibraryScreen(
+                                    tracks = tracks,
+                                    enrichments = enrichments,
+                                    onMatch = enrichTrack,
+                                    onAppend = { batch ->
+                                        val queued = transport.rows.mapTo(hashSetOf()) { it.id }
+                                        val fresh = batch.filterNot { it.id.toString() in queued }
+                                        val accepted = if (usbState.enabled) fresh else fresh.filterNot { it.looksLikeDsd() }
+                                        if (usbState.enabled) UsbDirectPlayer.append(accepted)
+                                        else controller?.let { c ->
+                                            c.addMediaItems(mediaItems(accepted))
+                                            if (c.playbackState == androidx.media3.common.Player.STATE_IDLE) c.prepare()
+                                        }
+                                        scope.launch { snackbar.showSnackbar("已加入 ${accepted.size} 首 · 跳过重复或需 USB 的曲目 ${batch.size - accepted.size} 首") }
+                                    },
+                                    transport = transport,
+                                    currentMediaId = if (usbState.enabled) {
+                                        usbState.trackId.takeIf { it >= 0 }?.toString()
+                                    } else {
+                                        snapshot.mediaId.takeIf { it.isNotBlank() }
+                                    },
+                                    isPlaying = if (usbState.enabled) {
+                                        usbState.active && !usbState.paused
+                                    } else {
+                                        snapshot.isPlaying
+                                    },
+                                    query = libraryQuery,
+                                    onQueryChange = { libraryQuery = it },
+                                    onScan = scanNow,
+                                    onPlay = { list, index ->
+                                        val chosen = list[index]
+                                        if (chosen.looksLikeDsd() && !UsbDirectStore.snapshot().enabled) {
+                                            scope.launch {
+                                                snackbar.showSnackbar("DSD 需通过 USB DAC 直连（DoP）播放，请先在「输出」页启用 USB DAC 直连")
+                                            }
+                                        } else if (UsbDirectStore.snapshot().enabled) {
+                                            controller?.pause()
+                                            UsbDirectPlayer.play(context, list, index)
+                                        } else {
+                                            playFrom(list, index, controller)
+                                        }
+                                    }
+                                )
 
-                            MainTab.OUTPUT -> OutputScreen(
-                                context = context,
-                                outputState = outputState,
-                                usbState = usbState,
-                                controller = controller,
-                                onOpenDiagnostics = { tab = MainTab.DIAG },
-                                onOpenEq = { showEq = true }
-                            )
+                                MainTab.PLAYER -> {
+                                    if (usbState.enabled) {
+                                        UsbDirectPlayerScreen(
+                                            transport = transport, coverModifier = fullCover,
+                                            state = usbState,
+                                            accent = accent,
+                                            onBack = { tab = MainTab.LIBRARY },
+                                            enrichment = uacEnrichment,
+                                            onShowLyrics = {
+                                                if (usbState.trackId >= 0) lyricsTrackId = usbState.trackId
+                                            },
+                                            onEnrich = { uacTrack?.let(enrichTrack) },
+                                            onOpenEq = { showEq = true }
+                                        )
+                                    } else {
+                                        PlayerScreen(
+                                            transport = transport, coverModifier = fullCover,
+                                            controller = controller,
+                                            snapshot = snapshot,
+                                            outputState = outputState,
+                                            accent = accent,
+                                            onBack = { tab = MainTab.LIBRARY },
+                                            enrichment = systemEnrichment,
+                                            onShowLyrics = {
+                                                if (systemTrackId >= 0) lyricsTrackId = systemTrackId
+                                            },
+                                            onEnrich = { systemTrack?.let(enrichTrack) },
+                                            onOpenEq = { showEq = true }
+                                        )
+                                    }
+                                }
 
-                            MainTab.DIAG -> EvidenceScreen(
-                                context = context,
-                                outputState = outputState
-                            )
+                                MainTab.OUTPUT -> OutputScreen(
+                                    context = context,
+                                    outputState = outputState,
+                                    usbState = usbState,
+                                    controller = controller,
+                                    onOpenDiagnostics = { tab = MainTab.DIAG },
+                                    onOpenEq = { showEq = true }
+                                )
+
+                                MainTab.DIAG -> EvidenceScreen(
+                                    context = context,
+                                    outputState = outputState
+                                )
+                            }
                         }
                     }
                 }
             }
+            }
+            if (appearance) AppearanceDialog(look, {look=it;appearance=false},
+                {appearance=false;showSettings=true},{appearance=false;tab=MainTab.DIAG},{appearance=false})
             if (showEq) {
                 EqScreen(onDismiss = { showEq = false })
             }
-            val lyricsId = lyricsTrackId
+            LaunchedEffect(activeId) { if (activeId < 0) lyricsTrackId = null }
+            val lyricsId = lyricsTrackId?.let { activeId.takeIf { id -> id >= 0 } }
             if (lyricsId != null) {
                 val lt = tracks.firstOrNull { it.id == lyricsId }
-                val le = enrichments[lyricsId]
+                val saved = enrichments[lyricsId]
+                val le = lt?.localLyrics?.takeIf { it.isNotBlank() }?.let { lyric ->
+                    (saved ?: TrackEnrichment(lyricsId, lt.title, lt.artist)).copy(
+                        lyricsPlain = lyric, lyricsSynced = lyric, lyricsSource = "本地歌词")
+                } ?: saved
                 val isCurrentUac = usbState.enabled && usbState.trackId == lyricsId
                 val lyricsOnSeek: ((Long) -> Unit)? = when {
                     isCurrentUac -> { { ms -> UsbDirectPlayer.seekTo(ms) } }
                     systemTrackId == lyricsId -> { { ms -> controller?.seekTo(ms) } }
                     else -> null
                 }
-                LyricsScreen(
-                    title = cleanText(le?.title ?: lt?.title ?: usbState.title, "歌词"),
-                    artist = cleanText(le?.artist ?: lt?.artist ?: usbState.artist, "未知艺术家"),
-                    enrichment = le,
-                    positionMs = if (isCurrentUac) usbState.positionMs else if (systemTrackId == lyricsId) snapshot.positionMs else 0L,
-                    durationMs = if (isCurrentUac) usbState.durationMs else if (systemTrackId == lyricsId) snapshot.durationMs else 0L,
-                    trackId = lyricsId,
-                    uri = LibraryRepository.trackUri(lyricsId),
-                    coverFile = le?.coverFile?.takeIf { it.isNotBlank() },
-                    onSeek = lyricsOnSeek,
-                    onDismiss = { lyricsTrackId = null }
-                )
+                androidx.compose.runtime.key(lyricsId) {
+                    LyricsScreen(
+                        controls = { TransportBar(transport, compact = true) },
+                        title = cleanText(le?.title ?: lt?.title ?: usbState.title, "歌词"),
+                        artist = cleanText(le?.artist ?: lt?.artist ?: usbState.artist, "未知艺术家"),
+                        enrichment = le,
+                        positionMs = if (isCurrentUac) usbState.positionMs else if (systemTrackId == lyricsId) snapshot.positionMs else 0L,
+                        durationMs = if (isCurrentUac) usbState.durationMs else if (systemTrackId == lyricsId) snapshot.durationMs else 0L,
+                        trackId = lyricsId,
+                        uri = LibraryRepository.trackUri(lyricsId),
+                        coverFile = le?.coverFile?.takeIf { it.isNotBlank() },
+                        onSeek = lyricsOnSeek,
+                        onDismiss = { lyricsTrackId = null }
+                    )
+                }
             }
             if (showSettings) {
                 BottomBarSettingsDialog(
@@ -725,8 +616,6 @@ private fun rememberPlayerSnapshot(controller: MediaController?): PlayerSnapshot
                     mediaId = item?.mediaId.orEmpty(),
                     uri = item?.localConfiguration?.uri,
                     mimeType = md?.extras?.getString("mimeType").orEmpty(),
-                    queueCount = c.mediaItemCount,
-                    queueIndex = c.currentMediaItemIndex.coerceAtLeast(0)
                 )
             }
             delay(300)
@@ -738,8 +627,6 @@ private fun rememberPlayerSnapshot(controller: MediaController?): PlayerSnapshot
 @Composable
 private fun AppTopBar(
     accent: Color,
-    scanning: Boolean,
-    onScan: () -> Unit,
     usbActive: Boolean,
     onSettings: () -> Unit,
     onEq: () -> Unit
@@ -801,21 +688,6 @@ private fun AppTopBar(
             }
             Spacer(Modifier.width(4.dp))
         }
-        if (scanning) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(22.dp),
-                strokeWidth = 2.dp,
-                color = Amber
-            )
-            Spacer(Modifier.width(8.dp))
-        }
-        IconButton(onClick = onScan, enabled = !scanning) {
-            Icon(
-                imageVector = Icons.Rounded.Refresh,
-                contentDescription = "扫描曲库",
-                tint = Amber
-            )
-        }
         IconButton(onClick = onEq) {
             Icon(
                 imageVector = Icons.Rounded.Tune,
@@ -873,6 +745,8 @@ private fun PlayingBars(color: Color, modifier: Modifier = Modifier) {
 
 @Composable
 private fun NowPlayingBar(
+    transport: Transport,
+    coverModifier: Modifier,
     title: String,
     artist: String,
     artworkId: Long,
@@ -899,9 +773,18 @@ private fun NowPlayingBar(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 6.dp)
+            .transportGestures(transport, true, onOpen)
             .clickable { onOpen() }
     ) {
         Column {
+            LinearProgressIndicator(
+                progress = { animatedProgress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp),
+                color = accent,
+                trackColor = Surface3
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -918,7 +801,7 @@ private fun NowPlayingBar(
                     uri = artworkUri,
                     size = 44.dp,
                     corner = 13.dp,
-                    modifier = Modifier.shadow(6.dp, RoundedCornerShape(13.dp)),
+                    modifier = coverModifier.shadow(6.dp, RoundedCornerShape(13.dp)),
                     coverFile = coverFile
                 )
                 Spacer(Modifier.width(12.dp))
@@ -944,10 +827,10 @@ private fun NowPlayingBar(
                         )
                     }
                 }
-                Spacer(Modifier.width(6.dp))
+                Skip(transport, false)
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(accent.copy(alpha = if (enabled) 0.16f else 0.07f))
                         .clickable(enabled = enabled, role = Role.Button, onClick = onToggle),
@@ -962,15 +845,9 @@ private fun NowPlayingBar(
                         )
                     }
                 }
+                Skip(transport, true)
             }
-            LinearProgressIndicator(
-                progress = { animatedProgress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp),
-                color = accent,
-                trackColor = Surface3
-            )
+
         }
     }
 }
@@ -996,6 +873,7 @@ private fun AppBottomBar(
         ) {
             tabs.forEach { tab ->
                 val selectedTab = selected == tab
+                val tint by animateColorAsState(if (selectedTab) Amber else TextTertiary, label = "tabTint")
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -1015,14 +893,14 @@ private fun AppBottomBar(
                     Icon(
                         imageVector = iconForTab(tab),
                         contentDescription = tab.label,
-                        tint = if (selectedTab) TextPrimary else TextTertiary,
+                        tint = tint,
                         modifier = Modifier.size(22.dp)
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
                         text = tab.label,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (selectedTab) TextPrimary else TextTertiary,
+                        color = tint,
                         fontWeight = if (selectedTab) FontWeight.SemiBold else FontWeight.Normal
                     )
                 }
@@ -1032,385 +910,12 @@ private fun AppBottomBar(
 }
 
 @Composable
-private fun LibraryScreen(
-    tracks: List<TrackEntity>,
-    enrichments: Map<Long, TrackEnrichment>,
-    hasPermission: Boolean,
-    scanning: Boolean,
-    enriching: Boolean,
-    enrichDone: Int,
-    enrichTotal: Int,
-    onEnrich: () -> Unit,
-    currentMediaId: String?,
-    isPlaying: Boolean,
-    query: String,
-    onQueryChange: (String) -> Unit,
-    filter: String,
-    onFilterChange: (String) -> Unit,
-    onRequestPermission: () -> Unit,
-    onScan: () -> Unit,
-    onPlay: (List<TrackEntity>, Int) -> Unit
-) {
-    if (!hasPermission) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(32.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(88.dp)
-                    .clip(CircleShape)
-                    .background(Brush.radialGradient(listOf(Amber.copy(alpha = 0.24f), Surface2)))
-                    .border(1.dp, Amber.copy(alpha = 0.25f), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.LibraryMusic,
-                    contentDescription = null,
-                    tint = Amber,
-                    modifier = Modifier.size(40.dp)
-                )
-            }
-            Spacer(Modifier.height(20.dp))
-            Text("允许读取本地音频", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "扫描本机的 WAV / FLAC / MP3 等本地音频\n仅在本机读取，不上传任何文件",
-                style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary,
-                textAlign = TextAlign.Center
-            )
-            Spacer(Modifier.height(22.dp))
-            Button(onClick = onRequestPermission, shape = RoundedCornerShape(16.dp)) {
-                Text("授予音频权限")
-            }
-        }
-        return
-    }
-
-    val focusManager = LocalFocusManager.current
-    val formats = remember(tracks) {
-        listOf("ALL") + tracks.map { it.mimeType }.distinct().sortedBy { formatLabel(it) }
-    }
-    LaunchedEffect(formats) {
-        if (filter !in formats) onFilterChange("ALL")
-    }
-    val filtered = remember(tracks, query, filter, enrichments) {
-        val q = query.trim().lowercase(Locale.US)
-        tracks.filter { t ->
-            val e = enrichments[t.id]
-            (filter == "ALL" || t.mimeType == filter) &&
-                (q.isEmpty() ||
-                    t.title.lowercase(Locale.US).contains(q) ||
-                    t.artist.lowercase(Locale.US).contains(q) ||
-                    t.album.lowercase(Locale.US).contains(q) ||
-                    t.displayName.lowercase(Locale.US).contains(q) ||
-                    e?.title?.lowercase(Locale.US)?.contains(q) == true ||
-                    e?.artist?.lowercase(Locale.US)?.contains(q) == true ||
-                    e?.album?.lowercase(Locale.US)?.contains(q) == true)
-        }
-    }
-    val counts = remember(tracks) { tracks.groupingBy { formatLabel(it.mimeType) }.eachCount() }
-    val totalMs = remember(tracks) { tracks.sumOf { it.durationMs.coerceAtLeast(0L) } }
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(top = 2.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "曲库",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Amber,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 1.2.sp
-                )
-                Text(
-                    text = "${tracks.size} 首 · ${formatDurationLong(totalMs)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextTertiary
-                )
-            }
-            if (scanning) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
-                    strokeWidth = 2.dp,
-                    color = Amber
-                )
-            } else if (enriching) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(Amber.copy(alpha = 0.10f))
-                        .clickable { onEnrich() }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(12.dp),
-                        strokeWidth = 1.6.dp,
-                        color = Amber
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        "补全 $enrichDone/$enrichTotal",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Amber,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            } else {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(Surface2.copy(alpha = 0.65f))
-                        .clickable { onEnrich() }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = null,
-                        tint = Amber,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        "在线补全",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Amber,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-        }
-        if (enriching) {
-            LinearProgressIndicator(
-                progress = {
-                    if (enrichTotal > 0) (enrichDone.toFloat() / enrichTotal).coerceIn(0f, 1f) else 0f
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
-                    .height(2.dp)
-                    .clip(RoundedCornerShape(1.dp)),
-                color = Amber,
-                trackColor = Surface3
-            )
-        }
-        Spacer(Modifier.height(4.dp))
-        OutlinedTextField(
-            value = query,
-            onValueChange = onQueryChange,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-            placeholder = { Text("搜索曲目 / 艺术家 / 专辑", color = TextTertiary) },
-            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = TextSecondary) },
-            trailingIcon = {
-                if (query.isNotEmpty()) {
-                    IconButton(onClick = { onQueryChange("") }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "清除搜索", tint = TextSecondary)
-                    }
-                }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(14.dp),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = Amber.copy(alpha = 0.45f),
-                unfocusedBorderColor = Color.Transparent,
-                focusedContainerColor = Surface1,
-                unfocusedContainerColor = Surface1,
-                cursorColor = Amber,
-                focusedTextColor = TextPrimary,
-                unfocusedTextColor = TextPrimary
-            )
-        )
-        Spacer(Modifier.height(8.dp))
-        LazyRow(
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(formats) { mime ->
-                val label = if (mime == "ALL") "全部" else formatLabel(mime)
-                val count = if (mime == "ALL") tracks.size else counts[label] ?: 0
-                PillChip(
-                    text = "$label $count",
-                    selected = filter == mime,
-                    onClick = { onFilterChange(mime) }
-                )
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-        if (tracks.isEmpty()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(32.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(84.dp)
-                        .clip(CircleShape)
-                        .background(Surface2)
-                        .border(1.dp, Stroke, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Rounded.MusicNote, null, tint = Amber.copy(alpha = 0.8f), modifier = Modifier.size(38.dp))
-                }
-                Spacer(Modifier.height(16.dp))
-                Text(
-                    "曲库还是空的",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = TextPrimary
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "点击下方按钮扫描本机音频，\n或点右上角刷新重新扫描",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(Modifier.height(16.dp))
-                Button(onClick = onScan, enabled = !scanning, shape = RoundedCornerShape(16.dp)) {
-                    Text(if (scanning) "扫描中…" else "扫描本地音频")
-                }
-            }
-            return@Column
-        }
-        if (filtered.isEmpty()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(32.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(84.dp)
-                        .clip(CircleShape)
-                        .background(Surface2)
-                        .border(1.dp, Stroke, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Rounded.Search, null, tint = TextSecondary, modifier = Modifier.size(36.dp))
-                }
-                Spacer(Modifier.height(16.dp))
-                Text("没有匹配的曲目", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "换个关键词，或清除当前的搜索与筛选条件",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(Modifier.height(16.dp))
-                OutlinedButton(
-                    onClick = {
-                        onQueryChange("")
-                        onFilterChange("ALL")
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, Amber.copy(alpha = 0.45f)),
-                    colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(contentColor = Amber)
-                ) {
-                    Text("清除搜索与筛选")
-                }
-            }
-            return@Column
-        }
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
-        ) {
-            itemsIndexed(filtered, key = { _, item -> item.id }) { index, item ->
-                TrackRow(
-                    track = item,
-                    enrichment = enrichments[item.id],
-                    isCurrent = currentMediaId != null && currentMediaId == item.id.toString(),
-                    isPlaying = isPlaying,
-                    onClick = { onPlay(filtered, index) }
-                )
-            }
-        }
-    }
-}
-
-private fun labelColor(label: String): Color = when (label) {
-    "FLAC", "ALAC" -> Teal
-    "WAV" -> Violet
-    "MP3", "AAC", "M4A" -> Amber
-    else -> TextSecondary
-}
-
-@Composable
-private fun StatChip(text: String, color: Color) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(Surface2.copy(alpha = 0.85f))
-            .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(50))
-            .padding(horizontal = 10.dp, vertical = 5.dp)
-    ) {
-        Text(text, style = MaterialTheme.typography.labelSmall, color = color)
-    }
-}
-
-@Composable
-private fun PillChip(text: String, selected: Boolean, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(if (selected) Amber.copy(alpha = 0.16f) else Surface1.copy(alpha = 0.6f))
-            .clickable { onClick() }
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelMedium,
-            color = if (selected) Amber else TextSecondary,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-        )
-    }
-}
-
-@Composable
-private fun FormatBadge(mime: String, bitDepth: Int = 0) {
-    val color = formatColor(mime)
-    val label = formatLabel(mime) + if (bitDepth > 16) " ${bitDepth}b" else ""
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(color.copy(alpha = 0.14f))
-            .padding(horizontal = 6.dp, vertical = 2.dp)
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = color,
-            fontWeight = FontWeight.Bold
-        )
-    }
-}
-
-@Composable
-private fun TrackRow(
+internal fun TrackRow(
     track: TrackEntity,
     enrichment: TrackEnrichment?,
     isCurrent: Boolean,
     isPlaying: Boolean,
+    more: () -> Unit,
     onClick: () -> Unit
 ) {
     val title = cleanText(enrichment?.title ?: track.title, LocalTagReader.cleanFilename(track.displayName))
@@ -1459,30 +964,9 @@ private fun TrackRow(
             )
         }
         Spacer(Modifier.width(8.dp))
-        Column(horizontalAlignment = Alignment.End) {
-            if (isCurrent && isPlaying) {
-                PlayingBars(color = Amber)
-                Spacer(Modifier.height(4.dp))
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (enrichment != null && (enrichment.source.isNotBlank() || enrichment.hasLyrics)) {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = "已在线补全",
-                        tint = Teal,
-                        modifier = Modifier
-                            .padding(end = 4.dp)
-                            .size(11.dp)
-                    )
-                }
-                FormatBadge(track.mimeType, track.bitDepth)
-            }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = formatMs(track.durationMs),
-                style = TimeStyle,
-                color = TextTertiary
-            )
+        if (isCurrent && isPlaying) PlayingBars(color = Amber)
+        IconButton(onClick = more) {
+            Icon(Icons.Rounded.MoreVert, "曲目详情与歌单", tint = TextSecondary)
         }
     }
 }
@@ -1524,12 +1008,14 @@ private fun InfoPill(text: String, color: Color = TextSecondary) {
             .background(Surface2.copy(alpha = 0.55f))
             .padding(horizontal = 9.dp, vertical = 4.dp)
     ) {
-        Text(text, style = MaterialTheme.typography.labelSmall, color = color)
+        Text(text, style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
 private fun PlayerScreen(
+    transport: Transport,
+    coverModifier: Modifier,
     controller: MediaController?,
     snapshot: PlayerSnapshot,
     outputState: OutputState,
@@ -1538,7 +1024,6 @@ private fun PlayerScreen(
     enrichment: TrackEnrichment?,
     onShowLyrics: () -> Unit,
     onEnrich: () -> Unit,
-    enriching: Boolean,
     onOpenEq: () -> Unit
 ) {
     if (controller == null) {
@@ -1579,41 +1064,18 @@ private fun PlayerScreen(
     val displayArtist = cleanText(enrichment?.artist ?: snapshot.artist, "未知艺术家")
     val displayAlbum = cleanText(enrichment?.album ?: snapshot.album, "本地音频")
     val coverFile = enrichment?.coverFile?.takeIf { it.isNotBlank() }
-    val pulse by rememberInfiniteTransition(label = "playerGlow").animateFloat(
-        initialValue = 0.20f,
-        targetValue = 0.42f,
-        animationSpec = infiniteRepeatable(tween(3000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "glowPulse"
-    )
     val artScale by animateFloatAsState(
         targetValue = if (isPlaying) 1f else 0.97f,
         animationSpec = tween(450),
         label = "artScale"
     )
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val playScale by animateFloatAsState(
-        targetValue = if (pressed) 0.92f else 1f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = 600f),
-        label = "playScale"
-    )
-    val shuffleOn = controller.shuffleModeEnabled
-    val shuffleBg by animateColorAsState(
-        targetValue = if (shuffleOn) Amber.copy(alpha = 0.16f) else Color.Transparent,
-        label = "shuffleBg"
-    )
-    val repeat = controller.repeatMode
-    val repeatBg by animateColorAsState(
-        targetValue = if (repeat != Player.REPEAT_MODE_OFF) Amber.copy(alpha = 0.16f) else Color.Transparent,
-        label = "repeatBg"
-    )
+    val coverSize = playerCoverSize()
 
-    val screenW = LocalConfiguration.current.screenWidthDp.dp
-    val coverSize = (screenW - 56.dp).coerceIn(240.dp, 400.dp)
     Column(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
+            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -1626,7 +1088,7 @@ private fun PlayerScreen(
         ) {
             Box(
                 modifier = Modifier
-                    .size(38.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
                     .background(Surface2.copy(alpha = 0.85f))
                     .border(1.dp, Stroke, CircleShape)
@@ -1659,7 +1121,7 @@ private fun PlayerScreen(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            IconButton(onClick = onOpenEq, modifier = Modifier.size(38.dp)) {
+            IconButton(onClick = onOpenEq, modifier = Modifier.size(48.dp)) {
                 Icon(
                     imageVector = Icons.Rounded.Tune,
                     contentDescription = "调音台 / 耳机库",
@@ -1669,51 +1131,11 @@ private fun PlayerScreen(
             }
             ModePill(outputState.mode)
         }
+        Spacer(Modifier.height(8.dp))
+        PlayerCover(snapshot.mediaId.toLongOrNull() ?: -1L, snapshot.uri, coverFile, coverSize, artScale, accent,
+            coverModifier, transport, onBack, onShowLyrics)
         Spacer(Modifier.height(14.dp))
-        Box(
-            modifier = Modifier
-                .size(coverSize)
-                .graphicsLayer {
-                    scaleX = artScale
-                    scaleY = artScale
-                }
-                .shadow(18.dp, RoundedCornerShape(16.dp), ambientColor = accent.copy(alpha = 0.45f), spotColor = accent.copy(alpha = 0.3f))
-        ) {
-            TrackArtwork(
-                trackId = snapshot.mediaId.toLongOrNull() ?: -1L,
-                uri = snapshot.uri,
-                size = coverSize,
-                corner = 16.dp,
-                coverFile = coverFile
-            )
-        }
-        Spacer(Modifier.height(14.dp))
-        Text(
-            text = displayTitle,
-            style = MaterialTheme.typography.headlineSmall,
-            color = TextPrimary,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
-        )
-        Spacer(Modifier.height(5.dp))
-        Text(
-            text = displayArtist,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
-            color = TextSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        if (displayAlbum.isNotBlank() && displayAlbum != "本地音频") {
-            Spacer(Modifier.height(2.dp))
-            Text(
-                displayAlbum,
-                style = MaterialTheme.typography.bodySmall,
-                color = TextTertiary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        TrackHeading(displayTitle, displayArtist)
         Spacer(Modifier.height(12.dp))
         val metaBits = buildList {
             add(formatLabel(snapshot.mimeType))
@@ -1730,18 +1152,14 @@ private fun PlayerScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SmallActionChip(
                 icon = Icons.Rounded.Subtitles,
-                label = if (enrichment?.hasLyrics == true) "歌词" else "歌词（待补全）",
+                label = "歌词",
                 onClick = onShowLyrics
             )
             SmallActionChip(
                 icon = Icons.Rounded.AutoAwesome,
-                label = when {
-                    enriching -> "识别中…"
-                    enrichment == null -> "在线识别"
-                    else -> "重新识别"
-                },
+                label = "校正资料",
                 onClick = onEnrich,
-                enabled = !enriching && snapshot.hasItem
+                enabled = snapshot.hasItem
             )
         }
         Spacer(Modifier.height(14.dp))
@@ -1778,106 +1196,8 @@ private fun PlayerScreen(
             Text(formatMs(snapshot.durationMs), style = TimeStyle, color = TextTertiary)
         }
         Spacer(Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(
-                onClick = { controller.shuffleModeEnabled = !shuffleOn },
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(shuffleBg)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Shuffle,
-                    contentDescription = "随机播放",
-                    tint = if (shuffleOn) Amber else TextSecondary,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .size(46.dp)
-                    .clip(CircleShape)
-                    .background(Surface2.copy(alpha = 0.8f))
-                    .border(1.dp, Stroke, CircleShape)
-                    .clickable(role = Role.Button) { controller.seekToPreviousMediaItem() },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.SkipPrevious,
-                    contentDescription = "上一首",
-                    tint = TextPrimary,
-                    modifier = Modifier.size(28.dp)
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .size(76.dp)
-                    .graphicsLayer {
-                        scaleX = playScale
-                        scaleY = playScale
-                    }
-                    .shadow(16.dp, CircleShape, ambientColor = Amber, spotColor = Amber)
-                    .clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(Color(0xFFFFC978), Amber, AmberDeep)))
-                    .clickable(
-                        interactionSource = interaction,
-                        indication = LocalIndication.current,
-                        role = Role.Button
-                    ) {
-                        if (snapshot.isPlaying) controller.pause() else controller.play()
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Crossfade(targetState = snapshot.isPlaying, label = "playIcon") { playing ->
-                    Icon(
-                        imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (playing) "暂停" else "播放",
-                        tint = Color(0xFF1D1300),
-                        modifier = Modifier.size(38.dp)
-                    )
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .size(46.dp)
-                    .clip(CircleShape)
-                    .background(Surface2.copy(alpha = 0.8f))
-                    .border(1.dp, Stroke, CircleShape)
-                    .clickable(role = Role.Button) { controller.seekToNextMediaItem() },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.SkipNext,
-                    contentDescription = "下一首",
-                    tint = TextPrimary,
-                    modifier = Modifier.size(28.dp)
-                )
-            }
-            IconButton(
-                onClick = {
-                    controller.repeatMode = when (repeat) {
-                        Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-                        Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-                        else -> Player.REPEAT_MODE_OFF
-                    }
-                },
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(repeatBg)
-            ) {
-                Icon(
-                    imageVector = if (repeat == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                    contentDescription = "循环模式",
-                    tint = if (repeat != Player.REPEAT_MODE_OFF) Amber else TextSecondary,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-        }
+        TransportBar(transport)
+        TransportCaption(transport)
         Spacer(Modifier.height(24.dp))
     }
 }
@@ -1907,7 +1227,7 @@ private fun AppSeekBar(
     val fraction = ((value - range.start) / span).coerceIn(0f, 1f)
     Box(
         modifier = modifier
-            .height(36.dp)
+            .height(48.dp)
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
                 awaitEachGesture {
@@ -1948,7 +1268,7 @@ private fun AppSeekBar(
                     size = Size(x.coerceAtLeast(0f), trackH),
                     cornerRadius = CornerRadius(trackH / 2f)
                 )
-                drawCircle(color = accent.copy(alpha = 0.22f), radius = r * 2.2f, center = Offset(x, cy))
+                drawCircle(color = accent.copy(alpha = .22f), radius = r * 2.2f, center = Offset(x, cy))
                 drawCircle(color = Color(0xFF1D1300), radius = r + 1.5.dp.toPx(), center = Offset(x, cy))
                 drawCircle(color = accent, radius = r, center = Offset(x, cy))
             }
@@ -1957,13 +1277,14 @@ private fun AppSeekBar(
 
 @Composable
 private fun UsbDirectPlayerScreen(
+    transport: Transport,
+    coverModifier: Modifier,
     state: UsbDirectState,
     accent: Color,
     onBack: () -> Unit,
     enrichment: TrackEnrichment?,
     onShowLyrics: () -> Unit,
     onEnrich: () -> Unit,
-    enriching: Boolean,
     onOpenEq: () -> Unit
 ) {
     val isPlaying = state.active && !state.paused
@@ -1973,26 +1294,14 @@ private fun UsbDirectPlayerScreen(
         if (state.title.isNotBlank() || enrichment != null) "未知艺术家" else "从曲库选择曲目以 UAC 直连播放"
     )
     val coverFile = enrichment?.coverFile?.takeIf { it.isNotBlank() }
-    var dragSeek by remember { mutableStateOf<Float?>(null) }
+    var dragSeek by remember(state.trackId) { mutableStateOf<Float?>(null) }
     var detailsOpen by remember { mutableStateOf(false) }
-    val pulse by rememberInfiniteTransition(label = "uacGlow").animateFloat(
-        initialValue = 0.20f,
-        targetValue = 0.40f,
-        animationSpec = infiniteRepeatable(tween(3000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "uacGlowPulse"
-    )
     val artScale by animateFloatAsState(
         targetValue = if (isPlaying) 1f else 0.97f,
         animationSpec = tween(450),
         label = "uacArtScale"
     )
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val playScale by animateFloatAsState(
-        targetValue = if (pressed) 0.92f else 1f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = 600f),
-        label = "uacPlayScale"
-    )
+    val coverSize = playerCoverSize()
     val statusDot by rememberInfiniteTransition(label = "uacStatusDot").animateFloat(
         initialValue = 0.35f,
         targetValue = 1f,
@@ -2011,6 +1320,7 @@ private fun UsbDirectPlayerScreen(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
+            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -2023,7 +1333,7 @@ private fun UsbDirectPlayerScreen(
         ) {
             Box(
                 modifier = Modifier
-                    .size(38.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
                     .background(Surface2.copy(alpha = 0.85f))
                     .border(1.dp, Stroke, CircleShape)
@@ -2056,7 +1366,7 @@ private fun UsbDirectPlayerScreen(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            IconButton(onClick = onOpenEq, modifier = Modifier.size(38.dp)) {
+            IconButton(onClick = onOpenEq, modifier = Modifier.size(48.dp)) {
                 Icon(
                     imageVector = Icons.Rounded.Tune,
                     contentDescription = "调音台 / 耳机库",
@@ -2097,46 +1407,17 @@ private fun UsbDirectPlayerScreen(
             }
         }
         Spacer(Modifier.height(8.dp))
-        Box(
-            modifier = Modifier
-                .size(208.dp)
-                .graphicsLayer {
-                    scaleX = artScale
-                    scaleY = artScale
-                }
-                .shadow(16.dp, RoundedCornerShape(15.dp), ambientColor = accent.copy(alpha = 0.45f), spotColor = accent.copy(alpha = 0.3f))
-        ) {
-            TrackArtwork(
-                trackId = state.trackId,
-                uri = artworkUri,
-                size = 208.dp,
-                corner = 15.dp,
-                coverFile = coverFile
-            )
-        }
+        PlayerCover(state.trackId, artworkUri, coverFile, coverSize, artScale, accent,
+            coverModifier, transport, onBack, onShowLyrics)
         Spacer(Modifier.height(12.dp))
-        Text(
-            text = displayTitle,
-            style = MaterialTheme.typography.headlineSmall,
-            color = TextPrimary,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
-        )
-        Spacer(Modifier.height(5.dp))
-        Text(
-            text = displayArtist,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
-            color = TextSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        TrackHeading(displayTitle, displayArtist)
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (state.mimeType.isNotBlank()) {
                 InfoPill(formatLabel(state.mimeType), formatColor(state.mimeType))
             }
             val statusText = when {
+                state.sourceInfo.isBlank() -> if (state.active) "正在协商" else "等待播放"
                 state.dsd && bpVerified -> "DSD DoP · Verified"
                 state.dsd -> "DSD DoP"
                 state.trackId < 0 -> bpText
@@ -2144,10 +1425,10 @@ private fun UsbDirectPlayerScreen(
                 state.dsp -> "DSP · ${state.dspLabel}"
                 state.lossless && bpVerified -> "无损 · Verified"
                 state.lossless -> "位深保持 · $bpText"
-                else -> "有损源 · $bpText"
+                else -> "PCM 转换 · $bpText"
             }
             InfoPill(
-                statusText,
+                state.wireInfo.substringAfter("wire=", "").substringBefore(" ").replace("/2ch/", " · ").let { if (it.isEmpty()) statusText else "$it · $statusText" },
                 when {
                     bpVerified && (state.lossless || state.dsd) -> Teal
                     state.dsp -> Amber
@@ -2159,53 +1440,27 @@ private fun UsbDirectPlayerScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SmallActionChip(
                 icon = Icons.Rounded.Subtitles,
-                label = if (enrichment?.hasLyrics == true) "歌词" else "歌词（待补全）",
+                label = "歌词",
                 onClick = onShowLyrics,
                 enabled = state.trackId >= 0
             )
             SmallActionChip(
                 icon = Icons.Rounded.AutoAwesome,
-                label = when {
-                    enriching -> "识别中…"
-                    enrichment == null -> "在线识别"
-                    else -> "重新识别"
-                },
+                label = "校正资料",
                 onClick = onEnrich,
-                enabled = !enriching && state.trackId >= 0
+                enabled = state.trackId >= 0
             )
         }
         Spacer(Modifier.height(8.dp))
-        if (isPlaying) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                PlayingBars(color = Teal)
-                Spacer(Modifier.width(6.dp))
-                Text("直通 USB DAC", style = MaterialTheme.typography.labelSmall, color = Teal)
+        Box(Modifier.fillMaxWidth().height(72.dp), contentAlignment = Alignment.Center) {
+            if (state.dsd) {
+                Text("DSD · DoP 原样直通  /  DSP 自动旁路", color = Teal,
+                    style = MaterialTheme.typography.labelMedium)
+            } else {
+                SpectrumPanel(active = isPlaying, dsp = state.dsp, modifier = Modifier.fillMaxWidth())
             }
-        } else {
-            Text(
-                text = when {
-                    state.paused -> "已暂停 · DAC 保持锁定"
-                    state.active -> "正在打开 USB DAC…"
-                    else -> "UAC 直连待机"
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = TextTertiary
-            )
         }
-        Spacer(Modifier.height(8.dp))
-        if (state.dsd) {
-            Text(
-                "DSD 以 DoP 原样直通，不转 PCM；实时 FFT 频谱仅用于 PCM 源。",
-                style = MaterialTheme.typography.labelSmall,
-                color = TextTertiary,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 2.dp)
-            )
-        } else {
-            SpectrumPanel(active = isPlaying, modifier = Modifier.fillMaxWidth())
-        }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
         val totalMs = state.durationMs.coerceAtLeast(0L)
         val shownPosMs = dragSeek?.toLong() ?: state.positionMs
         AppSeekBar(
@@ -2235,79 +1490,13 @@ private fun UsbDirectPlayerScreen(
             Text(formatMs(totalMs), style = TimeStyle, color = TextTertiary)
         }
         Spacer(Modifier.height(14.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(76.dp)
-                    .graphicsLayer {
-                        scaleX = playScale
-                        scaleY = playScale
-                    }
-                    .shadow(16.dp, CircleShape, ambientColor = Teal, spotColor = Teal)
-                    .clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(Teal, TealDeep)))
-                    .clickable(
-                        enabled = state.active,
-                        interactionSource = interaction,
-                        indication = LocalIndication.current,
-                        role = Role.Button
-                    ) {
-                        UsbDirectPlayer.pauseOrResume()
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Crossfade(targetState = state.paused, label = "uacPlayIcon") { paused ->
-                    Icon(
-                        imageVector = if (paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                        contentDescription = if (paused) "继续" else "暂停",
-                        tint = Color(0xFF00201C),
-                        modifier = Modifier.size(38.dp)
-                    )
-                }
+        TransportBar(transport)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TransportCaption(transport)
+            androidx.compose.material3.TextButton(enabled = state.active, onClick = UsbDirectPlayer::stop) {
+                Icon(Icons.Rounded.Stop, null, tint = TextSecondary, modifier = Modifier.size(18.dp))
+                Text("停止直连", color = TextSecondary)
             }
-            Spacer(Modifier.width(20.dp))
-            Box(
-                modifier = Modifier
-                    .size(52.dp)
-                    .clip(CircleShape)
-                    .background(if (state.active) Teal.copy(alpha = 0.14f) else Surface2.copy(alpha = 0.5f))
-                    .border(1.dp, if (state.active) Teal.copy(alpha = 0.3f) else Stroke, CircleShape)
-                    .clickable(enabled = state.active, role = Role.Button) { UsbDirectPlayer.stop() },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Stop,
-                    contentDescription = "停止",
-                    tint = if (state.active) Teal else TextTertiary,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = if (state.paused) "继续" else "暂停",
-                style = MaterialTheme.typography.labelSmall,
-                color = TextSecondary,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.width(96.dp)
-            )
-            Spacer(Modifier.width(20.dp))
-            Text(
-                text = "停止",
-                style = MaterialTheme.typography.labelSmall,
-                color = TextSecondary,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.width(52.dp)
-            )
         }
         if (state.message.isNotBlank()) {
             Spacer(Modifier.height(8.dp))
@@ -2384,7 +1573,8 @@ private fun UsbDirectPlayerScreen(
                             state.dsd -> "DSD 原始比特 · DoP 封装无损直通（EQ/DSP 自动旁路）"
                             state.dsp -> "应用内 PEQ · ${state.dspLabel}（非源码位精确）"
                             state.lossless -> "无损链路 · 位深保持"
-                            else -> "有损源 / 16-bit 解码"
+                            state.sourceInfo.isBlank() -> "等待协商"
+                            else -> "PCM 转换 · 非源码位精确"
                         },
                         if (state.lossless || state.dsd) Teal else Amber
                     )
@@ -2447,6 +1637,7 @@ private fun SmallActionChip(
             .clip(RoundedCornerShape(50))
             .background(Surface2.copy(alpha = if (enabled) 0.55f else 0.25f))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .height(48.dp)
             .padding(horizontal = 11.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -2467,7 +1658,7 @@ private fun SmallActionChip(
 }
 
 @Composable
-private fun SpectrumPanel(active: Boolean, modifier: Modifier = Modifier) {
+private fun SpectrumPanel(active: Boolean, dsp: Boolean, modifier: Modifier = Modifier) {
     val bands by SpectrumStore.bands.collectAsStateWithLifecycle()
     Column(
         modifier = modifier
@@ -2485,7 +1676,7 @@ private fun SpectrumPanel(active: Boolean, modifier: Modifier = Modifier) {
             )
             Spacer(Modifier.width(6.dp))
             Text(
-                if (active) "解码 PCM 自算 FFT · 40Hz–16kHz" else "待播放（仅 UAC 直连模式）",
+                if (dsp) "PEQ · 非源码位精确" else if (active) "PCM · 40Hz–16kHz" else "待播放",
                 style = MaterialTheme.typography.labelSmall,
                 color = TextTertiary
             )
@@ -2494,7 +1685,7 @@ private fun SpectrumPanel(active: Boolean, modifier: Modifier = Modifier) {
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(46.dp)
+                .height(32.dp)
         ) {
             val n = bands.size.coerceAtLeast(1)
             val gap = 2.dp.toPx()
@@ -2644,7 +1835,74 @@ private fun BottomBarSettingsDialog(
 private fun playFrom(tracks: List<TrackEntity>, index: Int, controller: MediaController?) {
     val c = controller ?: return
     if (tracks.isNotEmpty().not() || index !in tracks.indices) return
-    val items = tracks.map { t ->
+    // DoP requires an explicit USB route, including on automatic transitions.
+    val playable = tracks.filterNot { it.looksLikeDsd() }
+    val start = playable.indexOf(tracks[index])
+    if (start < 0) return
+    val items = mediaItems(playable)
+    c.setMediaItems(items, start, 0L)
+    c.prepare()
+    c.play()
+}
+
+@Composable
+private fun playerCoverSize(): androidx.compose.ui.unit.Dp {
+    val config = LocalConfiguration.current
+    val style = LocalLook.current
+    val width = when(style) { 1 -> 212; 2 -> config.screenWidthDp-40; else -> config.screenWidthDp-56 }
+    return minOf(width,config.screenHeightDp - if(style==2) 490 else 526,400).coerceAtLeast(128).dp
+}
+
+private data class CoverSource(val id: Long, val uri: Uri?, val file: String?)
+
+@Composable
+private fun PlayerCover(
+    id: Long, uri: Uri?, file: String?, size: androidx.compose.ui.unit.Dp,
+    scale: Float, accent: Color, modifier: Modifier, transport: Transport,
+    onBack: () -> Unit, onLyrics: () -> Unit
+) {
+    val corner = when(LocalLook.current) { 1 -> size / 2; 2 -> 28.dp; else -> 18.dp }
+    Box(modifier.size(size)
+        .graphicsLayer { scaleX = scale; scaleY = scale }
+        .shadow(16.dp, RoundedCornerShape(corner), ambientColor = accent.copy(alpha = .42f),
+            spotColor = accent.copy(alpha = .28f))
+        .clip(RoundedCornerShape(corner))
+        .transportGestures(transport, false, onBack)
+        .clickable(enabled = id >= 0, onClickLabel = "查看歌词", onClick = onLyrics)
+    ) {
+        Crossfade(CoverSource(id, uri, file), animationSpec = tween(240), label = "cover") { art ->
+            TrackArtwork(trackId = art.id, uri = art.uri, size = size, corner = corner, coverFile = art.file)
+        }
+    }
+}
+
+@Composable
+private fun TransportCaption(transport: Transport) {
+    val count = transport.rows.size
+    Text(
+        if (count == 0) "从曲库选择曲目" else
+            transport.mode.label + "   ·   " + (transport.index + 1) + " / " + count,
+        modifier = Modifier.clickable(onClickLabel = "打开播放队列", onClick = transport.show)
+            .padding(horizontal = 16.dp, vertical = 16.dp),
+        color = TextSecondary, style = MaterialTheme.typography.labelMedium
+    )
+}
+
+
+@Composable
+private fun TrackHeading(title: String, artist: String) {
+    Crossfade(title to artist, animationSpec = tween(200), label = "metadata") { (name, byline) ->
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = if(LocalLook.current==2) Alignment.Start else Alignment.CenterHorizontally) {
+            Text(name, style = MaterialTheme.typography.headlineSmall, color = TextPrimary,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(5.dp))
+            Text(byline, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+private fun mediaItems(playable: List<TrackEntity>) = playable.map { t ->
         MediaItem.Builder()
             .setUri(LibraryRepository.trackUri(t.id))
             .setMediaId(t.id.toString())
@@ -2658,7 +1916,3 @@ private fun playFrom(tracks: List<TrackEntity>, index: Int, controller: MediaCon
             )
             .build()
     }
-    c.setMediaItems(items, index, 0L)
-    c.prepare()
-    c.play()
-}

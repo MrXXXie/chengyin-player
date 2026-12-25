@@ -2,126 +2,142 @@ package dev.localaudio.player.data
 
 import android.content.ContentUris
 import android.content.Context
+import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.provider.DocumentsContract as Docs
 import android.provider.MediaStore
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.map
+import java.security.MessageDigest
+import java.nio.ByteBuffer
 
 class LibraryRepository(private val context: Context) {
     private val dao = AppDatabase.get(context).trackDao()
+    private val resolver = context.contentResolver
+    val tracks = dao.observeAll().map { list ->
+        list.forEach { if (it.location.isNotBlank()) locations[it.id] = Uri.parse(it.location) }
+        list
+    }
+    private data class Entry(val uri: Uri, val name: String, val mime: String, val size: Long,
+        val folder: String, val id: Long, val duration: Long = 0, val title: String = "",
+        val artist: String = "", val album: String = "", val lrc: Uri? = null)
 
-    val tracks: Flow<List<TrackEntity>> = dao.observeAll()
-
-    suspend fun scan(): Int = withContext(Dispatchers.IO) {
-        val collection: Uri = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
-        val projection = arrayOf(
-            MediaStore.Audio.Media._ID,
-            MediaStore.Audio.Media.TITLE,
-            MediaStore.Audio.Media.ARTIST,
-            MediaStore.Audio.Media.ALBUM,
-            MediaStore.Audio.Media.DURATION,
-            MediaStore.Audio.Media.MIME_TYPE,
-            MediaStore.Audio.Media.SIZE,
-            MediaStore.Audio.Media.DISPLAY_NAME
-        )
-        val selection = "${MediaStore.Audio.Media.DURATION} > 0"
-        val items = ArrayList<TrackEntity>()
-        context.contentResolver.query(
-            collection, projection, selection, null,
-            "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
-        )?.use { cursor ->
-            val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
-            val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
-            val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
-            val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
-            val durCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
-            val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.MIME_TYPE)
-            val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
-            val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
-            fun valid(v: String?): String? {
-                val s = v?.trim().orEmpty()
-                return s.takeIf { it.isNotEmpty() && !it.equals("<unknown>", true) && it != "—" }
+    suspend fun scan(media: Boolean, sources: Set<String>, excluded: Set<String>, recursive: Boolean,
+        policy: ImportPolicy, progress: (String) -> Unit): String = withContext(Dispatchers.IO) {
+        val found = linkedMapOf<Long, TrackEntity>()
+        var skipped = 0
+        var failed = 0
+        var duplicates = 0
+        fun status() = "识别 ${found.size} · 重复 $duplicates · 跳过 $skipped（格式/大小/排除）· 失败 $failed（授权/读取）"
+        fun attempt(block: () -> Unit) {
+            try { block() } catch (e: CancellationException) { throw e } catch (_: Exception) { failed++ }
+        }
+        fun take(e: Entry) {
+            coroutineContext.ensureActive()
+            if ((skipped + found.size + failed + duplicates) % 12 == 0) progress(status())
+            if (e.id in found) { duplicates++; return }
+            val mime = ImportPolicy.mime(e.name, e.mime) ?: run { skipped++; return }
+            val bytes = if (e.size >= 0 && policy == ImportPolicy()) e.size else {
+                resolver.openFileDescriptor(e.uri, "r")?.use { it.statSize }?.takeIf { it >= 0 } ?: e.size
             }
-            while (cursor.moveToNext()) {
-                val id = cursor.getLong(idCol)
-                val displayName = cursor.getString(nameCol) ?: ""
-                val lowerName = displayName.lowercase()
-                val dsdMime = when {
-                    lowerName.endsWith(".dsf") -> "audio/x-dsf"
-                    lowerName.endsWith(".dff") -> "audio/x-dff"
-                    else -> ""
+            if (!policy.accepts(bytes)) { skipped++; return }
+            val t = LocalTagReader.read(context, e.uri, e.name, mime)
+            val duration = if (e.duration > 0) e.duration else runCatching {
+                MediaMetadataRetriever().use {
+                    it.setDataSource(context, e.uri)
+                    it.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
                 }
-                val mime = dsdMime.ifEmpty { cursor.getString(mimeCol) ?: "audio/*" }
-                val msTitle = cursor.getString(titleCol)?.trim().orEmpty()
-                val msArtist = cursor.getString(artistCol)?.trim().orEmpty()
-                val msAlbum = cursor.getString(albumCol)?.trim().orEmpty()
-                val baseName = displayName.substringBeforeLast('.')
-                val tags = LocalTagReader.read(context, trackUri(id), displayName, mime)
-                val embeddedTitle = valid(tags.title)
-                val embeddedArtist = valid(tags.artist)
-                val embeddedAlbum = valid(tags.album)
-                val msTitleValid = valid(msTitle) != null && msTitle != displayName && msTitle != baseName
-                val title: String
-                val titleSource: String
-                if (embeddedTitle != null) {
-                    title = embeddedTitle
-                    titleSource = "embedded"
-                } else if (msTitleValid) {
-                    title = msTitle
-                    titleSource = "mediastore"
-                } else {
-                    title = LocalTagReader.cleanFilename(displayName)
-                    titleSource = "filename"
-                }
-                val artist = embeddedArtist ?: valid(msArtist) ?: ""
-                val album = embeddedAlbum ?: valid(msAlbum) ?: ""
-                val tagSource = when {
-                    embeddedTitle != null || embeddedArtist != null || embeddedAlbum != null -> "embedded"
-                    msTitleValid || valid(msArtist) != null || valid(msAlbum) != null -> "mediastore"
-                    else -> "filename"
-                }
-                val codec = tags.codec.ifBlank {
-                    when {
-                        dsdMime.isNotEmpty() -> "DSD"
-                        mime.contains("flac", true) -> "FLAC"
-                        mime.contains("mpeg", true) || mime.contains("mp3", true) -> "MP3"
-                        mime.contains("wav", true) -> "WAV"
-                        else -> mime.substringAfter('/').uppercase().take(8)
+            }.getOrNull() ?: 0L
+            val lyric = t.lyrics.ifBlank {
+                e.lrc?.let { uri -> runCatching {
+                    resolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
+                        val chars = CharArray(65536)
+                        String(chars, 0, reader.read(chars).coerceAtLeast(0)).trimStart('\uFEFF')
+                    }
+                }.getOrNull() }.orEmpty()
+            }
+            fun clean(s: String?) = s?.trim()?.takeUnless { it == "<unknown>" || it == "—" }.orEmpty()
+            val title = clean(t.title).ifBlank { clean(e.title) }
+            val origin = if (!t.title.isNullOrBlank()) "embedded" else if (title.isNotBlank()) "mediastore" else "filename"
+            found[e.id] = TrackEntity(e.id, title.ifBlank { LocalTagReader.cleanFilename(e.name) },
+                clean(t.artist).ifBlank { clean(e.artist) }, clean(t.album).ifBlank { clean(e.album) },
+                duration, mime, bytes, e.name, clean(t.albumArtist), t.trackNumber, t.discNumber,
+                t.year, t.genre.orEmpty(), t.sampleRate, t.bitDepth, t.channels, t.bitrateKbps,
+                t.codec.ifBlank { mime.substringAfter('/').uppercase() }, origin, origin,
+                e.uri.toString(), e.folder, lyric.take(65536))
+        }
+        val excludedIds = excluded.map { Docs.getTreeDocumentId(Uri.parse(it)).trimEnd('/') }
+        fun blocked(id: String) = excludedIds.any { id.equals(it,true) || id.startsWith("$it/",true) }
+        val visited = hashSetOf<String>()
+        sources.forEach { value -> attempt {
+            val root = Uri.parse(value)
+            require(root.authority in localProviders)
+            val tree = Docs.isTreeUri(root)
+            val pending = ArrayDeque<String>()
+            pending.add(if (tree) Docs.getTreeDocumentId(root) else Docs.getDocumentId(root))
+            while (pending.isNotEmpty()) {
+                coroutineContext.ensureActive()
+                val parent = pending.removeFirst()
+                if (blocked(parent) || !visited.add("${root.authority}:$parent:$tree")) continue
+                val query = if (tree) Docs.buildChildDocumentsUriUsingTree(root, parent) else root
+                val entries = mutableListOf<Entry>()
+                val lyrics = mutableMapOf<String, Uri>()
+                val fields = arrayOf("document_id","_display_name","mime_type","_size")
+                checkNotNull(resolver.query(query, fields, null, null, null)).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        coroutineContext.ensureActive()
+                        val doc = cursor.getString(0)
+                        if (blocked(doc)) { skipped++; continue }
+                        val name = cursor.getString(1) ?: continue
+                        val mime = cursor.getString(2).orEmpty()
+                        if (mime == Docs.Document.MIME_TYPE_DIR) {
+                            if (recursive) pending.add(doc)
+                            continue
+                        }
+                        val uri = if (tree) Docs.buildDocumentUriUsingTree(root, doc) else root
+                        if (name.endsWith(".lrc", true)) { lyrics[name.dropLast(4).lowercase()] = uri; continue }
+                        if (ImportPolicy.mime(name,mime) == null) { skipped++; continue }
+                        val canonical = runCatching { MediaStore.getMediaUri(context, uri) }.getOrNull()
+                        val key = "${root.authority}:$doc"
+                        val id = canonical?.lastPathSegment?.toLongOrNull() ?: stableId(key)
+                        entries.add(Entry(uri,name,mime,if (cursor.isNull(3)) -1 else cursor.getLong(3),
+                            doc.substringBeforeLast('/', "单独导入").replace(':','/'), id))
                     }
                 }
-                items.add(
-                    TrackEntity(
-                        id = id,
-                        title = title,
-                        artist = artist,
-                        album = album,
-                        durationMs = cursor.getLong(durCol),
-                        mimeType = mime,
-                        sizeBytes = cursor.getLong(sizeCol),
-                        displayName = displayName,
-                        albumArtist = valid(tags.albumArtist) ?: "",
-                        trackNumber = tags.trackNumber,
-                        discNumber = tags.discNumber,
-                        year = tags.year,
-                        genre = valid(tags.genre) ?: "",
-                        sampleRate = tags.sampleRate,
-                        bitDepth = tags.bitDepth,
-                        channels = tags.channels,
-                        bitrateKbps = tags.bitrateKbps,
-                        codec = codec,
-                        tagSource = tagSource,
-                        titleSource = titleSource
-                    )
-                )
+                entries.forEach { item -> attempt { take(item.copy(lrc = lyrics[item.name.substringBeforeLast('.').lowercase()])) } }
+            }
+        } }
+        val volumes = if (media) MediaStore.getExternalVolumeNames(context) else emptySet()
+        if (media && volumes.isEmpty()) failed++
+        for (volume in volumes) attempt {
+            val collection = MediaStore.Audio.Media.getContentUri(volume)
+            val fields = arrayOf("_id","_display_name","mime_type","_size","relative_path","duration","title","artist","album")
+            checkNotNull(resolver.query(collection, fields, "is_pending=0 AND is_trashed=0", null, null)).use { c ->
+                while (c.moveToNext()) attempt {
+                    val id = c.getLong(0)
+                    val path = c.getString(4).orEmpty().trimEnd('/')
+                    val disk = if (volume == "external_primary") "primary" else volume
+                    if (blocked("$disk:$path")) skipped++ else take(Entry(
+                        ContentUris.withAppendedId(collection,id),c.getString(1).orEmpty(),c.getString(2).orEmpty(),
+                        if (c.isNull(3)) -1 else c.getLong(3), "$disk/$path",id,c.getLong(5),
+                        c.getString(6).orEmpty(), c.getString(7).orEmpty(), c.getString(8).orEmpty()))
+                }
             }
         }
-        dao.replaceAll(items)
-        items.size
+        coroutineContext.ensureActive()
+        if (failed > 0 || found.isEmpty() && policy == ImportPolicy()) {
+            found.values.chunked(128).forEach { dao.upsertAll(it) }
+        }
+        else dao.replaceAll(found.values.toList())
+        status() + if (failed > 0 || found.isEmpty() && policy == ImportPolicy()) " · 已保留旧记录" else ""
     }
 
     companion object {
-        fun trackUri(id: Long): Uri =
-            ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+        val localProviders = setOf("com.android.externalstorage.documents",
+            "com.android.providers.media.documents", "com.android.providers.downloads.documents")
+        private val locations = java.util.concurrent.ConcurrentHashMap<Long, Uri>()
+        private fun stableId(key: String) = (ByteBuffer.wrap(MessageDigest.getInstance("SHA-256")
+            .digest(key.toByteArray())).long and Long.MAX_VALUE) or (1L shl 62)
+        fun trackUri(id: Long): Uri = locations[id] ?: ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,id)
     }
 }

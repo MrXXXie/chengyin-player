@@ -164,6 +164,8 @@ class PlaybackService : MediaSessionService() {
             val newPlayer = buildPlayer(OutputMode.MIXER, -1)
             if (items.isNotEmpty()) {
                 newPlayer.setMediaItems(items, index.coerceIn(0, items.size - 1), position)
+                newPlayer.repeatMode = old?.repeatMode ?: Player.REPEAT_MODE_OFF
+                newPlayer.shuffleModeEnabled = old?.shuffleModeEnabled ?: false
                 newPlayer.prepare()
             }
             newPlayer.playWhenReady = wasPlaying

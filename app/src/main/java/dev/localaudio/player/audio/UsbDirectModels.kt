@@ -32,6 +32,7 @@ object UsbDirectStore {
     private val _state = MutableStateFlow(UsbDirectState())
     val state: StateFlow<UsbDirectState> = _state.asStateFlow()
 
+    @Synchronized
     fun update(transform: (UsbDirectState) -> UsbDirectState) {
         _state.value = transform(_state.value)
     }
