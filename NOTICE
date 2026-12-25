@@ -85,7 +85,7 @@ uploaded. Downloaded covers and lyrics are cached in the app's private storage
   - NetEase Cloud Music public web endpoints (music.163.com) — unofficial,
     unauthenticated endpoints; may change or rate-limit; used for CJK coverage.
   - LRCLIB (lrclib.net) — open lyrics library; requests identify the app via
-    User-Agent "Chengyin/0.7.0 (Android; dev.localaudio.player)".
+    User-Agent "Chengyin/1.0.0 (Android; dev.localaudio.player)".
 
 No telemetry, analytics, advertising or user accounts are built in.
 

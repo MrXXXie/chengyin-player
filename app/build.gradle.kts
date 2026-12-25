@@ -13,8 +13,8 @@ android {
         applicationId = "dev.localaudio.player"
         minSdk = 34
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.7.0-chengyin"
+        versionCode = 8
+        versionName = "1.0.0"
         ndk {
             abiFilters += "arm64-v8a"
         }
@@ -38,6 +38,9 @@ android {
         }
         release {
             isMinifyEnabled = false
+            // Signed with the Android debug keystore so release APKs are directly installable.
+            // Replace with your own private release signingConfig before publishing your own builds.
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 

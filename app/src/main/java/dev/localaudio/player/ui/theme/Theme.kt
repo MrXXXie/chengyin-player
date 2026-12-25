@@ -12,22 +12,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-val Obsidian = Color(0xFF0A0C10)
-val Surface1 = Color(0xFF12161C)
-val Surface2 = Color(0xFF1A2029)
-val Surface3 = Color(0xFF252D3A)
-val Amber = Color(0xFFF2B45C)
-val AmberDeep = Color(0xFFD08A28)
-val Teal = Color(0xFF6FD6C4)
-val Violet = Color(0xFFB49BFF)
-val TextPrimary = Color(0xFFF4F1EA)
-val TextSecondary = Color(0xFF98A2B3)
-val TextTertiary = Color(0xFF8A94A6)
-val OutlineSoft = Color(0xFF2A3140)
-val Danger = Color(0xFFFF6B6B)
-val TealDeep = Color(0xFF3FB8A6)
-val Stroke = Color(0x14FFFFFF)
-val SurfaceElevated = Color(0xFF1E2531)
+// 「曜石黄铜 · 静谧声学」 palette: obsidian layers, brushed brass primary, mineral teal only for verified states.
+val Obsidian = Color(0xFF090A0C)
+val Surface1 = Color(0xFF111317)
+val Surface2 = Color(0xFF171A20)
+val Surface3 = Color(0xFF20242D)
+val Amber = Color(0xFFD4A359)
+val AmberDeep = Color(0xFFA9783A)
+val Teal = Color(0xFF6FA89F)
+val Violet = Color(0xFF8B8F99)
+val TextPrimary = Color(0xFFF2EFE9)
+val TextSecondary = Color(0xFFA7ABB5)
+val TextTertiary = Color(0xFF7F8591)
+val OutlineSoft = Color(0xFF232730)
+val Danger = Color(0xFFD96C6C)
+val TealDeep = Color(0xFF3E7F76)
+val Stroke = Color(0x12FFFFFF)
+val SurfaceElevated = Color(0xFF171A20)
 
 /** Tabular numerals for durations and positions. */
 val TimeStyle = TextStyle(
@@ -47,15 +48,15 @@ private val AppShapes = Shapes(
 
 private val AppColors = darkColorScheme(
     primary = Amber,
-    onPrimary = Color(0xFF201500),
-    primaryContainer = Color(0xFF3B2A0C),
-    onPrimaryContainer = Color(0xFFFFE3B5),
+    onPrimary = Color(0xFF1A1205),
+    primaryContainer = Color(0xFF2E2414),
+    onPrimaryContainer = Color(0xFFF7E4C2),
     secondary = Teal,
-    onSecondary = Color(0xFF003730),
-    secondaryContainer = Color(0xFF123B36),
-    onSecondaryContainer = Color(0xFFB8F3E8),
+    onSecondary = Color(0xFF06201C),
+    secondaryContainer = Color(0xFF16302B),
+    onSecondaryContainer = Color(0xFFC9E5DF),
     tertiary = Violet,
-    onTertiary = Color(0xFF1A0F35),
+    onTertiary = Color(0xFF15171B),
     background = Obsidian,
     onBackground = TextPrimary,
     surface = Surface1,
@@ -64,16 +65,16 @@ private val AppColors = darkColorScheme(
     onSurfaceVariant = TextSecondary,
     surfaceContainer = Surface2,
     surfaceContainerHigh = Surface3,
-    surfaceContainerHighest = Color(0xFF2C3544),
+    surfaceContainerHighest = Color(0xFF262B35),
     outline = OutlineSoft,
-    outlineVariant = Color(0xFF222936),
+    outlineVariant = Color(0xFF1D2128),
     error = Danger,
     onError = Color(0xFF2B0000)
 )
 
 private val AppTypography = Typography(
-    headlineSmall = TextStyle(fontSize = 23.sp, lineHeight = 29.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp),
-    titleLarge = TextStyle(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold),
+    headlineSmall = TextStyle(fontSize = 25.sp, lineHeight = 31.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp),
+    titleLarge = TextStyle(fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold),
     titleMedium = TextStyle(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold),
     titleSmall = TextStyle(fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold),
     bodyLarge = TextStyle(fontSize = 15.sp, lineHeight = 21.sp),

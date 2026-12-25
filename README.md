@@ -1,13 +1,22 @@
 # 澄音 · Chengyin
 
+<img src="docs/icon-preview.png" width="104" align="right" alt="澄音 · 澄镜声阑图标" />
+
 > 高保真本地音频播放器 · Android · Jetpack Compose · Media3 · usbdac（UAC 直通）
 >
 > **License: GPL-3.0-only** · 无担保 · 完整许可见 [`LICENSE`](LICENSE) 与 [`NOTICE`](NOTICE)
 
 澄音（Chengyin）是一款面向本地曲库与 USB DAC 直连播放的 Android 高保真播放器。它的核心目标不是“能放”，而是：**在 USB DAC 直连档，把无损文件按源采样率与位深逐位送到外置 DAC；DSD 不转 PCM，直接以 DoP 封装送给 DAC；做不到无损的路径直接拒绝，而不是悄悄重采样/降位深。** 同时保留一个兼容性良好的系统混音档（Media3/ExoPlayer），并在界面上把二者清楚分开。
 
-> 当前版本：`0.7.0-chengyin`（versionCode 7），包名 `dev.localaudio.player`，minSdk 34 / targetSdk 36 / arm64-v8a。
-> 本仓库为源码仓库，不包含 APK、签名密钥或任何个人数据；请按下方步骤自行构建。
+> 当前版本：`1.0.0`（versionCode 8），包名 `dev.localaudio.player`，minSdk 34 / targetSdk 36 / arm64-v8a。
+> 官方 APK 见 [GitHub Releases](https://github.com/MrXXXie/chengyin-player/releases/latest)；仓库只含源码，不含 APK、签名密钥或任何个人数据。
+
+## 下载安装
+
+- **最新正式版**：[下载 `澄音-v1.0.0-release.apk`](https://github.com/MrXXXie/chengyin-player/releases/latest)（Android 14+，arm64-v8a，约 59 MB）
+- SHA-256：`A6AF942E8DD0B3265D8AFB470846C8100ACF11FF769530BDA468F2FAF741F6AB`
+- 构建类型：`release`（非 debuggable，无调试探针）；签名证书：Android Debug 自签名证书（SHA-256 指纹 `856cabff98744b5c72d138f079ca098c39d9fc0588989fef6a5fc752c5817a8e`）。可自行重新签名后分发；后续若更换私有发布密钥，旧版本需卸载重装。
+- 安装后首次启动需授予「音乐和音频」权限；连接 USB DAC 后在「输出」页选择 **USB DAC 直连** 并允许 USB 权限。
 
 ---
 
@@ -47,10 +56,13 @@
 - Seek 后 CRC 从跳转点重新累计；无损/DoP 线与采样率校验仍生效。
 
 ### 5. 界面
-- 品牌：**澄音 / CHENGYIN**；深色琥珀 + 青色强调；自适应应用图标。
-- 默认底部导航：**曲库 / 播放 / 输出**（播放页沉浸式隐藏底栏）；**「诊断」默认隐藏**，可在顶栏齿轮 →「底部导航」中自定义显示哪些页面并持久化。
-- 输出页精简：输出方式（系统混音 / USB DAC 直连）、USB DAC 选择与授权、可折叠系统输出设备、设备信息折叠卡、**高级与诊断默认折叠**（AAudio 探测、AudioTrack 直通探测、DAC 能力、测试音、完整诊断报告与诚实性说明全部收纳其中）。
-- UAC 播放页：紧凑封面、状态胶囊（如 `DSD DoP · Verified`）、可拖进度条、频谱（PCM 源自算 FFT；DSD 显示说明）、直连技术详情默认折叠（DAC / 源 / 线格式 / 流状态 / 无损状态 / CRC / 说明）。
+- 设计语言：**「曜石黄铜 · 静谧声学」**（由 Antigravity 设计）：纯曜石暗底 `#090A0C`、拉丝黄铜主色 `#D4A359`、矿青 `#6FA89F` 仅用于校验/活跃状态；以明度分层替代卡片描边与堆叠胶囊。
+- 应用图标：**「澄镜 · 声阑」**——270° 开口铂白 C 环 + 钛灰内静水弧 + 拉丝黄铜音核与 3 个锁相点；同时提供单色层（Android 13+ 主题图标）与顶栏品牌标。
+- 默认底部导航：**曲库 / 播放 / 输出**（64dp 极简栏、无 M3 椭圆指示胶囊、选中项顶部 16×2dp 黄铜短杠；播放页沉浸式隐藏底栏）；**「诊断」默认隐藏**，可在顶栏齿轮 →「底部导航」中自定义并持久化。
+- 曲库：单层紧凑顶栏（曲库 · 数量/时长 + 在线补全）、低噪搜索框、无描边筛选 chips、无边框曲目行与统一 16dp 对齐；播放中曲目以黄铜淡底与均衡条标识。
+- 播放页：方形大封面（244dp，16dp 圆角）替代圆形光晕；元信息收成单行小字；保留歌词/识别低噪动作、进度条与核心控制，移除冗余队列卡。
+- UAC 直连页：208dp 方形封面、单一状态胶囊（如 `DSD DoP · Verified` / `无损 · Verified`）、可拖进度条、黄铜色实时频谱（DSD 显示不转 PCM 说明）、直连技术详情默认折叠。
+- 输出页：双模式卡片（系统混音 / USB DAC 直连）、**活跃输出摘要卡**（设备 + 采样率/格式/独占三列）、USB DAC 选择与授权；系统输出设备折叠；**高级与诊断默认折叠**（AAudio 探测、AudioTrack 直通探测、DAC 能力、测试音、完整诊断报告与诚实性说明全部收纳其中）。
 - 在线补全、歌词弹窗、本机与音频能力卡（机型/系统/固件/SoC/内存/屏幕/混音属性/AAudio 属性/输出设备/引擎版本）。
 
 ### 6. 已验证结果（真机实测）
@@ -133,7 +145,7 @@ LocalAudioPlayer/
 - 仅当你主动点击「在线补全 / 在线识别」时，应用才通过 HTTPS 向下列服务发送**文字元数据**（标题、艺术家、专辑、时长；**绝不发送音频文件**）：
   - iTunes Search API（Apple）— 元数据与封面；
   - 网易云音乐公开 Web 接口（非官方、无需登录）— 中文曲目搜索/详情/歌词；接口稳定性与使用条款由上游控制，可能变化或限流；
-  - LRCLIB（lrclib.net）— 同步/纯文本歌词，User-Agent 标识为 `Chengyin/0.7.0 (Android; dev.localaudio.player)`。
+  - LRCLIB（lrclib.net）— 同步/纯文本歌词，User-Agent 标识为 `Chengyin/1.0.0 (Android; dev.localaudio.player)`。
 - 封面/歌词缓存在应用私有目录（`filesDir/covers`、`filesDir/enrichments.json`），不会修改你的音频文件；不随仓库分发任何曲库、封面或歌词数据。
 - 公开仓库不包含调试探针、设备标识、签名密钥或私人数据；诊断信息仅在应用内显示，不上传。
 
@@ -149,7 +161,7 @@ LocalAudioPlayer/
 7. **界面/系统兼容**：仅在 OPPO Android 16 + LINK20 DAC 上实测；其他机型/OEM 的 MediaStore、USB 权限、ColorOS/Android 版本差异未全面覆盖。AAudio 独占在 ColorOS 通常被系统白名单回退为 SHARED（应用内已如实说明）。
 8. **在线补全是文本匹配**（非音频指纹）；私人/小众/数字文件名曲目可能匹配不到；低分不写入。批量补全需在曲库点击并保持应用运行数分钟。
 9. **UAC 单曲独立线程**：无队列自动下一曲、无 MediaSession/通知栏媒体控制（系统混音档有）、无硬件音量 UI（usbdac 当前固定 -8 dB 硬件音量）；无 gapless/seamless。
-10. **构建产物**：仓库不含 APK；本机测试使用 debug 构建（无调试探针），公开分发 release 需自行配置签名。
+10. **构建与签名**：官方 APK 发布在 GitHub Releases；仓库不含 APK 与密钥。release 构建目前使用 Android Debug 自签名证书（便于直接安装与升级），如需私有签名请自行配置 `signingConfig` 后构建；使用不同签名覆盖安装前需卸载旧版。
 
 ---
 

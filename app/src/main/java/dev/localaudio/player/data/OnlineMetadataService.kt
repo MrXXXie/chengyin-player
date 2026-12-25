@@ -321,7 +321,7 @@ class OnlineMetadataService(private val context: Context) {
     private fun fetchLrclib(title: String, artist: String, album: String, durationMs: Long): LyricsResult? {
         val durSec = if (durationMs > 0) (durationMs / 1000).toInt() else 0
         val headers = mapOf(
-                "User-Agent" to "Chengyin/0.7.0 (Android; dev.localaudio.player)",
+                "User-Agent" to "Chengyin/1.0.0 (Android; dev.localaudio.player)",
             "Accept" to "application/json"
         )
         // 1) Exact signature lookup when we have enough information.
@@ -560,7 +560,7 @@ class OnlineMetadataService(private val context: Context) {
             connectTimeout = timeoutMs
             readTimeout = timeoutMs + 3000
             instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "Chengyin/0.7.0 (Android; dev.localaudio.player)")
+            setRequestProperty("User-Agent", "Chengyin/1.0.0 (Android; dev.localaudio.player)")
             setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
             headers.forEach { (k, v) -> setRequestProperty(k, v) }
         }
@@ -591,7 +591,7 @@ class OnlineMetadataService(private val context: Context) {
     companion object {
         private const val TAG = "OnlineMetadata"
         private const val MOBILE_UA =
-            "Chengyin/0.7.0 (Android; dev.localaudio.player) Mozilla/5.0 (Linux; Android 14; Mobile) " +
+            "Chengyin/1.0.0 (Android; dev.localaudio.player) Mozilla/5.0 (Linux; Android 14; Mobile) " +
                 "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
     }
 }

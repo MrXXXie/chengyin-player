@@ -45,6 +45,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.res.painterResource
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -158,6 +160,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
+import dev.localaudio.player.R
 import dev.localaudio.player.audio.OutputMode
 import dev.localaudio.player.audio.OutputState
 import dev.localaudio.player.audio.OutputStateStore
@@ -727,36 +730,25 @@ private fun AppTopBar(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .shadow(10.dp, RoundedCornerShape(14.dp), ambientColor = Amber.copy(alpha = 0.55f), spotColor = Amber.copy(alpha = 0.45f))
-                .clip(RoundedCornerShape(14.dp))
-                .background(Brush.linearGradient(listOf(Color(0xFFFFC978), Amber, AmberDeep)))
-                .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(14.dp)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.GraphicEq,
-                contentDescription = null,
-                tint = Color(0xFF1D1300),
-                modifier = Modifier.size(27.dp)
-            )
-        }
-        Spacer(Modifier.width(12.dp))
+        Image(
+            painter = painterResource(R.drawable.ic_brand_mark),
+            contentDescription = null,
+            modifier = Modifier.size(40.dp)
+        )
+        Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = "澄音",
                 style = MaterialTheme.typography.titleLarge,
                 color = TextPrimary,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 1.2.sp
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.6.sp
             )
             Text(
                 text = "CHENGYIN · 高保真本地音频",
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                color = accent.copy(alpha = 0.92f),
-                letterSpacing = 1.1.sp
+                color = TextTertiary,
+                letterSpacing = 1.3.sp
             )
         }
         if (usbActive) {
@@ -962,31 +954,48 @@ private fun AppBottomBar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    listOf(Surface1.copy(alpha = 0.55f), Surface1.copy(alpha = 0.98f))
-                )
-            )
+            .background(Color(0xFF0F1114).copy(alpha = 0.95f))
     ) {
-        HorizontalDivider(color = Color.White.copy(alpha = 0.06f))
-        NavigationBar(
-            containerColor = Color.Transparent,
-            tonalElevation = 0.dp
+        HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 0.5.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .height(64.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             tabs.forEach { tab ->
-                NavigationBarItem(
-                    selected = selected == tab,
-                    onClick = { onSelect(tab) },
-                    icon = { Icon(iconForTab(tab), contentDescription = tab.label) },
-                    label = { Text(tab.label, style = MaterialTheme.typography.labelMedium) },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = Amber,
-                        selectedTextColor = Amber,
-                        indicatorColor = Amber.copy(alpha = 0.16f),
-                        unselectedIconColor = TextSecondary,
-                        unselectedTextColor = TextSecondary
+                val selectedTab = selected == tab
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable { onSelect(tab) },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(16.dp)
+                            .height(2.dp)
+                            .clip(RoundedCornerShape(1.dp))
+                            .background(if (selectedTab) Amber else Color.Transparent)
                     )
-                )
+                    Spacer(Modifier.height(7.dp))
+                    Icon(
+                        imageVector = iconForTab(tab),
+                        contentDescription = tab.label,
+                        tint = if (selectedTab) TextPrimary else TextTertiary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = tab.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (selectedTab) TextPrimary else TextTertiary,
+                        fontWeight = if (selectedTab) FontWeight.SemiBold else FontWeight.Normal
+                    )
+                }
             }
         }
     }
@@ -1082,21 +1091,21 @@ private fun LibraryScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
-                .padding(top = 4.dp, bottom = 2.dp),
-            verticalAlignment = Alignment.Bottom
+                .padding(top = 2.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "曲库",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = TextPrimary,
-                    fontWeight = FontWeight.Bold
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Amber,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 1.2.sp
                 )
-                Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "${tracks.size} 首本地音频 · ${formatDurationLong(totalMs)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
+                    text = "${tracks.size} 首 · ${formatDurationLong(totalMs)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextTertiary
                 )
             }
             if (scanning) {
@@ -1109,8 +1118,7 @@ private fun LibraryScreen(
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(Amber.copy(alpha = 0.14f))
-                        .border(1.dp, Amber.copy(alpha = 0.35f), RoundedCornerShape(50))
+                        .background(Amber.copy(alpha = 0.10f))
                         .clickable { onEnrich() }
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -1132,8 +1140,7 @@ private fun LibraryScreen(
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(Surface2.copy(alpha = 0.85f))
-                        .border(1.dp, Stroke, RoundedCornerShape(50))
+                        .background(Surface2.copy(alpha = 0.65f))
                         .clickable { onEnrich() }
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -1168,8 +1175,7 @@ private fun LibraryScreen(
                 trackColor = Surface3
             )
         }
-        Spacer(Modifier.height(10.dp))
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(4.dp))
         OutlinedTextField(
             value = query,
             onValueChange = onQueryChange,
@@ -1186,14 +1192,14 @@ private fun LibraryScreen(
                 }
             },
             singleLine = true,
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(14.dp),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = Amber.copy(alpha = 0.7f),
-                unfocusedBorderColor = Color.White.copy(alpha = 0.05f),
-                focusedContainerColor = Surface2,
-                unfocusedContainerColor = Surface2.copy(alpha = 0.85f),
+                focusedBorderColor = Amber.copy(alpha = 0.45f),
+                unfocusedBorderColor = Color.Transparent,
+                focusedContainerColor = Surface1,
+                unfocusedContainerColor = Surface1,
                 cursorColor = Amber,
                 focusedTextColor = TextPrimary,
                 unfocusedTextColor = TextPrimary
@@ -1337,19 +1343,15 @@ private fun PillChip(text: String, selected: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
-            .background(if (selected) Amber else Surface2.copy(alpha = 0.85f))
-            .border(
-                width = 1.dp,
-                color = if (selected) Amber else Color.White.copy(alpha = 0.07f),
-                shape = RoundedCornerShape(50)
-            )
+            .background(if (selected) Amber.copy(alpha = 0.16f) else Surface1.copy(alpha = 0.6f))
             .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelMedium,
-            color = if (selected) Color(0xFF201500) else TextSecondary
+            color = if (selected) Amber else TextSecondary,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
         )
     }
 }
@@ -1389,31 +1391,17 @@ private fun TrackRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 2.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(
-                if (isCurrent) {
-                    Brush.horizontalGradient(
-                        listOf(Amber.copy(alpha = 0.16f), Amber.copy(alpha = 0.05f), Color.Transparent)
-                    )
-                } else {
-                    Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
-                }
-            )
-            .border(
-                1.dp,
-                if (isCurrent) Amber.copy(alpha = 0.22f) else Color.Transparent,
-                RoundedCornerShape(16.dp)
-            )
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (isCurrent) Amber.copy(alpha = 0.08f) else Color.Transparent)
             .clickable { onClick() }
-            .padding(horizontal = 10.dp, vertical = 7.dp),
+            .padding(horizontal = 8.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         TrackArtwork(
             trackId = track.id,
             uri = LibraryRepository.trackUri(track.id),
             size = 52.dp,
-            corner = 14.dp,
-            modifier = Modifier.shadow(5.dp, RoundedCornerShape(14.dp)),
+            corner = 11.dp,
             coverFile = coverFile
         )
         Spacer(Modifier.width(12.dp))
@@ -1502,9 +1490,9 @@ private fun ModePill(mode: OutputMode) {
 private fun InfoPill(text: String, color: Color = TextSecondary) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(Surface2)
-            .padding(horizontal = 10.dp, vertical = 5.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(Surface2.copy(alpha = 0.55f))
+            .padding(horizontal = 9.dp, vertical = 4.dp)
     ) {
         Text(text, style = MaterialTheme.typography.labelSmall, color = color)
     }
@@ -1641,38 +1629,24 @@ private fun PlayerScreen(
             ModePill(outputState.mode)
         }
         Spacer(Modifier.height(14.dp))
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(276.dp)) {
-            Box(
-                modifier = Modifier
-                    .size(276.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.radialGradient(listOf(accent.copy(alpha = pulse), Color.Transparent))
-                    )
-            )
-            Box(
-                modifier = Modifier
-                    .size(244.dp)
-                    .clip(CircleShape)
-                    .background(Brush.radialGradient(listOf(Color(0xFF0F131A), Surface1)))
-                    .border(1.dp, Color.White.copy(alpha = 0.05f), CircleShape)
-            )
+        Box(
+            modifier = Modifier
+                .size(244.dp)
+                .graphicsLayer {
+                    scaleX = artScale
+                    scaleY = artScale
+                }
+                .shadow(18.dp, RoundedCornerShape(16.dp), ambientColor = accent.copy(alpha = 0.45f), spotColor = accent.copy(alpha = 0.3f))
+        ) {
             TrackArtwork(
                 trackId = snapshot.mediaId.toLongOrNull() ?: -1L,
                 uri = snapshot.uri,
-                size = 212.dp,
-                corner = 26.dp,
-                coverFile = coverFile,
-                modifier = Modifier
-                    .graphicsLayer {
-                        scaleX = artScale
-                        scaleY = artScale
-                    }
-                    .shadow(20.dp, RoundedCornerShape(26.dp), ambientColor = accent, spotColor = accent)
-                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(26.dp))
+                size = 244.dp,
+                corner = 16.dp,
+                coverFile = coverFile
             )
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(14.dp))
         Text(
             text = displayTitle,
             style = MaterialTheme.typography.headlineSmall,
@@ -1700,16 +1674,17 @@ private fun PlayerScreen(
             )
         }
         Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            InfoPill(formatLabel(snapshot.mimeType), formatColor(snapshot.mimeType))
-            InfoPill(
-                if (outputState.mode == OutputMode.EXCLUSIVE) "AAudio EXCLUSIVE 请求" else "系统混音 48kHz",
-                if (outputState.mode == OutputMode.EXCLUSIVE) Teal else Amber
-            )
-            if (enrichment?.source?.isNotBlank() == true) {
-                InfoPill("在线：${enrichment.source}", Teal)
-            }
+        val metaBits = buildList {
+            add(formatLabel(snapshot.mimeType))
+            add(if (outputState.mode == OutputMode.EXCLUSIVE) "AAudio EXCLUSIVE 请求" else "系统混音 48kHz")
+            if (enrichment?.source?.isNotBlank() == true) add("在线：${enrichment.source}")
         }
+        Text(
+            text = metaBits.joinToString("  ·  "),
+            style = MaterialTheme.typography.labelSmall,
+            color = TextTertiary,
+            textAlign = TextAlign.Center
+        )
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SmallActionChip(
@@ -1860,47 +1835,6 @@ private fun PlayerScreen(
                     tint = if (repeat != Player.REPEAT_MODE_OFF) Amber else TextSecondary,
                     modifier = Modifier.size(22.dp)
                 )
-            }
-        }
-        Spacer(Modifier.height(17.dp))
-        Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = Surface1.copy(alpha = 0.74f),
-            border = BorderStroke(1.dp, Stroke),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier.padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Teal.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.QueueMusic,
-                        contentDescription = null,
-                        tint = Teal,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("播放队列", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                    Text(
-                        text = if (snapshot.queueCount > 0) {
-                            "${snapshot.queueCount} 首 · 当前第 ${snapshot.queueIndex + 1} 首"
-                        } else {
-                            "尚未开始播放"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
-                    )
-                }
-                Text("输出状态见「输出」", style = MaterialTheme.typography.labelSmall, color = TextTertiary)
             }
         }
         Spacer(Modifier.height(24.dp))
@@ -2113,38 +2047,24 @@ private fun UsbDirectPlayerScreen(
             }
         }
         Spacer(Modifier.height(8.dp))
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(224.dp)) {
-            Box(
-                modifier = Modifier
-                    .size(224.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.radialGradient(listOf(Teal.copy(alpha = pulse), Color.Transparent))
-                    )
-            )
-            Box(
-                modifier = Modifier
-                    .size(196.dp)
-                    .clip(CircleShape)
-                    .background(Brush.radialGradient(listOf(Color(0xFF0E1517), Surface1)))
-                    .border(1.dp, Teal.copy(alpha = 0.08f), CircleShape)
-            )
+        Box(
+            modifier = Modifier
+                .size(208.dp)
+                .graphicsLayer {
+                    scaleX = artScale
+                    scaleY = artScale
+                }
+                .shadow(16.dp, RoundedCornerShape(15.dp), ambientColor = accent.copy(alpha = 0.45f), spotColor = accent.copy(alpha = 0.3f))
+        ) {
             TrackArtwork(
                 trackId = state.trackId,
                 uri = artworkUri,
-                size = 164.dp,
-                corner = 22.dp,
-                coverFile = coverFile,
-                modifier = Modifier
-                    .graphicsLayer {
-                        scaleX = artScale
-                        scaleY = artScale
-                    }
-                    .shadow(16.dp, RoundedCornerShape(22.dp), ambientColor = Teal, spotColor = Teal)
-                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(22.dp))
+                size = 208.dp,
+                corner = 15.dp,
+                coverFile = coverFile
             )
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
         Text(
             text = displayTitle,
             style = MaterialTheme.typography.headlineSmall,
@@ -2465,8 +2385,7 @@ private fun SmallActionChip(
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
-            .background(Surface2.copy(alpha = if (enabled) 0.85f else 0.4f))
-            .border(1.dp, Stroke, RoundedCornerShape(50))
+            .background(Surface2.copy(alpha = if (enabled) 0.55f else 0.25f))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 11.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -2501,7 +2420,7 @@ private fun SpectrumPanel(active: Boolean, modifier: Modifier = Modifier) {
             Text(
                 "实时频谱",
                 style = MaterialTheme.typography.labelSmall,
-                color = Teal,
+                color = Amber,
                 fontWeight = FontWeight.Bold
             )
             Spacer(Modifier.width(6.dp))
@@ -2528,7 +2447,7 @@ private fun SpectrumPanel(active: Boolean, modifier: Modifier = Modifier) {
                 val y = maxH - h
                 drawRoundRect(
                     brush = Brush.verticalGradient(
-                        listOf(Teal, Color(0xFF3FB8A6)),
+                        listOf(Amber, AmberDeep),
                         startY = y,
                         endY = maxH
                     ),

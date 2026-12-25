@@ -109,8 +109,8 @@ private fun OutChoiceCard(
             .fillMaxWidth()
             .padding(vertical = 4.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(if (selected) iconTint.copy(alpha = 0.10f) else Surface1.copy(alpha = 0.65f))
-            .border(1.dp, if (selected) iconTint.copy(alpha = 0.45f) else Stroke, RoundedCornerShape(16.dp))
+            .background(if (selected) Surface2 else Surface1.copy(alpha = 0.55f))
+            .border(1.dp, if (selected) Amber.copy(alpha = 0.45f) else Color.Transparent, RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -138,6 +138,15 @@ private fun OutChoiceCard(
                 modifier = Modifier.size(20.dp)
             )
         }
+    }
+}
+
+@Composable
+private fun OutMetric(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier = modifier) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = TextTertiary)
+        Spacer(Modifier.height(2.dp))
+        Text(value, style = MaterialTheme.typography.bodySmall, color = TextPrimary, maxLines = 1)
     }
 }
 
@@ -369,6 +378,42 @@ fun OutputScreen(
                 }
             }
         )
+        val wireRate = Regex("wire=(\\d+)Hz").find(usbState.wireInfo)?.groupValues?.getOrNull(1)
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = Surface2,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 10.dp)
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("活跃输出", style = MaterialTheme.typography.labelSmall, color = TextTertiary, letterSpacing = 1.2.sp)
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            when {
+                                usbState.enabled && usbState.dacName.isNotBlank() -> "USB DAC · ${usbState.dacName}"
+                                usbState.enabled -> "USB DAC 直连"
+                                outputState.mode == OutputMode.EXCLUSIVE -> "AAudio EXCLUSIVE（系统混音请求）"
+                                else -> "系统混音 · 48 kHz"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    val dotColor = if (usbState.isError) Danger else if (usbState.enabled) Amber else Teal
+                    Box(modifier = Modifier.size(8.dp).clip(RoundedCornerShape(50)).background(dotColor))
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    OutMetric("采样率", if (usbState.enabled && wireRate != null) "$wireRate Hz" else "跟随源", Modifier.weight(1f))
+                    OutMetric("格式", if (usbState.dsd) "DSD DoP" else if (usbState.enabled) "PCM 直写" else "16-bit 解码", Modifier.weight(1f))
+                    OutMetric("独占", if (usbState.enabled) "绕过混音" else "系统混音", Modifier.weight(1f))
+                }
+            }
+        }
         if (usbState.enabled || usbState.isError) {
             val status = when {
                 usbState.isError && usbState.message.isNotBlank() -> usbState.message
@@ -532,7 +577,6 @@ fun OutputScreen(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
                 .background(Surface1.copy(alpha = 0.75f))
-                .border(1.dp, Stroke, RoundedCornerShape(16.dp))
                 .clickable { deviceInfoOpen = !deviceInfoOpen }
                 .animateContentSize()
                 .padding(14.dp)
@@ -588,7 +632,6 @@ fun OutputScreen(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
                 .background(Surface1.copy(alpha = 0.6f))
-                .border(1.dp, Stroke, RoundedCornerShape(16.dp))
                 .clickable { advancedOpen = !advancedOpen }
                 .animateContentSize()
                 .padding(14.dp)
