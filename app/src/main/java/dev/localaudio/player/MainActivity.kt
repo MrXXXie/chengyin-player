@@ -20,6 +20,7 @@ import dev.localaudio.player.data.LibraryRepository
 import dev.localaudio.player.data.EnrichmentStore
 import dev.localaudio.player.playback.PlaybackService
 import dev.localaudio.player.ui.PlayerApp
+import dev.localaudio.player.ui.trimArtworkCaches
 import dev.localaudio.player.audio.UsbDirectPlayer
 
 class MainActivity : ComponentActivity() {
@@ -67,5 +68,10 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         controller?.release()
         super.onDestroy()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        trimArtworkCaches(level)
     }
 }

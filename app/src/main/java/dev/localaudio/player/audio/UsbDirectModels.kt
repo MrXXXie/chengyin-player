@@ -20,6 +20,8 @@ data class UsbDirectState(
     val pcmCrc32: String = "",
     val lossless: Boolean = false,
     val dsd: Boolean = false,
+    val dsp: Boolean = false,
+    val dspLabel: String = "",
     val message: String = "",
     val isError: Boolean = false,
     val dacName: String = ""

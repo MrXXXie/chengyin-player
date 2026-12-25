@@ -17,6 +17,9 @@ Key points:
 - **Oboe 1.11.2**, **AndroidX Media3/Room/Compose**, **Kotlin**, **coroutines**,
   **Gradle wrapper** — Apache License 2.0; text in `licenses/Apache-2.0.txt`.
 - **libc++_shared.so** — Apache License 2.0 WITH LLVM-exception.
+- **AutoEq headphone library** (736 presets from oratory1990 measurements) —
+  MIT License, Copyright (c) 2018-2022 Jaakko Pasanen; text in
+  `licenses/AutoEq-LICENSE.txt`; data in `app/src/main/assets/headphones.json`.
 - Optional online metadata providers (iTunes Search, NetEase Cloud Music public
   endpoints, LRCLIB) receive only text metadata; see `NOTICE` and `README.md`.
 

@@ -61,6 +61,7 @@ object UsbDirectPlayer {
 
     fun init(context: Context) {
         val app = context.applicationContext
+        DspStore.init(app)
         val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         enabled = prefs.getBoolean(KEY_ENABLED, false)
         deviceName = prefs.getString(KEY_DEVICE, "") ?: ""
@@ -154,6 +155,8 @@ object UsbDirectPlayer {
                 pcmCrc32 = "",
                 lossless = false,
                 dsd = false,
+                dsp = false,
+                dspLabel = "",
                 message = "正在打开 USB DAC…",
                 isError = false,
                 dacName = dac.productName
@@ -212,6 +215,12 @@ object UsbDirectPlayer {
 
         @Volatile
         private var posRateOverride: Int = 0
+
+        @Volatile
+        private var dspChain: Boolean = false
+
+        @Volatile
+        private var dspLabel: String = ""
 
         fun start() {
             worker = Thread({ run() }, "UsbDirectPlayback").apply {
@@ -276,6 +285,8 @@ object UsbDirectPlayer {
                     sourceInfo = "",
                     lossless = false,
                     dsd = false,
+                    dsp = false,
+                    dspLabel = "",
                     message = if (paused) "正在跳转…（保持暂停）" else "正在跳转…"
                 )
             }
@@ -334,7 +345,9 @@ object UsbDirectPlayer {
                     ,
                     pcmCrc32 = crcHex.ifBlank { st.pcmCrc32 },
                     lossless = losslessChain || st.lossless,
-                    dsd = dsdChain || st.dsd
+                    dsd = dsdChain || st.dsd,
+                    dsp = dspChain || st.dsp,
+                    dspLabel = if (dspLabel.isNotBlank()) dspLabel else st.dspLabel
                 )
             }
         }
@@ -399,14 +412,18 @@ object UsbDirectPlayer {
                 wire = fmt
                 dsdChain = true
                 losslessChain = true
+                dspChain = false
+                dspLabel = ""
                 if (paused) {
                     try {
                         dop.pause()
                     } catch (_: Throwable) {
                     }
                 }
-                val desc = "${src.description} · 输出 ${fmt.sampleRate}Hz/${fmt.channels}ch/24bit DoP"
-                UsbDirectStore.update { it.copy(sourceInfo = desc, dsd = true, lossless = true) }
+                val dspBypass = DspStore.state.value.enabled
+                val desc = "${src.description} · 输出 ${fmt.sampleRate}Hz/${fmt.channels}ch/24bit DoP" +
+                    if (dspBypass) " · EQ/DSP 自动旁路（DSD 保持无损）" else ""
+                UsbDirectStore.update { it.copy(sourceInfo = desc, dsd = true, lossless = true, dsp = false, dspLabel = "") }
                 val durMs = if (track.durationMs > 0) track.durationMs else (src.totalByteFrames * 8000L / dsdRate)
                 crc.reset()
                 crcHex = ""
@@ -582,6 +599,17 @@ object UsbDirectPlayer {
                 // Only integer WAV PCM and dr_flac FLAC are exact bit-preserving chains.
                 // WAV float32 is converted to int32 and is labeled as a conversion (not "位深保持").
                 losslessChain = track.codec == "WAV PCM" || track.codec == "FLAC"
+                val dspSnapshot = DspStore.state.value.takeIf { it.enabled && it.bands.isNotEmpty() && !it.isFlat }
+                if (dspSnapshot != null) {
+                    // App-side PEQ works even though Android AudioEffects cannot attach to the
+                    // exclusive UAC path. Enabling DSP intentionally gives up source bit-exactness.
+                    losslessChain = false
+                    dspChain = true
+                    dspLabel = dspSnapshot.label
+                } else {
+                    dspChain = false
+                    dspLabel = ""
+                }
                 val request = StreamRequest.pcm(src.sampleRate, src.channels, src.bits)
                 val fmt = s.negotiate(request)
                 Log.i(
@@ -625,8 +653,11 @@ object UsbDirectPlayer {
                     throw IllegalStateException("DAC 槽位 ${fmt.subslotBytes}B 小于目标样本 ${src.bits}bit/${targetBytes}B")
                 }
                 val needsConvert = !intMatches
-                val desc = "${src.description} · 输出 ${src.sampleRate}Hz/${src.channels}ch/${src.bits}bit"
-                UsbDirectStore.update { it.copy(sourceInfo = desc) }
+                val desc = "${src.description} · 输出 ${src.sampleRate}Hz/${src.channels}ch/${src.bits}bit" +
+                    if (dspSnapshot != null) " · DSP:${dspSnapshot.label}（非源码位精确）" else ""
+                UsbDirectStore.update {
+                    it.copy(sourceInfo = desc, dsp = dspSnapshot != null, dspLabel = dspSnapshot?.label.orEmpty())
+                }
                 crc.reset()
                 crcHex = ""
                 UsbDirectStore.update { it.copy(pcmCrc32 = "") }
@@ -640,7 +671,10 @@ object UsbDirectPlayer {
                 val crcScratch = ByteArray(32 * 1024)
                 val analyzer = SpectrumAnalyzer(src.sampleRate)
                 var lastSpectrumNs = 0L
-                val wireBuf = if (needsConvert) {
+                val dsp = dspSnapshot?.let { PeqProcessor(src.sampleRate, src.channels, it.bands, it.preampDb) }
+                val useDsp = dsp != null
+                val floatScratch = if (useDsp) FloatArray(rawFrames * src.channels) else null
+                val wireBuf = if (needsConvert || useDsp) {
                     ByteBuffer.allocateDirect(rawFrames * wireFrameBytes).order(ByteOrder.LITTLE_ENDIAN)
                 } else {
                     raw
@@ -668,7 +702,21 @@ object UsbDirectPlayer {
                         SpectrumStore.update(analyzer.compute())
                     }
                     val outBuf: ByteBuffer
-                    if (needsConvert) {
+                    if (useDsp) {
+                        val channels = src.channels
+                        val scratch = floatScratch!!
+                        val srcBytes = src.rawSampleBytes
+                        for (i in 0 until frames * channels) {
+                            scratch[i] = readSampleFloat(raw, i * srcBytes, src)
+                        }
+                        dsp!!.process(scratch, frames, channels)
+                        wireBuf.clear()
+                        for (i in 0 until frames * channels) {
+                            writeWireFloat(wireBuf, scratch[i], fmt.validBits, fmt.subslotBytes)
+                        }
+                        wireBuf.flip()
+                        outBuf = wireBuf
+                    } else if (needsConvert) {
                         wireBuf.clear()
                         convertToWire(raw, frames, src, fmt.subslotBytes, wireBuf)
                         wireBuf.flip()
@@ -713,7 +761,8 @@ object UsbDirectPlayer {
                         Log.i(
                             TAG,
                             "progress t=${now - t0}ms startFrame=$startFrame written=$totalBytesWritten playedFrames=${stream.playedFrames} " +
-                                "writable=${stream.writableBytes} bp=${stream.bitPerfect.value}"
+                                "writable=${stream.writableBytes} bp=${stream.bitPerfect.value}" +
+                                (if (useDsp) " dsp=${dspLabel} clipped=${dsp?.peakClipped}" else "")
                         )
                     }
                 }

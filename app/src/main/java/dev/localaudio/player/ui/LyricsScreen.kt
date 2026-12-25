@@ -1,0 +1,530 @@
+package dev.localaudio.player.ui
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import dev.localaudio.player.data.TrackEnrichment
+import dev.localaudio.player.ui.theme.Amber
+import dev.localaudio.player.ui.theme.Obsidian
+import dev.localaudio.player.ui.theme.TextPrimary
+import dev.localaudio.player.ui.theme.TextSecondary
+import dev.localaudio.player.ui.theme.TextTertiary
+import kotlin.math.max
+
+/*
+ * Full-screen lyrics inspired by Olbyine 1.5 / LyricKt:
+ * - enhanced LRC <mm:ss.xx> word timings with a per-word karaoke sweep;
+ * - automatic spring-like scroll keeping the active line around the upper-middle;
+ * - duet lines (v1:/v2:) aligned left/right;
+ * - full-screen cover backdrop (tiny 96px cover decode, no heavy blur);
+ * - tap a synced line to seek (system player or UAC direct).
+ */
+
+data class LyricToken(
+    val text: String,
+    val startMs: Long,
+    val endMs: Long,
+    val charStart: Int,
+    val charEnd: Int
+)
+
+data class LyricLine(
+    val timeMs: Long,
+    val text: String,
+    val tokens: List<LyricToken>,
+    val voice: Int = 0,
+    val explicitWords: Boolean = false
+)
+
+private val LINE_TIME_RE = Regex("""\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?]""")
+private val WORD_TIME_RE = Regex("""<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>""")
+private val OFFSET_RE = Regex("""^\[offset:\s*([+-]?\d+)]""", RegexOption.IGNORE_CASE)
+private val VOICE_RE = Regex("""^(?:v|V)([12])\s*[:：]\s*""")
+
+private fun timeToMs(min: String, sec: String, frac: String): Long {
+    val m = min.toLongOrNull() ?: 0L
+    val s = sec.toLongOrNull() ?: 0L
+    val f = when (frac.length) {
+        0 -> 0L
+        1 -> (frac.toLongOrNull() ?: 0L) * 100L
+        2 -> (frac.toLongOrNull() ?: 0L) * 10L
+        else -> frac.take(3).toLongOrNull() ?: 0L
+    }
+    return m * 60_000L + s * 1_000L + f
+}
+
+/** Parses plain or enhanced LRC. Returns sorted lines with word tokens (implicit if no <tags>). */
+fun parseEnhancedLyrics(lrc: String): List<LyricLine> {
+    if (lrc.isBlank()) return emptyList()
+    var globalOffset = 0L
+    val rawLines = lrc.lines()
+    val offsetMatch = OFFSET_RE.find(rawLines.firstOrNull()?.trim().orEmpty())
+    if (offsetMatch != null) globalOffset = offsetMatch.groupValues[1].toLongOrNull() ?: 0L
+    val entries = ArrayList<RawLine>()
+    for (raw in rawLines) {
+        val t = raw.trim()
+        if (t.isEmpty()) continue
+        if (OFFSET_RE.matches(t)) continue
+        val matches = LINE_TIME_RE.findAll(raw).toList()
+        if (matches.isEmpty()) continue
+        var rest = LINE_TIME_RE.replace(raw, "").trim()
+        if (rest.isEmpty()) continue
+        var voice = 0
+        VOICE_RE.find(rest)?.let { m ->
+            voice = m.groupValues[1].toIntOrNull() ?: 0
+            rest = rest.substring(m.range.last + 1).trim()
+        }
+        if (rest.isEmpty()) continue
+        val bases = matches.map { m -> timeToMs(m.groupValues[1], m.groupValues[2], m.groupValues[3]) }
+        val wordsRaw = ArrayList<Pair<String, Long>>()
+        var explicit = false
+        val wordMatches = WORD_TIME_RE.findAll(rest).toList()
+        if (wordMatches.isNotEmpty()) {
+            explicit = true
+            val firstTag = wordMatches.first().range.first
+            val lead = rest.substring(0, firstTag)
+            if (lead.isNotEmpty()) {
+                wordsRaw.add(lead to bases.first())
+            }
+            for ((idx, wm) in wordMatches.withIndex()) {
+                val start = wm.range.last + 1
+                val end = if (idx + 1 < wordMatches.size) wordMatches[idx + 1].range.first else rest.length
+                val text = rest.substring(start, end)
+                val ms = timeToMs(wm.groupValues[1], wm.groupValues[2], wm.groupValues[3])
+                if (text.isNotEmpty()) wordsRaw.add(text to ms)
+            }
+        }
+        val plainText = if (explicit) wordsRaw.joinToString("") { it.first }.trimEnd() else rest
+        if (plainText.isEmpty()) continue
+        for (base in bases) {
+            entries.add(RawLine(base + globalOffset, plainText, voice, explicit, wordsRaw, base))
+        }
+    }
+    if (entries.isEmpty()) return emptyList()
+    entries.sortBy { it.timeMs }
+    // Remove exact duplicate timestamps (keep the richer/longer line).
+    val dedup = ArrayList<RawLine>()
+    for (e in entries) {
+        if (dedup.isNotEmpty() && dedup.last().timeMs == e.timeMs) {
+            if (e.plain.length > dedup.last().plain.length) dedup[dedup.lastIndex] = e
+        } else {
+            dedup.add(e)
+        }
+    }
+    val out = ArrayList<LyricLine>(dedup.size)
+    for (i in dedup.indices) {
+        val e = dedup[i]
+        val nextTime = dedup.getOrNull(i + 1)?.timeMs
+        val heuristicEnd = e.timeMs + max(1800L, e.plain.length * 260L)
+        val lineEnd = when {
+            nextTime != null && nextTime > e.timeMs -> minOf(nextTime, e.timeMs + max(6500L, e.plain.length * 520L))
+            else -> heuristicEnd
+        }
+        val tokens = ArrayList<LyricToken>(e.plain.length)
+        if (e.explicit && e.wordsRaw.isNotEmpty()) {
+            var charCursor = 0
+            val words = e.wordsRaw.toMutableList()
+            // Align explicit word start times relative to the entry timestamp.
+            val delta = e.timeMs - e.baseMs
+            for (wi in words.indices) {
+                val w = words[wi]
+                val start = (w.second + delta).coerceAtLeast(e.timeMs)
+                var end = if (wi + 1 < words.size) (words[wi + 1].second + delta).coerceAtLeast(start) else lineEnd
+                if (end <= start) end = start + 180L
+                val text = w.first
+                val cStart = charCursor
+                val cEnd = (charCursor + text.length).coerceAtMost(e.plain.length)
+                if (cEnd > cStart) {
+                    tokens.add(LyricToken(text.take(cEnd - cStart), start, end, cStart, cEnd))
+                }
+                charCursor += text.length
+            }
+        }
+        if (tokens.isEmpty()) {
+            // Implicit word timing: distribute characters evenly across the line duration.
+            val chars = e.plain
+            val n = chars.length
+            val total = (lineEnd - e.timeMs).coerceAtLeast(600L)
+            for (ci in 0 until n) {
+                val start = e.timeMs + (total * ci / n)
+                val end = e.timeMs + (total * (ci + 1) / n)
+                tokens.add(LyricToken(chars[ci].toString(), start, max(start + 60L, end), ci, ci + 1))
+            }
+        }
+        out.add(LyricLine(e.timeMs, e.plain, tokens, e.voice, e.explicit))
+    }
+    return out
+}
+
+private data class RawLine(
+    val timeMs: Long,
+    val plain: String,
+    val voice: Int,
+    val explicit: Boolean,
+    val wordsRaw: List<Pair<String, Long>>,
+    val baseMs: Long
+)
+
+@Composable
+fun LyricsScreen(
+    title: String,
+    artist: String,
+    enrichment: TrackEnrichment?,
+    positionMs: Long,
+    durationMs: Long,
+    trackId: Long,
+    uri: android.net.Uri?,
+    coverFile: String?,
+    onSeek: ((Long) -> Unit)?,
+    onDismiss: () -> Unit
+) {
+    val synced = remember(enrichment?.lyricsSynced) {
+        enrichment?.lyricsSynced?.takeIf { it.isNotBlank() }?.let { parseEnhancedLyrics(it) }.orEmpty()
+    }
+    val plainLines = remember(enrichment?.lyricsPlain) {
+        enrichment?.lyricsPlain?.takeIf { it.isNotBlank() }?.split('\n')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+    }
+    val source = enrichment?.lyricsSource.orEmpty()
+    val hasLyrics = synced.isNotEmpty() || plainLines.isNotEmpty()
+    val backdrop = rememberArtworkBitmap(trackId, uri, px = 96, coverFile = coverFile)
+    val listState = rememberLazyListState()
+    val activeIndex = remember(synced, positionMs) {
+        if (synced.isEmpty()) -1 else synced.indexOfLast { it.timeMs <= positionMs }
+    }
+    LaunchedEffect(activeIndex) {
+        if (activeIndex >= 0) {
+            val target = (activeIndex - 2).coerceAtLeast(0)
+            runCatching { listState.animateScrollToItem(target) }
+        }
+    }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    ) {
+        Box(modifier = Modifier.fillMaxSize().background(Obsidian)) {
+            if (backdrop != null) {
+                val imageBitmap = remember(backdrop) { backdrop.asImageBitmap() }
+                Image(
+                    bitmap = imageBitmap,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                    alpha = 0.18f
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Obsidian.copy(alpha = 0.72f),
+                                Obsidian.copy(alpha = 0.90f),
+                                Obsidian
+                            )
+                        )
+                    )
+            )
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(start = 8.dp, end = 16.dp, top = 6.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "收起歌词",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = buildString {
+                                append(artist)
+                                if (source.isNotBlank()) append(" · 歌词：$source")
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextTertiary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                if (!hasLyrics) {
+                    Box(
+                        modifier = Modifier.weight(1f).fillMaxWidth().padding(32.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                imageVector = Icons.Rounded.Subtitles,
+                                contentDescription = null,
+                                tint = TextTertiary,
+                                modifier = Modifier.size(44.dp)
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            Text("暂无歌词", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "可在播放页点击「在线识别」补全歌词；支持 LRC / 增强逐字 LRC",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                } else if (synced.isNotEmpty()) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 36.dp, bottom = 160.dp),
+                        verticalArrangement = Arrangement.spacedBy(24.dp)
+                    ) {
+                        itemsIndexed(synced) { index, line ->
+                            val isActive = index == activeIndex
+                            val distance = kotlin.math.abs(index - max(activeIndex, 0))
+                            val align = when (line.voice) {
+                                1 -> TextAlign.Start
+                                2 -> TextAlign.End
+                                else -> TextAlign.Center
+                            }
+                            val rowModifier = Modifier
+                                .fillMaxWidth()
+                                .let { m ->
+                                    if (onSeek != null) m.clickable { onSeek(line.timeMs) } else m
+                                }
+                            Box(modifier = rowModifier) {
+                                if (isActive) {
+                                    KaraokeLine(
+                                        line = line,
+                                        positionMs = positionMs,
+                                        voice = line.voice,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                } else {
+                                    Text(
+                                        text = line.text,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        style = TextStyle(
+                                            fontSize = if (distance <= 1) 18.sp else 16.sp,
+                                            lineHeight = 28.sp,
+                                            fontWeight = if (distance <= 1) FontWeight.Medium else FontWeight.Normal,
+                                            textAlign = align
+                                        ),
+                                        color = TextSecondary.copy(
+                                            alpha = when {
+                                                distance <= 1 -> 0.82f
+                                                distance == 2 -> 0.58f
+                                                else -> 0.40f
+                                            }
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 28.dp, vertical = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        plainLines.forEach { line ->
+                            Text(
+                                text = line,
+                                style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 28.sp),
+                                color = TextPrimary.copy(alpha = 0.88f),
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        Spacer(Modifier.height(40.dp))
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 24.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = formatMs(positionMs),
+                        style = dev.localaudio.player.ui.theme.TimeStyle,
+                        color = TextSecondary
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 12.dp)
+                            .height(2.dp)
+                            .clip(RoundedCornerShape(1.dp))
+                            .background(Color.White.copy(alpha = 0.10f))
+                    ) {
+                        val frac = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(frac)
+                                .height(2.dp)
+                                .background(Amber)
+                        )
+                    }
+                    Text(
+                        text = formatMs(durationMs),
+                        style = dev.localaudio.player.ui.theme.TimeStyle,
+                        color = TextTertiary
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun KaraokeLine(
+    line: LyricLine,
+    positionMs: Long,
+    voice: Int,
+    modifier: Modifier = Modifier
+) {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val style = remember {
+        TextStyle(
+            fontSize = 22.sp,
+            lineHeight = 32.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+    val annotated = remember(line.text) { AnnotatedString(line.text) }
+    BoxWithConstraints(modifier = modifier) {
+        val maxWidthPx = with(density) { maxWidth.roundToPx() }
+        val layout = remember(line.text, maxWidthPx, density) {
+            measurer.measure(
+                text = annotated,
+                style = style,
+                maxLines = 4,
+                constraints = Constraints(maxWidth = maxWidthPx)
+            )
+        }
+        val layoutW = layout.size.width.toFloat()
+        val offsetX = when (voice) {
+            1 -> 0f
+            2 -> max(0f, maxWidthPx - layoutW)
+            else -> max(0f, (maxWidthPx - layoutW) / 2f)
+        }
+        val lineHeightDp = with(density) { layout.size.height.toDp() }
+        androidx.compose.foundation.Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(lineHeightDp)
+        ) {
+            val baseColor = TextPrimary.copy(alpha = 0.42f)
+            drawText(
+                textLayoutResult = layout,
+                color = baseColor,
+                topLeft = Offset(offsetX, 0f)
+            )
+            val luminous = if (voice == 2) Color(0xFFE7C98F) else Amber
+            for (token in line.tokens) {
+                if (token.charStart >= line.text.length) continue
+                val endChar = (token.charEnd - 1).coerceIn(token.charStart, line.text.length - 1)
+                val startBox = runCatching { layout.getBoundingBox(token.charStart) }.getOrNull() ?: continue
+                val endBox = runCatching { layout.getBoundingBox(endChar) }.getOrNull() ?: startBox
+                val progress = when {
+                    positionMs >= token.endMs -> 1f
+                    positionMs <= token.startMs -> 0f
+                    else -> ((positionMs - token.startMs).toFloat() / (token.endMs - token.startMs).coerceAtLeast(1L)).coerceIn(0f, 1f)
+                }
+                if (progress <= 0f) continue
+                val boxLeft = startBox.left
+                val boxRight = if (endBox.top == startBox.top) endBox.right else startBox.right
+                val width = (boxRight - boxLeft).coerceAtLeast(1f)
+                clipRect(
+                    left = offsetX + boxLeft,
+                    top = startBox.top,
+                    right = offsetX + boxLeft + width * progress,
+                    bottom = startBox.bottom
+                ) {
+                    drawText(
+                        textLayoutResult = layout,
+                        color = luminous,
+                        topLeft = Offset(offsetX, 0f)
+                    )
+                }
+            }
+        }
+    }
+}

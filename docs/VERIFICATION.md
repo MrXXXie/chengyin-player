@@ -81,3 +81,41 @@
 - 未做外部 DAC 兼容矩阵（仅 LINK20）；未做长时间稳定性/热插拔压力测试；未做人耳音质/A爆音确认。
 - Debug 探针接收器已从源码移除；仓库不含 APK/签名密钥；发布 APK 需自行签名构建。
 - v1.0.0 新图标与新 UI 仅完成编译与 APK 签名校验，**尚未在真机上目视/交互验收**（测试机 2026-12-25 20:00 左右离线）；v1.0.0 release 也无 debug 探针可自动化驱动。安装后应重点检查布局是否溢出、新底栏安全区、图标显示与深色对比度。
+
+
+---
+
+## 7. v1.1.0 新增验证（2026-12-25，调音台 / 耳机库 / DSP / 全屏歌词 / 内存）
+
+测试环境同前：OPPO Android 16 + LINK20（USB DAC，UAC2，DoP=true）；测试文件为合成 96 kHz / 24-bit 立体声 6 秒 440 Hz WAV（3,456,000 B）与合成 DSD64 DSF。安装的是 v1.1.0（versionCode 9）debug 构建（与 release 同源码，仅 debug 与运行时探针差异；无调试探针接收器）。
+
+### 7.1 USB DAC 直连下的应用内 PEQ DSP
+
+- **系统音效与独占的关系确认**：Android `AudioEffect`/系统均衡器/Dolby 挂在 AudioFlinger/系统混音链路上；USB DAC 直连使用 usbdac 独占接口、绕过 AudioFlinger，因此系统音效无法挂到该链路。**但应用内自建 DSP 可以在写入 usbdac 之前处理 PCM**，因此 USB 独占下 DSP 可行（PCM 源）；代价是输出不再是源码位精确，界面与日志明确标注“非源码位精确”。DSD/DoP 不做 PCM 转换，DSP 自动旁路以保持无损。
+- **真机测试（Sennheiser HD 600 AutoEq 预设）**：在调音台 → 耳机库搜索并点击 `Sennheiser HD 600`（头戴，10 段，前级 -6.3 dB），界面显示 `DSP 开 / DSP 生效` 与响应曲线。播放 96 kHz/24-bit WAV：
+  - 日志：`progress ... written=3456000 playedFrames=... bp=Verified dsp=Sennheiser HD 600 clipped=0`；`EOF written=3456000`；`done drained=true bp=Verified`；`negotiated ... wire=96000Hz/2ch/24bit subslot=3B enc=PCM if=1/alt=2 rateDiffers=false`。
+  - 界面胶囊：`DSP · Sennheiser HD 600 · Verified`；证据卡 `位=应用内 PEQ · Sennheiser HD 600（非源码位精确）`、`CRC = 写入 DAC 的 DSP PCM CRC32=AF070FF8（非环回）`。
+  - **独立参考复算逐字节一致**：按 Kotlin 实际精度（preset JSON 数值先转 Float32，系数与滤波状态用 Double，TDF-II 级联，前级 -6.3f，输出 Float32→24-bit 并 `floor(x+0.5)`）对同一 WAV 离线模拟，得到 `AF070FF8`，与真机写入 DAC 的 3,456,000 字节 CRC32 完全一致；`clipped=0`。说明 PEQ 系数、声道状态、写 DAC 字节序与 CRC 计算均正确。
+  - 参考未加 DSP 的原始 WAV PCM CRC32=`5F395F9F`（离线计算）；本版未在真机单独重跑 DSP-off 基线（DSP-off 路径代码未改动，v0.7 已用 FLAC/WAV 真机 CRC 验证位深保持）。
+- **DSD DoP + DSP 开启时的旁路**：`playDsdSegment` 不接 DSP，状态强制 `dsp=false / lossless=true`，源信息追加“EQ/DSP 自动旁路（DSD 保持无损）”；DSD64 DoP 直通本身已在 v0.7 真机验证（176400 Hz/24-bit enc=DOP，CRC32=011E73F3）。**本轮未在 DSP 开启状态下重跑 DSD 真机播放**（代码路径独立且不引用 DSP）。
+
+### 7.2 耳机库与调音台 UI
+
+- `app/src/main/assets/headphones.json` 收录 AutoEq（oratory1990 测量）736 款耳机 PEQ：522 头戴 + 212 入耳 + 2 平头/真无线；每款含 Preamp 与 10 段 PK/LSC/HSC 的 Fc/Gain/Q。
+- 真机 UI 验证：调音台显示“耳机库 736 款 · AutoEq”；图形 EQ 页 10 段柱状滑杆、前级滑杆、全部归零/自动前级/平直关闭；耳机库页搜索 `HD 600` 返回 `Sennheiser HD 600`，点击后 `DSP 开 / DSP 生效`、显示响应曲线与 10 段参数；搜索框、分类筛选（全部/头戴/入耳/平头/真无线）、恢复默认、频段细调入口、内置风格可用。
+- 启动与渲染未崩溃；AutoEq MIT 许可与署名已写入 `NOTICE`、`THIRD_PARTY_NOTICES.md` 与 `licenses/AutoEq-LICENSE.txt`。
+
+### 7.3 全屏逐字歌词（实现，真机目视待补）
+
+- 新增 `LyricsScreen.kt`（独立重写，非 LyricKt）：解析标准/增强 LRC（`[mm:ss.xx]` 行时间、`<mm:ss.xx>` 字时间、`[offset:]`、`v1:/v2:` 对唱）、隐式逐字时间、当前行按 token 裁剪扫光、相邻行按距离降透明度、LazyColumn 自动滚动到当前行附近、点击行跳转（系统 Media3/UAC 均支持）、小图背景+渐变、无歌词/纯文本回退、底部进度条。
+- 编译通过；未在真机上完成目视/交互验收（测试期间手机锁屏占用了大部分时间，随后用户在播放私人曲目，为避免打扰未强行操作）——列入待验。
+
+### 7.4 内存与图像优化
+
+- Artwork.kt 重写：封面缓存从“128 张固定计数”改为按字节限额 LRU（`maxMemory/20`，8–24 MB）；列表缩略图 192px、播放/UAC 大封面 512px、背景 128px、取色 64px 分级解码；背景与取色不再持有/复用全尺寸封面；解码后 `prepareToDraw()`；`ImageBitmap` 包装用 `remember` 复用；`MainActivity.onTrimMemory` 调用 `trimArtworkCaches`（UI 隐藏/低内存逐级清理）。`decodeScaledFile` 用 `inSampleSize` + 二次缩放，避免整张原图进内存。
+- 没有做前后内存占用数值对比（`dumpsys meminfo` 对比待补）；以代码级证据为主。
+
+### 7.5 真机测试清理
+
+- 本次推入的两个合成测试文件（`LocalAudioProbeDSP.wav`、`LocalAudioProbeDSD64.dsf`）已从手机 `/sdcard/Music` 删除并触发媒体扫描；应用曲库重扫后数据库 `tracks` 表 = **258**，`LocalAudioProbe%` = 0 行，DSD 行 = 0（通过 `run-as` 读取应用数据库核对）。
+- 调试包与运行时测试脚本留存在本机临时目录；正式 release APK 发布时另行安装。

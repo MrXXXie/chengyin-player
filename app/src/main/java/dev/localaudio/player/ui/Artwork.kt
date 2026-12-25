@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -36,51 +37,105 @@ import dev.localaudio.player.ui.theme.Surface2
 import dev.localaudio.player.ui.theme.Surface3
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.util.concurrent.ConcurrentHashMap
 import java.io.File
 import kotlin.math.max
 
-private val NO_ART = Any()
-private val artCache = LruCache<String, Any>(128)
-private val bgCache = LruCache<String, Bitmap>(8)
-private val colorCache = ConcurrentHashMap<String, Color>()
+/*
+ * Memory-bounded artwork caches (inspired by TwilightEcho Nova's low-memory image pipeline):
+ * - decode to the size actually needed (192px list thumbs vs 512px now-playing covers);
+ * - byte-bounded LRU instead of a fixed 128-bitmap count (old code could retain ~100MB of covers);
+ * - the ambient backdrop and accent color use tiny 128px / 64px decodes and never pin big covers;
+ * - ImageBitmap wrappers are remembered and caches can be evicted from Activity.onTrimMemory.
+ */
 
-private fun cacheKey(trackId: Long, coverFile: String?): String =
-    "$trackId|${coverFile.orEmpty()}|${
-        if (!coverFile.isNullOrBlank()) {
-            val f = File(coverFile)
-            if (f.exists()) f.lastModified() else 0L
-        } else {
-            0L
-        }
-    }"
+private const val THUMB_PX = 192
+private const val COVER_PX = 512
+private const val BG_PX = 128
+private const val COLOR_PX = 64
 
-private fun decodeCoverFile(path: String?): Bitmap? {
+private fun newBitmapLru(maxKb: Int): LruCache<String, Bitmap> =
+    object : LruCache<String, Bitmap>(maxKb) {
+        override fun sizeOf(key: String, value: Bitmap): Int = max(1, value.byteCount / 1024)
+    }
+
+private val artBudgetKb = (Runtime.getRuntime().maxMemory() / 1024 / 20).toInt().coerceIn(8 * 1024, 24 * 1024)
+private val artCache = newBitmapLru(artBudgetKb)
+private val bgCache = newBitmapLru(2 * 1024)
+private val colorCache = LruCache<String, Color>(96)
+
+private fun cacheKey(trackId: Long, coverFile: String?, px: Int, uri: String? = null): String {
+    val stamp = if (!coverFile.isNullOrBlank()) {
+        val f = File(coverFile)
+        if (f.exists()) f.lastModified() else 0L
+    } else 0L
+    return "$trackId|$px|$stamp|${coverFile.orEmpty()}|${uri.orEmpty()}"
+}
+
+private fun decodeScaledFile(path: String?, maxPx: Int): Bitmap? {
     if (path.isNullOrBlank()) return null
     return try {
         val f = File(path)
-        if (!f.exists() || f.length() <= 0L) null else BitmapFactory.decodeFile(f.absolutePath)
+        if (!f.exists() || f.length() <= 0L) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(f.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        val longest = max(bounds.outWidth, bounds.outHeight)
+        while (longest / (sample * 2) >= maxPx) sample *= 2
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val decoded = BitmapFactory.decodeFile(f.absolutePath, opts) ?: return null
+        val w = decoded.width
+        val h = decoded.height
+        val longSide = max(w, h)
+        if (longSide <= maxPx) {
+            runCatching { decoded.prepareToDraw() }
+            return decoded
+        }
+        val scale = maxPx.toFloat() / longSide
+        val nw = (w * scale).toInt().coerceAtLeast(1)
+        val nh = (h * scale).toInt().coerceAtLeast(1)
+        val scaled = Bitmap.createScaledBitmap(decoded, nw, nh, true)
+        if (scaled !== decoded) decoded.recycle()
+        runCatching { scaled.prepareToDraw() }
+        scaled
     } catch (_: Throwable) {
         null
     }
 }
 
-private suspend fun loadArtwork(context: Context, trackId: Long, uri: Uri?, coverFile: String?): Bitmap? {
-    val key = cacheKey(trackId, coverFile)
-    val cached = artCache.get(key)
-    if (cached != null) return cached as? Bitmap
-    val bmp = withContext(Dispatchers.IO) {
-        decodeCoverFile(coverFile) ?: if (uri != null) {
-            try {
-                context.contentResolver.loadThumbnail(uri, Size(512, 512), null)
-            } catch (_: Throwable) {
-                null
+private suspend fun decodeArtwork(
+    context: Context,
+    uri: Uri?,
+    coverFile: String?,
+    maxPx: Int
+): Bitmap? = withContext(Dispatchers.IO) {
+    decodeScaledFile(coverFile, maxPx) ?: if (uri != null) {
+        try {
+            context.contentResolver.loadThumbnail(uri, Size(maxPx, maxPx), null)?.also {
+                runCatching { it.prepareToDraw() }
             }
-        } else {
+        } catch (_: Throwable) {
             null
         }
+    } else {
+        null
     }
-    artCache.put(key, bmp ?: NO_ART)
+}
+
+private suspend fun loadArtwork(
+    context: Context,
+    trackId: Long,
+    uri: Uri?,
+    coverFile: String?,
+    maxPx: Int
+): Bitmap? {
+    val key = cacheKey(trackId, coverFile, maxPx, uri?.toString())
+    artCache.get(key)?.let { return it }
+    val bmp = decodeArtwork(context, uri, coverFile, maxPx)
+    if (bmp != null) artCache.put(key, bmp)
     return bmp
 }
 
@@ -94,11 +149,14 @@ fun TrackArtwork(
     coverFile: String? = null
 ) {
     val context = LocalContext.current
-    val key = cacheKey(trackId, coverFile)
-    var art by remember(key) { mutableStateOf(artCache.get(key) as? Bitmap) }
+    val px = if (size <= 64.dp) THUMB_PX else COVER_PX
+    val key = cacheKey(trackId, coverFile, px, uri?.toString())
+    var art by remember(key) { mutableStateOf(artCache.get(key)) }
     LaunchedEffect(key, uri) {
         if (uri != null || !coverFile.isNullOrBlank()) {
-            art = loadArtwork(context, trackId, uri, coverFile)
+            art = loadArtwork(context, trackId, uri, coverFile, px)
+        } else {
+            art = null
         }
     }
     val shape = RoundedCornerShape(corner)
@@ -115,8 +173,9 @@ fun TrackArtwork(
     ) {
         val image = art
         if (image != null) {
+            val imageBitmap: ImageBitmap = remember(image) { image.asImageBitmap() }
             Image(
-                bitmap = image.asImageBitmap(),
+                bitmap = imageBitmap,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -132,14 +191,13 @@ fun TrackArtwork(
     }
 }
 
-/** Small album bitmap for the ambient blurred backdrop (decoded small to keep blur cheap). */
+/** Small album bitmap for the ambient blurred backdrop (decoded at 128px, never pins a full cover). */
 @Composable
-fun rememberArtworkBitmap(trackId: Long, uri: Uri?, px: Int = 96, coverFile: String? = null): Bitmap? {
+fun rememberArtworkBitmap(trackId: Long, uri: Uri?, px: Int = BG_PX, coverFile: String? = null): Bitmap? {
     val context = LocalContext.current
-    val key = cacheKey(trackId, coverFile)
-    var bmp by remember(key) {
-        mutableStateOf(bgCache.get(key) ?: (artCache.get(key) as? Bitmap))
-    }
+    val target = px.coerceIn(48, BG_PX)
+    val key = cacheKey(trackId, coverFile, target, uri?.toString())
+    var bmp by remember(key) { mutableStateOf(bgCache.get(key)) }
     LaunchedEffect(key, uri) {
         if (uri == null && coverFile.isNullOrBlank()) {
             bmp = null
@@ -149,17 +207,7 @@ fun rememberArtworkBitmap(trackId: Long, uri: Uri?, px: Int = 96, coverFile: Str
             bmp = it
             return@LaunchedEffect
         }
-        val small = withContext(Dispatchers.IO) {
-            decodeCoverFile(coverFile) ?: if (uri != null) {
-                try {
-                    context.contentResolver.loadThumbnail(uri, Size(px, px), null)
-                } catch (_: Throwable) {
-                    null
-                }
-            } else {
-                null
-            }
-        } ?: (artCache.get(key) as? Bitmap)
+        val small = decodeArtwork(context, uri, coverFile, target)
         if (small != null) {
             bgCache.put(key, small)
             bmp = small
@@ -168,31 +216,39 @@ fun rememberArtworkBitmap(trackId: Long, uri: Uri?, px: Int = 96, coverFile: Str
     return bmp
 }
 
-/** Extracts a muted accent color from the album art for the backdrop gradient. */
+/** Extracts a muted accent color from a tiny 64px decode; never loads the full cover into the art cache. */
 @Composable
 fun rememberArtworkColor(trackId: Long, uri: Uri? = null, coverFile: String? = null): Color {
     val context = LocalContext.current
-    val key = cacheKey(trackId, coverFile)
-    var color by remember(key) { mutableStateOf(colorCache[key] ?: Amber) }
+    val key = cacheKey(trackId, coverFile, COLOR_PX, uri?.toString())
+    var color by remember(key) { mutableStateOf(colorCache.get(key) ?: Amber) }
     LaunchedEffect(key, uri) {
-        colorCache[key]?.let {
+        colorCache.get(key)?.let {
             color = it
             return@LaunchedEffect
         }
-        val bmp = (artCache.get(key) as? Bitmap)
-            ?: ((if (uri != null || !coverFile.isNullOrBlank()) loadArtwork(context, trackId, uri, coverFile) else null))
-            ?: return@LaunchedEffect
-        val c = withContext(Dispatchers.Default) { extractAccent(bmp) }
-        colorCache[key] = c
+        if (uri == null && coverFile.isNullOrBlank()) return@LaunchedEffect
+        val tiny = decodeArtwork(context, uri, coverFile, COLOR_PX) ?: return@LaunchedEffect
+        val c = withContext(Dispatchers.Default) {
+            extractAccent(tiny).also { runCatching { tiny.recycle() } }
+        }
+        colorCache.put(key, c)
         color = c
     }
     return color
 }
 
-fun updateArtworkColorCache(trackId: Long, bmp: Bitmap?) {
-    val key = cacheKey(trackId, null)
-    if (bmp != null && !colorCache.containsKey(key)) {
-        colorCache[key] = extractAccent(bmp)
+/** Called from Activity.onTrimMemory to release cached artwork promptly under memory pressure. */
+fun trimArtworkCaches(level: Int) {
+    if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_MODERATE) {
+        artCache.evictAll()
+        bgCache.evictAll()
+        colorCache.evictAll()
+    } else if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+        bgCache.evictAll()
+    } else if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+        artCache.trimToSize(artCache.size() / 2)
+        bgCache.evictAll()
     }
 }
 

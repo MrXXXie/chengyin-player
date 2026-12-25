@@ -260,7 +260,8 @@ fun OutputScreen(
     outputState: OutputState,
     usbState: UsbDirectState,
     controller: MediaController?,
-    onOpenDiagnostics: () -> Unit = {}
+    onOpenDiagnostics: () -> Unit = {},
+    onOpenEq: () -> Unit = {}
 ) {
     val audioManager = remember {
         context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -409,8 +410,39 @@ fun OutputScreen(
                 Spacer(Modifier.height(10.dp))
                 Row(modifier = Modifier.fillMaxWidth()) {
                     OutMetric("采样率", if (usbState.enabled && wireRate != null) "$wireRate Hz" else "跟随源", Modifier.weight(1f))
-                    OutMetric("格式", if (usbState.dsd) "DSD DoP" else if (usbState.enabled) "PCM 直写" else "16-bit 解码", Modifier.weight(1f))
+                    OutMetric(
+                        "格式",
+                        when {
+                            usbState.dsd -> "DSD DoP"
+                            usbState.dsp -> "PCM · DSP"
+                            usbState.enabled -> "PCM 直写"
+                            else -> "16-bit 解码"
+                        },
+                        Modifier.weight(1f)
+                    )
                     OutMetric("独占", if (usbState.enabled) "绕过混音" else "系统混音", Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onOpenEq)
+                        .padding(vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "调音台 · 耳机库",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Amber,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        "PEQ / DSP / 736 款 AutoEq",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextTertiary
+                    )
                 }
             }
         }

@@ -8,13 +8,13 @@
 
 澄音（Chengyin）是一款面向本地曲库与 USB DAC 直连播放的 Android 高保真播放器。它的核心目标不是“能放”，而是：**在 USB DAC 直连档，把无损文件按源采样率与位深逐位送到外置 DAC；DSD 不转 PCM，直接以 DoP 封装送给 DAC；做不到无损的路径直接拒绝，而不是悄悄重采样/降位深。** 同时保留一个兼容性良好的系统混音档（Media3/ExoPlayer），并在界面上把二者清楚分开。
 
-> 当前版本：`1.0.0`（versionCode 8），包名 `dev.localaudio.player`，minSdk 34 / targetSdk 36 / arm64-v8a。
+> 当前版本：`1.1.0`（versionCode 9），包名 `dev.localaudio.player`，minSdk 34 / targetSdk 36 / arm64-v8a。
 > 官方 APK 见 [GitHub Releases](https://github.com/MrXXXie/chengyin-player/releases/latest)；仓库只含源码，不含 APK、签名密钥或任何个人数据。
 
 ## 下载安装
 
-- **最新正式版**：[下载 `澄音-v1.0.0-release.apk`](https://github.com/MrXXXie/chengyin-player/releases/latest)（Android 14+，arm64-v8a，约 59 MB）
-- SHA-256：`A6AF942E8DD0B3265D8AFB470846C8100ACF11FF769530BDA468F2FAF741F6AB`
+- **最新正式版**：[下载 `澄音-v1.1.0-release.apk`](https://github.com/MrXXXie/chengyin-player/releases/latest)（Release 资产名 `chengyin-v1.1.0-release.apk`；Android 14+，arm64-v8a，62,195,833 B）
+- SHA-256：`62263829590620E61AA9BDD0E444969360A804A01F884F231125A732876B10BA`
 - 构建类型：`release`（非 debuggable，无调试探针）；签名证书：Android Debug 自签名证书（SHA-256 指纹 `856cabff98744b5c72d138f079ca098c39d9fc0588989fef6a5fc752c5817a8e`）。可自行重新签名后分发；后续若更换私有发布密钥，旧版本需卸载重装。
 - 安装后首次启动需授予「音乐和音频」权限；连接 USB DAC 后在「输出」页选择 **USB DAC 直连** 并允许 USB 权限。
 
@@ -65,7 +65,18 @@
 - 输出页：双模式卡片（系统混音 / USB DAC 直连）、**活跃输出摘要卡**（设备 + 采样率/格式/独占三列）、USB DAC 选择与授权；系统输出设备折叠；**高级与诊断默认折叠**（AAudio 探测、AudioTrack 直通探测、DAC 能力、测试音、完整诊断报告与诚实性说明全部收纳其中）。
 - 在线补全、歌词弹窗、本机与音频能力卡（机型/系统/固件/SoC/内存/屏幕/混音属性/AAudio 属性/输出设备/引擎版本）。
 
-### 6. 已验证结果（真机实测）
+### 6. 调音台：耳机库 · EQ · DSP（v1.1.0 新增）
+- **入口**：顶栏调音台图标（曲库/输出页）、播放页/UAC 页顶部调音台图标、输出页「活跃输出」卡「调音台 · 耳机库」。
+- **10 段图形 EQ**：31/62/125/250/500/1k/2k/4k/8k/16k Hz，±12 dB 柱状滑杆（可拖动/点按），前级增益 -24…0 dB，一键「自动前级（-0.6×最大提升）」「全部归零」「平直 / 关闭 DSP」。
+- **耳机库**：**736 款 AutoEq 耳机 PEQ**（oratory1990 测量；522 头戴 + 212 入耳 + 2 平头/真无线），支持搜索、分类、曲线预览、频段增益细调、恢复默认；数据本地离线，来自 AutoEq（MIT），不含任何飞傲云端/镜像素材。
+- **内置风格**：流行 / 低音 / 人声 / 监听平直（PK/LSC/HSC 参数 PEQ）。
+- **DSP 实现**：`DspEq.kt` 应用内自建 PEQ——RBJ 双二阶（PK/LSC/HSC）、Double 精度系数与 TDF-II 状态、前级增益、±1 限幅并统计 clipped；作用于 **USB DAC 直连的 PCM 写入前**。界面/证据卡会如实标注 `DSP · 预设名` 与「非源码位精确」。
+- **USB 独占与 DSP 的关系（已确认）**：Android 系统音效（AudioEffect/Dolby/系统 EQ）挂在 AudioFlinger 混音链路，**无法挂到绕过 AudioFlinger 的 UAC 直通**；但应用内自建 DSP 可以在 usbdac 写入之前处理 PCM，所以 **USB 独占下 DSP 可行**（PCM 源）。代价是放弃源码位精确；关掉 DSP 或选「监听平直」即恢复原始位精确直通（平直/空 bands 自动旁路）。
+- **DSD 与 DSP**：DSD/DSF/DFF 走 DoP 直通、不转 PCM，因此 **DSP 对 DSD 自动旁路**（保持无损）；界面与源信息会标注“EQ/DSP 自动旁路（DSD 保持无损）”。系统混音档当前未接入此 PEQ。
+- **全屏逐字歌词**：增强 LRC（`<mm:ss.xx>` 字级时间）逐字扫光、标准 LRC 隐式逐字扫光、`v1:/v2:` 对唱左右对齐、自动滚动到当前行、点击行跳转、封面小图背景（无重模糊）、纯文本/无歌词回退、底部进度条（独立实现，非 LyricKt 代码）。
+- **内存优化**：按字节限额的封面 LRU（`maxMemory/20`，8–24 MB）、192/512/128/64px 分级解码、`prepareToDraw()`、`ImageBitmap` 复用、`onTrimMemory` 清理；移除圆形光晕与全屏重模糊。
+
+### 7. 已验证结果（真机实测）
 在 OPPO Android 16（ColorOS）手机 + LINK20 USB DAC（UAC2，PCM 16/24/32-bit，DoP=true，nativeDSD=false）上实测：
 
 | 项目 | 结果 |
@@ -74,6 +85,7 @@
 | 96 kHz / 24-bit WAV | 直读 24-bit、`wire=24bit subslot=3`、`bp=Verified`；真机自检 CRC=`0830A3C5` |
 | 44.1 kHz MP3 | `wire=44100Hz/2ch/16bit`、`rateDiffers=false`、`bp=Verified`；16-bit 有损解码如实标注“有损源” |
 | DSD64（DSF，2.8224 MHz） | `DoP negotiated: src=DSD 2822400Hz/2ch (176400Hz carrier) → wire=176400Hz/2ch/24bit subslot=3B enc=DOP rateDiffers=false`；`bp=Verified`；EOF 写入 2,826,240 DSD 字节（与源 DSD 字节完全一致）；DSD CRC32=`011E73F3`，与独立参考计算一致 |
+| **DSP（v1.1.0，USB DAC 直连 PCM）** | 96k/24-bit WAV + 耳机库 AutoEq `Sennheiser HD 600` 预设（10 段 PK/LSC/HSC，前级 -6.3 dB）：`wire=96000Hz/2ch/24bit subslot=3B enc=PCM`、`bp=Verified`、`clipped=0`、写入 3,456,000 B；界面/日志 `DSP · Sennheiser HD 600 · Verified`；DSP PCM CRC32=`AF070FF8`，与按 Kotlin Float32 参数精度独立复算逐字节一致（非源码位精确） |
 | UAC Seek（FLAC 24/96） | 拖动到 `startFrame=897696`；重开流后 24bit/Verified；剩余写入 1,525,824 B = (1,152,000−897,696)×2×3，精确；正常 drain 完成 |
 | UAC Seek（WAV / MP3 / DSD64） | WAV `startFrame=779232`；MP3 `startFrame=238757`（44.1k/16）；DSD64 `startFrame=849542` 字节帧，剩余写入 1,127,156 B = (1,413,120−849,542)×2，精确；均 `bp=Verified` |
 | 暂停中 Seek（FLAC） | 保持暂停（`0:06/0:12`、无进度推进），重开流仍 24bit，恢复后继续，停止正常 |
@@ -145,7 +157,7 @@ LocalAudioPlayer/
 - 仅当你主动点击「在线补全 / 在线识别」时，应用才通过 HTTPS 向下列服务发送**文字元数据**（标题、艺术家、专辑、时长；**绝不发送音频文件**）：
   - iTunes Search API（Apple）— 元数据与封面；
   - 网易云音乐公开 Web 接口（非官方、无需登录）— 中文曲目搜索/详情/歌词；接口稳定性与使用条款由上游控制，可能变化或限流；
-  - LRCLIB（lrclib.net）— 同步/纯文本歌词，User-Agent 标识为 `Chengyin/1.0.0 (Android; dev.localaudio.player)`。
+  - LRCLIB（lrclib.net）— 同步/纯文本歌词，User-Agent 标识为 `Chengyin/1.1.0 (Android; dev.localaudio.player)`。
 - 封面/歌词缓存在应用私有目录（`filesDir/covers`、`filesDir/enrichments.json`），不会修改你的音频文件；不随仓库分发任何曲库、封面或歌词数据。
 - 公开仓库不包含调试探针、设备标识、签名密钥或私人数据；诊断信息仅在应用内显示，不上传。
 
@@ -162,6 +174,9 @@ LocalAudioPlayer/
 8. **在线补全是文本匹配**（非音频指纹）；私人/小众/数字文件名曲目可能匹配不到；低分不写入。批量补全需在曲库点击并保持应用运行数分钟。
 9. **UAC 单曲独立线程**：无队列自动下一曲、无 MediaSession/通知栏媒体控制（系统混音档有）、无硬件音量 UI（usbdac 当前固定 -8 dB 硬件音量）；无 gapless/seamless。
 10. **构建与签名**：官方 APK 发布在 GitHub Releases；仓库不含 APK 与密钥。release 构建目前使用 Android Debug 自签名证书（便于直接安装与升级），如需私有签名请自行配置 `signingConfig` 后构建；使用不同签名覆盖安装前需卸载旧版。
+11. **DSP/EQ 边界**：PEQ 仅作用于 USB DAC 直连的 PCM 源，开启即非源码位精确；DSD/DoP 自动旁路以保持无损；系统混音档目前不受调音台 EQ 影响。耳机库为 AutoEq MIT 数据（736 款 oratory1990 测量），不是飞傲官方/云端耳机库。
+12. **全屏逐字歌词**：已实现并编译，v1.1.0 的真机目视/交互验收尚未单独完成（测试期间手机锁屏/私人曲目播放）；如遇排版/滚动问题请反馈 Issue。
+13. **尚未实现（调研后列入后续）**：Olbyine 式同格式切歌复用 DAC 流/错误原地重启（其驱动与代码为 AGPL，不复制；需基于 usbdac 重新设计与验证）、Twilight Echo 的 SACD ISO/DST 解码、插件系统/VST3、多音源（网易云/洛雪/SoundCloud/WebDAV 等流媒体）、桌面小组件/锁屏样式/TV 投屏、MV 歌词动画、gapless 与私有发布密钥签名。参考记录见 [`docs/REFERENCE_NOTES.md`](docs/REFERENCE_NOTES.md)。
 
 ---
 
@@ -179,4 +194,6 @@ LocalAudioPlayer/
 - [usbdac](https://github.com/johnneerdael/usbdac)（GPL-3.0-only）— 直接 USB DAC 驱动与 DoP 封装；
 - [dr_libs / dr_flac](https://github.com/mackron/dr_libs)（MIT-0 / Unlicense）— 无损 FLAC 解码；
 - [Oboe](https://github.com/google/oboe)（Apache-2.0）、[Android Media3](https://github.com/androidx/media) 与 Jetpack Compose / Room（Apache-2.0）；
+- [AutoEq](https://github.com/jaakkopasanen/AutoEq)（MIT，Copyright 2018-2022 Jaakko Pasanen）及 oratory1990 测量数据 — 耳机库 736 款参数 EQ 预设；
+- 调研参考（未复制代码/素材）：[Olbyine](https://github.com/Huliang2597/olbyine-music)（AGPL-3.0，仅交互/产品思路）、[Twilight Echo](https://github.com/Px-asen/Twilight_Echo)（Apache-2.0，引擎/内存/DSP 机制参考）、用户仓库 FiiO Control Web Local（MIT 封装；其飞傲云端耳机数据与前端素材未使用）；
 - 参考并致谢开源 Android 播放器社区（Auxio、Gramophone、Metro、ViMusic、Fossify Music、Symphony、BlackHole、VLC、mpv-android 等）的公开设计与讨论；本项目未复制其代码。

@@ -72,6 +72,19 @@ THIRD-PARTY COMPONENTS
 8. Android platform APIs — Android SDK
    Copyright The Android Open Source Project.
 
+9. AutoEq headphone library data — MIT License
+   Source: https://github.com/jaakkopasanen/AutoEq
+   Copyright (c) 2018-2022 Jaakko Pasanen
+   License text: licenses/AutoEq-LICENSE.txt
+   File: app/src/main/assets/headphones.json
+   Contains 736 parametric-EQ presets computed by AutoEq from oratory1990
+   headphone measurements (measurement data belongs to its respective authors).
+   Fetched 2026-12-25 from results/oratory1990/{over-ear,in-ear,earbud}
+   (per-model "ParametricEQ.txt"), converted to JSON (preamp + PK/LSC/HSC
+   filter type, frequency, gain, Q). No FiiO cloud/measurement data is included:
+   fiio-control-web-local only mirrors FiiO's proprietary frontend and proxies
+   FiiO's cloud /measurement and /target APIs, so its cloud data is not MIT.
+
 --------------------------------------------------------------------------------
 ONLINE METADATA SERVICES (OPTIONAL, USER-TRIGGERED)
 --------------------------------------------------------------------------------
@@ -85,7 +98,7 @@ uploaded. Downloaded covers and lyrics are cached in the app's private storage
   - NetEase Cloud Music public web endpoints (music.163.com) — unofficial,
     unauthenticated endpoints; may change or rate-limit; used for CJK coverage.
   - LRCLIB (lrclib.net) — open lyrics library; requests identify the app via
-    User-Agent "Chengyin/1.0.0 (Android; dev.localaudio.player)".
+    User-Agent "Chengyin/1.1.0 (Android; dev.localaudio.player)".
 
 No telemetry, analytics, advertising or user accounts are built in.
 
@@ -98,3 +111,18 @@ of usbdac (GPL-3.0-only), dr_flac, Oboe, Android Media3 and general knowledge of
 open-source Android music players (Auxio, Gramophone, Metro, ViMusic, Fossify
 Music, Symphony, BlackHole, VLC, mpv-android). No code from those players is
 included in this repository.
+
+Additional references reviewed in v1.1.0 (no code, assets or data copied):
+  - Olbyine v1.5.0 (https://github.com/Huliang2597/olbyine-music) — AGPL-3.0.
+    Used only as product/UX research (full-screen lyrics, full-screen cover,
+    USB-exclusive concepts). Its AGPL code (including LyricKt/AMLL/folia) is
+    not included; our lyrics engine, EQ UI and DSP are independent rewrites.
+  - Twilight Echo Nova (https://github.com/Px-asen/Twilight_Echo) — Apache-2.0
+    (vendored dstdec LGPL-2.1+, soxr). Rust/GPUI desktop app and C++ engine
+    were used only as architecture/algorithm references (double-precision
+    biquad, flat-bypass criterion, memory bounding); no code was copied.
+  - fiio-control-web-local (https://github.com/MrXXXie/fiio-control-web-local)
+    — MIT wrapper; its site/ is a mirrored FiiO frontend and its headphone /
+    target data is fetched from FiiO's cloud APIs. No FiiO frontend assets or
+    cloud data are included. The headphone library instead comes from AutoEq
+    (MIT, see item 9 above).

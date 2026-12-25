@@ -139,6 +139,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
@@ -160,6 +161,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
+import androidx.compose.material.icons.rounded.Tune
 import dev.localaudio.player.R
 import dev.localaudio.player.audio.OutputMode
 import dev.localaudio.player.audio.OutputState
@@ -374,6 +376,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
         }
 
         var lyricsTrackId by remember { mutableStateOf<Long?>(null) }
+        var showEq by remember { mutableStateOf(false) }
         var enriching by remember { mutableStateOf(false) }
         var enrichDone by remember { mutableStateOf(0) }
         var enrichTotal by remember { mutableStateOf(0) }
@@ -500,7 +503,8 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                             scanning = scanning,
                             onScan = scanNow,
                             usbActive = uacActive,
-                            onSettings = { showSettings = true }
+                            onSettings = { showSettings = true },
+                            onEq = { showEq = true }
                         )
                     }
                 },
@@ -619,7 +623,8 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                             if (usbState.trackId >= 0) lyricsTrackId = usbState.trackId
                                         },
                                         onEnrich = { uacTrack?.let(enrichTrack) },
-                                        enriching = enriching
+                                        enriching = enriching,
+                                        onOpenEq = { showEq = true }
                                     )
                                 } else {
                                     PlayerScreen(
@@ -633,7 +638,8 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                             if (systemTrackId >= 0) lyricsTrackId = systemTrackId
                                         },
                                         onEnrich = { systemTrack?.let(enrichTrack) },
-                                        enriching = enriching
+                                        enriching = enriching,
+                                        onOpenEq = { showEq = true }
                                     )
                                 }
                             }
@@ -643,7 +649,8 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                 outputState = outputState,
                                 usbState = usbState,
                                 controller = controller,
-                                onOpenDiagnostics = { tab = MainTab.DIAG }
+                                onOpenDiagnostics = { tab = MainTab.DIAG },
+                                onOpenEq = { showEq = true }
                             )
 
                             MainTab.DIAG -> EvidenceScreen(
@@ -654,16 +661,29 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                     }
                 }
             }
+            if (showEq) {
+                EqScreen(onDismiss = { showEq = false })
+            }
             val lyricsId = lyricsTrackId
             if (lyricsId != null) {
                 val lt = tracks.firstOrNull { it.id == lyricsId }
                 val le = enrichments[lyricsId]
                 val isCurrentUac = usbState.enabled && usbState.trackId == lyricsId
-                LyricsDialog(
+                val lyricsOnSeek: ((Long) -> Unit)? = when {
+                    isCurrentUac -> { { ms -> UsbDirectPlayer.seekTo(ms) } }
+                    systemTrackId == lyricsId -> { { ms -> controller?.seekTo(ms) } }
+                    else -> null
+                }
+                LyricsScreen(
                     title = cleanText(le?.title ?: lt?.title ?: usbState.title, "歌词"),
                     artist = cleanText(le?.artist ?: lt?.artist ?: usbState.artist, "未知艺术家"),
                     enrichment = le,
                     positionMs = if (isCurrentUac) usbState.positionMs else if (systemTrackId == lyricsId) snapshot.positionMs else 0L,
+                    durationMs = if (isCurrentUac) usbState.durationMs else if (systemTrackId == lyricsId) snapshot.durationMs else 0L,
+                    trackId = lyricsId,
+                    uri = LibraryRepository.trackUri(lyricsId),
+                    coverFile = le?.coverFile?.takeIf { it.isNotBlank() },
+                    onSeek = lyricsOnSeek,
                     onDismiss = { lyricsTrackId = null }
                 )
             }
@@ -721,7 +741,8 @@ private fun AppTopBar(
     scanning: Boolean,
     onScan: () -> Unit,
     usbActive: Boolean,
-    onSettings: () -> Unit
+    onSettings: () -> Unit,
+    onEq: () -> Unit
 ) {
     Row(
         modifier = Modifier
@@ -745,10 +766,12 @@ private fun AppTopBar(
                 letterSpacing = 1.6.sp
             )
             Text(
-                text = "CHENGYIN · 高保真本地音频",
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                text = "CHENGYIN",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                 color = TextTertiary,
-                letterSpacing = 1.3.sp
+                letterSpacing = 2.2.sp,
+                maxLines = 1,
+                softWrap = false
             )
         }
         if (usbActive) {
@@ -790,6 +813,13 @@ private fun AppTopBar(
             Icon(
                 imageVector = Icons.Rounded.Refresh,
                 contentDescription = "扫描曲库",
+                tint = Amber
+            )
+        }
+        IconButton(onClick = onEq) {
+            Icon(
+                imageVector = Icons.Rounded.Tune,
+                contentDescription = "调音台 / 耳机库",
                 tint = Amber
             )
         }
@@ -1508,7 +1538,8 @@ private fun PlayerScreen(
     enrichment: TrackEnrichment?,
     onShowLyrics: () -> Unit,
     onEnrich: () -> Unit,
-    enriching: Boolean
+    enriching: Boolean,
+    onOpenEq: () -> Unit
 ) {
     if (controller == null) {
         Column(
@@ -1577,6 +1608,8 @@ private fun PlayerScreen(
         label = "repeatBg"
     )
 
+    val screenW = LocalConfiguration.current.screenWidthDp.dp
+    val coverSize = (screenW - 56.dp).coerceIn(240.dp, 400.dp)
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1626,12 +1659,20 @@ private fun PlayerScreen(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            IconButton(onClick = onOpenEq, modifier = Modifier.size(38.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.Tune,
+                    contentDescription = "调音台 / 耳机库",
+                    tint = Amber,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
             ModePill(outputState.mode)
         }
         Spacer(Modifier.height(14.dp))
         Box(
             modifier = Modifier
-                .size(244.dp)
+                .size(coverSize)
                 .graphicsLayer {
                     scaleX = artScale
                     scaleY = artScale
@@ -1641,7 +1682,7 @@ private fun PlayerScreen(
             TrackArtwork(
                 trackId = snapshot.mediaId.toLongOrNull() ?: -1L,
                 uri = snapshot.uri,
-                size = 244.dp,
+                size = coverSize,
                 corner = 16.dp,
                 coverFile = coverFile
             )
@@ -1922,7 +1963,8 @@ private fun UsbDirectPlayerScreen(
     enrichment: TrackEnrichment?,
     onShowLyrics: () -> Unit,
     onEnrich: () -> Unit,
-    enriching: Boolean
+    enriching: Boolean,
+    onOpenEq: () -> Unit
 ) {
     val isPlaying = state.active && !state.paused
     val displayTitle = cleanText(enrichment?.title ?: state.title, "UAC 直连播放")
@@ -2014,6 +2056,14 @@ private fun UsbDirectPlayerScreen(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            IconButton(onClick = onOpenEq, modifier = Modifier.size(38.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.Tune,
+                    contentDescription = "调音台 / 耳机库",
+                    tint = Amber,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
@@ -2090,13 +2140,19 @@ private fun UsbDirectPlayerScreen(
                 state.dsd && bpVerified -> "DSD DoP · Verified"
                 state.dsd -> "DSD DoP"
                 state.trackId < 0 -> bpText
+                state.dsp && bpVerified -> "DSP · ${state.dspLabel} · Verified"
+                state.dsp -> "DSP · ${state.dspLabel}"
                 state.lossless && bpVerified -> "无损 · Verified"
                 state.lossless -> "位深保持 · $bpText"
                 else -> "有损源 · $bpText"
             }
             InfoPill(
                 statusText,
-                if (bpVerified && (state.lossless || state.dsd)) Teal else Amber
+                when {
+                    bpVerified && (state.lossless || state.dsd) -> Teal
+                    state.dsp -> Amber
+                    else -> Amber
+                }
             )
         }
         Spacer(Modifier.height(8.dp))
@@ -2325,7 +2381,8 @@ private fun UsbDirectPlayerScreen(
                     EvidenceLine(
                         "位",
                         when {
-                            state.dsd -> "DSD 原始比特 · DoP 封装无损直通"
+                            state.dsd -> "DSD 原始比特 · DoP 封装无损直通（EQ/DSP 自动旁路）"
+                            state.dsp -> "应用内 PEQ · ${state.dspLabel}（非源码位精确）"
                             state.lossless -> "无损链路 · 位深保持"
                             else -> "有损源 / 16-bit 解码"
                         },
@@ -2334,14 +2391,17 @@ private fun UsbDirectPlayerScreen(
                     if (state.pcmCrc32.isNotBlank()) {
                         EvidenceLine(
                             "CRC",
-                            if (state.dsd) "写入 DoP 的 DSD 数据 CRC32=${state.pcmCrc32}（非环回）"
-                            else "写入 usbdac 队列的 PCM CRC32=${state.pcmCrc32}（非环回）",
+                            when {
+                                state.dsd -> "写入 DoP 的 DSD 数据 CRC32=${state.pcmCrc32}（非环回）"
+                                state.dsp -> "写入 DAC 的 DSP PCM CRC32=${state.pcmCrc32}（非环回）"
+                                else -> "写入 usbdac 队列的 PCM CRC32=${state.pcmCrc32}（非环回）"
+                            },
                             TextSecondary
                         )
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "无损/DSD 与 CRC 为写入 usbdac 的数据流本地校验（跳转后从跳转点重新累计）；DSD 以 DoP 封装直通（不转 PCM）；流状态由 usbdac 驱动回读；未做外部环回前不宣称整机 bit-perfect。",
+                        "无损/DSD 与 CRC 为写入 usbdac 的数据流本地校验（跳转后从跳转点重新累计）；DSD 以 DoP 封装直通（不转 PCM）；DSP 开启时 PCM 经应用内 PEQ 处理（不再源码位精确，DSD 自动旁路）；流状态由 usbdac 驱动回读；未做外部环回前不宣称整机 bit-perfect。",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextTertiary
                     )
@@ -2455,186 +2515,6 @@ private fun SpectrumPanel(active: Boolean, modifier: Modifier = Modifier) {
                     size = Size(barW, h),
                     cornerRadius = CornerRadius(barW / 2f, barW / 2f)
                 )
-            }
-        }
-    }
-}
-
-private data class LyricLine(val timeMs: Long, val text: String)
-
-private fun parseSyncedLyrics(lrc: String): List<LyricLine> {
-    val re = Regex("""\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?]""")
-    val out = ArrayList<LyricLine>()
-    for (raw in lrc.lines()) {
-        val matches = re.findAll(raw).toList()
-        if (matches.isEmpty()) continue
-        val text = re.replace(raw, "").trim()
-        if (text.isEmpty()) continue
-        for (m in matches) {
-            val min = m.groupValues[1].toLongOrNull() ?: 0L
-            val sec = m.groupValues[2].toLongOrNull() ?: 0L
-            val fracRaw = m.groupValues[3]
-            val frac = when (fracRaw.length) {
-                0 -> 0L
-                1 -> (fracRaw.toLongOrNull() ?: 0L) * 100L
-                2 -> (fracRaw.toLongOrNull() ?: 0L) * 10L
-                else -> fracRaw.take(3).toLongOrNull() ?: 0L
-            }
-            out.add(LyricLine(min * 60000L + sec * 1000L + frac, text))
-        }
-    }
-    out.sortBy { it.timeMs }
-    return out
-}
-
-@Composable
-private fun LyricsDialog(
-    title: String,
-    artist: String,
-    enrichment: TrackEnrichment?,
-    positionMs: Long,
-    onDismiss: () -> Unit
-) {
-    val syncedLines = remember(enrichment?.lyricsSynced) {
-        enrichment?.lyricsSynced?.takeIf { it.isNotBlank() }?.let { parseSyncedLyrics(it) }.orEmpty()
-    }
-    val plainLines = remember(enrichment?.lyricsPlain) {
-        enrichment?.lyricsPlain?.takeIf { it.isNotBlank() }?.split('\n')
-            ?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
-    }
-    val currentIndex = remember(syncedLines, positionMs) {
-        if (syncedLines.isEmpty()) {
-            -1
-        } else {
-            var idx = -1
-            for (i in syncedLines.indices) {
-                if (syncedLines[i].timeMs <= positionMs) idx = i else break
-            }
-            idx
-        }
-    }
-    val listState = rememberLazyListState()
-    LaunchedEffect(currentIndex, syncedLines.size) {
-        if (currentIndex >= 0) {
-            listState.animateScrollToItem(maxOf(0, currentIndex - 2))
-        }
-    }
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = Surface1,
-            border = BorderStroke(1.dp, Stroke),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 60.dp)
-                .heightIn(max = 700.dp)
-        ) {
-            Column(modifier = Modifier.padding(18.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(Amber.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Subtitles,
-                            contentDescription = null,
-                            tint = Amber,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = artist + if (enrichment?.hasLyrics == true && enrichment.lyricsSource.isNotBlank()) {
-                                " · 歌词来源：${enrichment.lyricsSource}"
-                            } else {
-                                ""
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Rounded.Close, contentDescription = "关闭歌词", tint = TextSecondary)
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                when {
-                    syncedLines.isNotEmpty() -> LazyColumn(
-                        state = listState,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 520.dp)
-                    ) {
-                        itemsIndexed(syncedLines) { idx, line ->
-                            val current = idx == currentIndex
-                            Text(
-                                text = line.text,
-                                style = MaterialTheme.typography.bodyLarge.copy(
-                                    fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
-                                    lineHeight = 24.sp
-                                ),
-                                color = if (current) Amber else if (idx < currentIndex) TextTertiary else TextSecondary,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 5.dp)
-                            )
-                        }
-                    }
-
-                    plainLines.isNotEmpty() -> LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 520.dp)
-                    ) {
-                        items(plainLines) { line ->
-                            Text(
-                                line,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = TextSecondary,
-                                modifier = Modifier.padding(vertical = 4.dp)
-                            )
-                        }
-                    }
-
-                    else -> Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 28.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Subtitles,
-                            contentDescription = null,
-                            tint = TextTertiary,
-                            modifier = Modifier.size(40.dp)
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        Text("暂无歌词", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            "可在播放页点击「在线识别」补全歌曲信息与歌词",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
             }
         }
     }
