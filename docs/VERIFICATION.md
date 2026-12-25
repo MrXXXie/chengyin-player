@@ -1,4 +1,6 @@
-# 验证记录与边界（v1.0.0）
+# 验证记录与边界（v1.1.0）
+
+> **v1.1.0 最终状态（2026-12-25 21:45）**：release APK（versionCode 9 / 1.1.0，62,195,833 B，SHA-256 `62263829590620E61AA9BDD0E444969360A804A01F884F231125A732876B10BA`）已发布到 GitHub Release `v1.1.0`，并已通过 `adb install -r` 安装到真机（`dumpsys package` 确认 versionName=1.1.0 / versionCode=9）后启动验收：曲库 258 首（数据库 `tracks`=258，`LocalAudioProbe%`=0 行，DSD=0 行）、新顶栏单行 CHENGYIN、调音台图形 EQ/耳机库页面正常渲染、Sennheiser HD 600 预设可应用并显示曲线。DSP 真机验证（HD600 CRC32 AF070FF8 与独立参考一致，`clipped=0`，`bp=Verified`）在 v1.1.0 debug 构建（与 release 同源码）上完成；全屏逐字歌词页面已实现并通过编译，**真机目视/交互验收尚未完成**（已列入待办）。手机上的合成测试文件已全部删除并重扫清理。
 
 > v1.0.0 基于 v0.7.0 的全部音频链路验证结果（DSD DoP、无损 PCM、UAC Seek 等代码未改动），并完成图标与界面视觉重设计（「曜石黄铜 · 静谧声学」与「澄镜 · 声阑」图标）。release 构建已编译成功、通过 apksigner 校验（Android Debug 自签名证书，非 debuggable，versionCode 8 / versionName 1.0.0，arm64-v8a，61,948,749 B，SHA-256 `A6AF942E8DD0B3265D8AFB470846C8100ACF11FF769530BDA468F2FAF741F6AB`）。**受测试手机当前离线（Wi-Fi ADB 不可达）限制，v1.0.0 新 UI 的真机截图与安装后首启冒烟尚未执行**；安装后需复核：图标/启动、曲库 258 首、新底栏与播放页、输出页活跃输出卡、UAC 直连播放与 DSD DoP。
 
@@ -115,7 +117,8 @@
 - Artwork.kt 重写：封面缓存从“128 张固定计数”改为按字节限额 LRU（`maxMemory/20`，8–24 MB）；列表缩略图 192px、播放/UAC 大封面 512px、背景 128px、取色 64px 分级解码；背景与取色不再持有/复用全尺寸封面；解码后 `prepareToDraw()`；`ImageBitmap` 包装用 `remember` 复用；`MainActivity.onTrimMemory` 调用 `trimArtworkCaches`（UI 隐藏/低内存逐级清理）。`decodeScaledFile` 用 `inSampleSize` + 二次缩放，避免整张原图进内存。
 - 没有做前后内存占用数值对比（`dumpsys meminfo` 对比待补）；以代码级证据为主。
 
-### 7.5 真机测试清理
+### 7.5 真机测试清理与正式包安装
 
 - 本次推入的两个合成测试文件（`LocalAudioProbeDSP.wav`、`LocalAudioProbeDSD64.dsf`）已从手机 `/sdcard/Music` 删除并触发媒体扫描；应用曲库重扫后数据库 `tracks` 表 = **258**，`LocalAudioProbe%` = 0 行，DSD 行 = 0（通过 `run-as` 读取应用数据库核对）。
-- 调试包与运行时测试脚本留存在本机临时目录；正式 release APK 发布时另行安装。
+- 正式 release APK 已覆盖安装到测试机并启动验证（v1.1.0 / versionCode 9 / 258 首 / 调音台与耳机库首屏正常）；正式包签名与 debug 包一致（Android Debug 证书），所以无需卸载旧版、数据保留。
+- 本机临时构建目录、参考仓库克隆、测试音频与截图脚本在收尾时清理；_check 只保留无线 ADB 密钥与空临时目录。
