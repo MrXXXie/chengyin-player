@@ -1,0 +1,170 @@
+# 澄音 · Chengyin
+
+> 高保真本地音频播放器 · Android · Jetpack Compose · Media3 · usbdac（UAC 直通）
+>
+> **License: GPL-3.0-only** · 无担保 · 完整许可见 [`LICENSE`](LICENSE) 与 [`NOTICE`](NOTICE)
+
+澄音（Chengyin）是一款面向本地曲库与 USB DAC 直连播放的 Android 高保真播放器。它的核心目标不是“能放”，而是：**在 USB DAC 直连档，把无损文件按源采样率与位深逐位送到外置 DAC；DSD 不转 PCM，直接以 DoP 封装送给 DAC；做不到无损的路径直接拒绝，而不是悄悄重采样/降位深。** 同时保留一个兼容性良好的系统混音档（Media3/ExoPlayer），并在界面上把二者清楚分开。
+
+> 当前版本：`0.7.0-chengyin`（versionCode 7），包名 `dev.localaudio.player`，minSdk 34 / targetSdk 36 / arm64-v8a。
+> 本仓库为源码仓库，不包含 APK、签名密钥或任何个人数据；请按下方步骤自行构建。
+
+---
+
+## 功能
+
+### 1. 曲库与元数据
+- 扫描 MediaStore 音频曲库，解析 WAV（`fmt ` / `LIST INFO` / 内嵌 ID3）、FLAC（STREAMINFO / VORBIS_COMMENT）、MP3（ID3v2.2/2.3/2.4 + ID3v1），兼容 UTF-8 / GBK / UTF-16 标签与文件名清洗。
+- 技术字段：位深、采样率、声道、码率、编码格式；DSD 文件（DSF/DFF）识别与 DSD 过滤标签。
+- **在线补全（可选、用户触发）**：网易云音乐公开接口 + iTunes Search API + LRCLIB，按“标题 + 艺术家 + 时长”文本匹配补全曲名/艺术家/专辑/封面/歌词；仅发送文字元数据，不上传音频；只接受 HTTPS 封面；低置信匹配直接拒绝；支持逐首“在线识别/重新识别”与曲库批量补全（显示进度、可取消）。
+- 歌词弹窗：支持同步 LRC 高亮与自动滚动、纯文本回退、来源标注、空态提示。
+
+### 2. 两种输出档位
+| 档位 | 路径 | 特点 |
+|---|---|---|
+| **系统混音** | Media3/ExoPlayer → AudioTrack → AudioFlinger（48 kHz 混音器） | 兼容性最好，队列/循环/随机/通知栏媒体控制完整；44.1 kHz 等源会被系统重采样 |
+| **USB DAC 直连** | 独立播放线程 → usbdac 0.2.6（Rust UAC 驱动）→ 外置 USB DAC | 绕过 AudioFlinger/AAudio；源采样率与位深精确协商，不重采样；支持进度拖动/暂停/停止；与系统 MediaSession 队列分离 |
+
+### 3. 无损 PCM 与 DSD
+- **WAV**：RIFF 直读 PCM 16/24/32-bit；源采样率与位深原样写入 DAC；32-bit float WAV 经 float→int32 转换（界面标注为转换，不冒充位深保持）。
+- **FLAC**：使用 **dr_flac** 原生解码（C/JNI），绕过 OEM Android 把 FLAC 降为 16-bit PCM 的 `MediaExtractor` 路径；输出精确 16/24/32-bit 整数至 DAC。
+- **DSD（DSF / DFF）**：不做 PCM 解码转换，直接以 **DoP（DSD over PCM）** 封装送给支持 DoP 的 DAC：
+  - `DSD64 (2.8224 MHz)` → DoP 24-bit / 176.4 kHz；`DSD128` → 352.8 kHz；`DSD256` → 705.6 kHz；
+  - 输入原始 DSD 位流（DSF 按规范做 LSB→MSB 位反转；DFF 直接使用 MSB-first 交织字节），由 usbdac `DsdDopOutput` 打包为 24-bit DoP 帧（`0x05/0xFA` 交替 marker）；
+  - 若 DAC 不支持 DoP（`capabilities.supportsDop == false`）或超出 `dopMaxDsdBitRate`，直接拒绝并报错；
+  - DSD 仅支持单声道/立体声 raw DSD（DFF 的 DST 压缩不支持）；原生 DSD（非 DoP）未实现（当前测试 DAC 不支持）。
+- **无损硬性校验**：协商结果必须 `rateDiffers == false`、`encoding == PCM`（或 DoP）且位深/声道/槽位匹配，否则拒绝；FLAC 按 STREAMINFO 总帧数、WAV 按 data 块校验提前 EOF；整帧写入校验；解码器输出编码校验。
+- **曲库扫描限制**：DSD 文件依赖 MediaStore 索引；部分系统可能不索引 `.dsf/.dff`，此时不会出现在曲库（已在 Android 16 测试机上实测 DSF 可被索引）。
+
+### 4. 进度与跳转（Seek）
+- 系统混音页：可拖动进度条，拖动时显示目标时间，松开后 `seekTo`，并保持乐观进度显示直到播放器追上；修复了时长刷新打断手势、切歌残留等问题。
+- UAC 直连页：可拖动进度条，松手后 worker 关闭旧 DAC 流/会话，源定位到目标帧并重开 DAC 流继续：
+  - WAV：`FileChannel` 帧级精确定位；
+  - FLAC：dr_flac `drflac_seek_to_pcm_frame` 帧级精确；
+  - MP3/AAC：`MediaExtractor.seekTo(CLOSEST_SYNC)` + `MediaCodec.flush()`（最近同步帧，近似跳转）；
+  - DSD：按 DSD 字节帧定位（源字节帧精确）；
+  - 暂停中可拖动，保持暂停；恢复后从目标位置继续。
+- Seek 后 CRC 从跳转点重新累计；无损/DoP 线与采样率校验仍生效。
+
+### 5. 界面
+- 品牌：**澄音 / CHENGYIN**；深色琥珀 + 青色强调；自适应应用图标。
+- 默认底部导航：**曲库 / 播放 / 输出**（播放页沉浸式隐藏底栏）；**「诊断」默认隐藏**，可在顶栏齿轮 →「底部导航」中自定义显示哪些页面并持久化。
+- 输出页精简：输出方式（系统混音 / USB DAC 直连）、USB DAC 选择与授权、可折叠系统输出设备、设备信息折叠卡、**高级与诊断默认折叠**（AAudio 探测、AudioTrack 直通探测、DAC 能力、测试音、完整诊断报告与诚实性说明全部收纳其中）。
+- UAC 播放页：紧凑封面、状态胶囊（如 `DSD DoP · Verified`）、可拖进度条、频谱（PCM 源自算 FFT；DSD 显示说明）、直连技术详情默认折叠（DAC / 源 / 线格式 / 流状态 / 无损状态 / CRC / 说明）。
+- 在线补全、歌词弹窗、本机与音频能力卡（机型/系统/固件/SoC/内存/屏幕/混音属性/AAudio 属性/输出设备/引擎版本）。
+
+### 6. 已验证结果（真机实测）
+在 OPPO Android 16（ColorOS）手机 + LINK20 USB DAC（UAC2，PCM 16/24/32-bit，DoP=true，nativeDSD=false）上实测：
+
+| 项目 | 结果 |
+|---|---|
+| 96 kHz / 24-bit FLAC（dr_flac） | `wire=96000Hz/2ch/24bit subslot=3 enc=PCM`、`rateDiffers=false`、`bp=Verified`；写入 6,912,000 B；PCM CRC32=`0830A3C5`，与 ffmpeg s24le 参考完全一致；真机解码自检（FLAC/WAV）同 CRC |
+| 96 kHz / 24-bit WAV | 直读 24-bit、`wire=24bit subslot=3`、`bp=Verified`；真机自检 CRC=`0830A3C5` |
+| 44.1 kHz MP3 | `wire=44100Hz/2ch/16bit`、`rateDiffers=false`、`bp=Verified`；16-bit 有损解码如实标注“有损源” |
+| DSD64（DSF，2.8224 MHz） | `DoP negotiated: src=DSD 2822400Hz/2ch (176400Hz carrier) → wire=176400Hz/2ch/24bit subslot=3B enc=DOP rateDiffers=false`；`bp=Verified`；EOF 写入 2,826,240 DSD 字节（与源 DSD 字节完全一致）；DSD CRC32=`011E73F3`，与独立参考计算一致 |
+| UAC Seek（FLAC 24/96） | 拖动到 `startFrame=897696`；重开流后 24bit/Verified；剩余写入 1,525,824 B = (1,152,000−897,696)×2×3，精确；正常 drain 完成 |
+| UAC Seek（WAV / MP3 / DSD64） | WAV `startFrame=779232`；MP3 `startFrame=238757`（44.1k/16）；DSD64 `startFrame=849542` 字节帧，剩余写入 1,127,156 B = (1,413,120−849,542)×2，精确；均 `bp=Verified` |
+| 暂停中 Seek（FLAC） | 保持暂停（`0:06/0:12`、无进度推进），重开流仍 24bit，恢复后继续，停止正常 |
+| 系统播放页 Seek | 44.1k MP3 拖动到 0:06/0:07，进度条正常续播 |
+| 在线补全 | 无标签测试 WAV 通过文件名匹配网易云（score 89），补全标题/艺术家/专辑，下载封面 1,529,918 B、同步歌词 5734 字符；批量进度/取消正常 |
+| 本机信息 | 机型、Android/固件/SoC/ABI/内存/屏幕刷新率、混音 48k/192 帧、AAudio 属性、输出设备采样率、引擎版本均成功读出 |
+
+> 详细构建/测试记录见 [`docs/VERIFICATION.md`](docs/VERIFICATION.md)。上述结果只证明**应用侧解码/转换/写入数据与 usbdac 驱动回读层**；**未做 DAC 外部环回**，不能据此宣称“端到端整机 bit-perfect”。
+
+---
+
+## 构建
+
+### 环境要求
+- JDK 17 或更新（开发时使用 JDK 25）
+- Android SDK Platform 36（`compileSdk = 36`，`targetSdk = 36`，`minSdk = 34`）
+- Android NDK `28.2.13676358`
+- CMake `3.31.1`
+- Gradle 9.6.0（仓库已包含 `gradlew` / `gradlew.bat` / wrapper jar）
+- 网络可访问 Google Maven / Maven Central（首次构建下载依赖）
+
+### 步骤
+```bash
+# 1. 设置 Android SDK 路径（ANDROID_HOME 或 local.properties 的 sdk.dir）
+# 2. 构建 debug APK
+./gradlew assembleDebug
+# 输出：app/build/outputs/apk/debug/app-debug.apk
+```
+本仓库 `settings.gradle.kts` 通过 `maven { url = uri("local-maven") }` 解析 `dev.usbdac:usbdac:0.2.6`（GPL-3.0-only，见 NOTICE），无需额外私有仓库。发布 release 版请自行配置签名（不要把 keystore / `key.properties` 提交到仓库）。
+
+### 依赖版本（见 `gradle/libs.versions.toml`）
+- Kotlin 2.4.x / Compose BOM 2026.06.01 / Activity Compose 1.13.1 / Lifecycle 2.10.0 / Coroutines 1.11.0
+- Media3 1.11.2 / Room 2.8.5 / KSP
+- usbdac 0.2.6（`local-maven`，GPL-3.0-only）
+- dr_flac v0.13.5（`app/src/main/cpp/dr_flac.h`，MIT-0 / Unlicense）
+- Oboe 1.11.2 头文件与预编译库（`app/src/main/cpp/oboe/include`、`app/src/main/jniLibs/arm64-v8a/liboboe.so`，Apache-2.0）
+
+### 工程结构
+```text
+LocalAudioPlayer/
+├── app/
+│   ├── build.gradle.kts
+│   └── src/main/
+│       ├── AndroidManifest.xml
+│       ├── cpp/                 # flacdirect.c（dr_flac JNI）、oboe_engine.cpp、CMakeLists.txt、dr_flac.h、oboe headers
+│       ├── java/dev/localaudio/player/
+│       │   ├── audio/           # UsbDirectPlayer（UAC PCM/DoP、seek）、FlacDirectNative、频谱、输出探测
+│       │   ├── data/            # Room、LocalTagReader、OnlineMetadataService、EnrichmentStore、LibraryRepository
+│       │   ├── playback/        # Media3 PlaybackService
+│       │   └── ui/              # PlayerApp、OutputScreen（精简输出页）、OutputEvidenceScreens（诊断页）、Artwork、Theme
+│       ├── jniLibs/arm64-v8a/   # libc++_shared.so、liboboe.so
+│       └── res/                 # 主题、自适应图标、USB device filter
+├── gradle/                      # wrapper + libs.versions.toml
+├── local-maven/                 # usbdac 0.2.6 AAR + POM（GPL-3.0-only）
+├── third_party/                 # usbdac v0.2.6 对应源码归档（GPL 义务）
+├── licenses/                    # Apache-2.0.txt
+├── docs/VERIFICATION.md         # 真机验收记录与边界
+├── LICENSE                      # GPL-3.0-only 全文
+├── NOTICE                       # 第三方组件与在线服务声明
+├── THIRD_PARTY_NOTICES.md       # 许可摘要
+└── README.md
+```
+
+---
+
+## 隐私与在线服务
+- **无账号、无遥测、无广告、无统计 SDK**。
+- 本地播放、解码、UAC 直通、DSD DoP 全部离线完成。
+- 仅当你主动点击「在线补全 / 在线识别」时，应用才通过 HTTPS 向下列服务发送**文字元数据**（标题、艺术家、专辑、时长；**绝不发送音频文件**）：
+  - iTunes Search API（Apple）— 元数据与封面；
+  - 网易云音乐公开 Web 接口（非官方、无需登录）— 中文曲目搜索/详情/歌词；接口稳定性与使用条款由上游控制，可能变化或限流；
+  - LRCLIB（lrclib.net）— 同步/纯文本歌词，User-Agent 标识为 `Chengyin/0.7.0 (Android; dev.localaudio.player)`。
+- 封面/歌词缓存在应用私有目录（`filesDir/covers`、`filesDir/enrichments.json`），不会修改你的音频文件；不随仓库分发任何曲库、封面或歌词数据。
+- 公开仓库不包含调试探针、设备标识、签名密钥或私人数据；诊断信息仅在应用内显示，不上传。
+
+---
+
+## 已知边界与诚实声明（请先读）
+1. **不是端到端 bit-perfect 证明**：应用侧能保证的是：源文件解码/转换后的 PCM/DSD 数据、写入 usbdac 的字节流 CRC32、usbdac 与 USB DAC 协商出的线格式，以及 usbdac 驱动的 `bp=Verified` 回读。没有做 DAC 外部环回（数字输入→ADC 回采）或模拟端零差测试；DAC 内部 ASRC/升频/滤波/音量不可从手机观测。
+2. **DoP 无损的含义**：DSD 位流被原样装入 24-bit PCM DoP 帧，由 DAC 端解码；这属于无损封装传递，不是把 DSD 解码成 PCM。DAC 是否真正解码 DoP 由硬件能力决定（`supportsDop` 已核对并真机验证）。
+3. **格式范围**：WAV（16/24/32-bit PCM；32-bit float 转换）、FLAC（16/24/32-bit）、DSF/DFF raw DSD（单/立体声，DoP；DFF 的 DST 压缩不支持）、MP3/AAC/OGG（系统解码为 16-bit 有损路径，界面标“有损源”）。其他无损格式（ALAC/APE/WV/AIFF）>16-bit 或未知位深会拒绝播放，不做静默降级。
+4. **DSD 曲库依赖 MediaStore 索引**：某些系统/文件管理器可能不索引 `.dsf/.dff`，此时文件不会显示；可尝试系统媒体扫描或重扫曲库。
+5. **UAC Seek**：通过关闭并重新打开 DAC 流/会话实现（实测打开约 14–33ms，松手到恢复出声约百毫秒级），可能有极短停顿或轻微爆音；尚未做人耳确认。Seek 后 CRC 只覆盖跳转后的写入段。FLAC/WAV/DSD 为帧/字节帧精确，MP3/AAC 落到最近同步帧。
+6. **系统混音档**：仍走 Android AudioFlinger 的 48 kHz 混音器，44.1 kHz 等会被系统重采样；只有 USB DAC 直连档才绕过 Android 重采样。
+7. **界面/系统兼容**：仅在 OPPO Android 16 + LINK20 DAC 上实测；其他机型/OEM 的 MediaStore、USB 权限、ColorOS/Android 版本差异未全面覆盖。AAudio 独占在 ColorOS 通常被系统白名单回退为 SHARED（应用内已如实说明）。
+8. **在线补全是文本匹配**（非音频指纹）；私人/小众/数字文件名曲目可能匹配不到；低分不写入。批量补全需在曲库点击并保持应用运行数分钟。
+9. **UAC 单曲独立线程**：无队列自动下一曲、无 MediaSession/通知栏媒体控制（系统混音档有）、无硬件音量 UI（usbdac 当前固定 -8 dB 硬件音量）；无 gapless/seamless。
+10. **构建产物**：仓库不含 APK；本机测试使用 debug 构建（无调试探针），公开分发 release 需自行配置签名。
+
+---
+
+## 许可与对应源码
+- 本项目整体以 **GNU GPL v3 only（GPL-3.0-only）** 发布，详见 [`LICENSE`](LICENSE) 与 [`NOTICE`](NOTICE)。
+- 因链接 **usbdac 0.2.6（GPL-3.0-only）**，整体组合作品须按 GPLv3 发布；`usbdac` 未修改，其 0.2.6 对应源码归档见 `third_party/usbdac-0.2.6-source.tar.gz`（上游 `https://github.com/johnneerdael/usbdac` 标签 `v0.2.6`，SHA-256 见 NOTICE）。
+- dr_flac（MIT-0 / Unlicense）、Oboe / AndroidX / Kotlin / Gradle wrapper（Apache-2.0）、libc++（Apache-2.0 WITH LLVM-exception）的声明见 `NOTICE` 与 `licenses/Apache-2.0.txt`。
+- 如果你想使用非 GPL 许可，必须移除 usbdac 并替换为非 GPL 的 USB 音频后端。
+
+## 参与/反馈
+- 欢迎通过 GitHub Issue 报告机型兼容性、DAC 能力、DSD DoP 或 Seek 问题；报告时请附：机型/Android 版本、DAC 型号与 UAC 能力、音频格式/位深/采样率、应用内 `直连技术详情` 的 wire 行与 `bp` 状态（请勿附私人曲名或文件）。
+- 提交代码即表示同意以 GPL-3.0-only 授权。
+
+## 致谢
+- [usbdac](https://github.com/johnneerdael/usbdac)（GPL-3.0-only）— 直接 USB DAC 驱动与 DoP 封装；
+- [dr_libs / dr_flac](https://github.com/mackron/dr_libs)（MIT-0 / Unlicense）— 无损 FLAC 解码；
+- [Oboe](https://github.com/google/oboe)（Apache-2.0）、[Android Media3](https://github.com/androidx/media) 与 Jetpack Compose / Room（Apache-2.0）；
+- 参考并致谢开源 Android 播放器社区（Auxio、Gramophone、Metro、ViMusic、Fossify Music、Symphony、BlackHole、VLC、mpv-android 等）的公开设计与讨论；本项目未复制其代码。

@@ -1,0 +1,101 @@
+package dev.localaudio.player.audio
+
+/** Tries to open AAudio streams in EXCLUSIVE mode and records real readback values. */
+object ExclusiveProbe {
+    val SAMPLE_RATES = intArrayOf(44100, 48000, 96000, 192000)
+
+    fun probe(
+        deviceId: Int,
+        sampleRates: IntArray = SAMPLE_RATES,
+        formatCode: Int = 0,
+        performanceModes: IntArray = intArrayOf(1, 0)
+    ): List<ExclusiveAttempt> {
+        if (!OboeNative.available) {
+            val list = ArrayList<ExclusiveAttempt>()
+            for (perf in performanceModes) for (sr in sampleRates) {
+                list.add(
+                ExclusiveAttempt(
+                    sampleRate = sr,
+                    formatCode = formatCode,
+                    requestedDeviceId = deviceId,
+                    performanceMode = perf,
+                    actualSharingMode = -1,
+                    actualSampleRate = 0,
+                    actualFormatCode = -1,
+                    actualChannelCount = 0,
+                    actualDeviceId = -1,
+                    bufferSizeFrames = 0,
+                    bufferCapacityFrames = 0,
+                    errorCode = -1,
+                    success = false,
+                    timestampMs = System.currentTimeMillis()
+                )
+                )
+            }
+            return list
+        }
+        val result = ArrayList<ExclusiveAttempt>()
+        val now = System.currentTimeMillis()
+        for (perf in performanceModes) for (sr in sampleRates) {
+            val handle = OboeNative.nativeOpen(
+                sampleRate = sr,
+                channelCount = 2,
+                formatCode = formatCode,
+                deviceId = deviceId,
+                performanceMode = perf,
+                sharingMode = 0,
+                bufferFrames = 0
+            )
+            if (handle == 0L) {
+                val err = OboeNative.nativeLastError()
+                result.add(
+                    ExclusiveAttempt(
+                        sampleRate = sr,
+                        formatCode = formatCode,
+                        requestedDeviceId = deviceId,
+                        performanceMode = perf,
+                        actualSharingMode = -1,
+                        actualSampleRate = 0,
+                        actualFormatCode = -1,
+                        actualChannelCount = 0,
+                        actualDeviceId = -1,
+                        bufferSizeFrames = 0,
+                        bufferCapacityFrames = 0,
+                        errorCode = err,
+                        success = false,
+                        timestampMs = now
+                    )
+                )
+                continue
+            }
+            val sharing = OboeNative.nativeGetSharingMode(handle)
+            val actualRate = OboeNative.nativeGetSampleRate(handle)
+            val actualFormat = OboeNative.nativeGetFormat(handle)
+            val actualChannels = OboeNative.nativeGetChannelCount(handle)
+            val actualDevice = OboeNative.nativeGetDeviceId(handle)
+            val bufSize = OboeNative.nativeGetBufferSizeInFrames(handle)
+            val bufCap = OboeNative.nativeGetBufferCapacityInFrames(handle)
+            OboeNative.nativeClose(handle)
+            val ok = sharing == 0 && actualRate == sr
+            result.add(
+                ExclusiveAttempt(
+                    sampleRate = sr,
+                    formatCode = formatCode,
+                    requestedDeviceId = deviceId,
+                    performanceMode = perf,
+                    actualSharingMode = sharing,
+                    actualSampleRate = actualRate,
+                    actualFormatCode = actualFormat,
+                    actualChannelCount = actualChannels,
+                    actualDeviceId = actualDevice,
+                    bufferSizeFrames = bufSize,
+                    bufferCapacityFrames = bufCap,
+                    errorCode = 0,
+                    success = ok,
+                    timestampMs = now
+                )
+            )
+        }
+        return result
+    }
+}

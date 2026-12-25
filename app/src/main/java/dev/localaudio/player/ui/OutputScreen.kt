@@ -1,0 +1,852 @@
+package dev.localaudio.player.ui
+
+import android.app.ActivityManager
+import android.content.Context
+import android.content.Intent
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Build
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Speaker
+import androidx.compose.material.icons.rounded.Usb
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.media3.session.MediaController
+import dev.localaudio.player.audio.DirectPcmProbe
+import dev.localaudio.player.audio.ExclusiveAttempt
+import dev.localaudio.player.audio.OboeNative
+import dev.localaudio.player.audio.OutputMode
+import dev.localaudio.player.audio.OutputState
+import dev.localaudio.player.audio.UsbDacManager
+import dev.localaudio.player.audio.UsbDirectPlayer
+import dev.localaudio.player.audio.UsbDirectState
+import dev.localaudio.player.playback.PlaybackService
+import dev.localaudio.player.ui.theme.Amber
+import dev.localaudio.player.ui.theme.Danger
+import dev.localaudio.player.ui.theme.Stroke
+import dev.localaudio.player.ui.theme.Surface1
+import dev.localaudio.player.ui.theme.Surface2
+import dev.localaudio.player.ui.theme.Teal
+import dev.localaudio.player.ui.theme.TextPrimary
+import dev.localaudio.player.ui.theme.TextSecondary
+import dev.localaudio.player.ui.theme.TextTertiary
+import dev.usbdac.DacDeviceInfo
+import dev.usbdac.UsbDac
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+private fun OutSectionTitle(text: String, subtitle: String? = null) {
+    Column(modifier = Modifier.padding(top = 18.dp, bottom = 8.dp)) {
+        Text(text, style = MaterialTheme.typography.titleSmall, color = TextPrimary, fontWeight = FontWeight.Bold)
+        if (!subtitle.isNullOrBlank()) {
+            Spacer(Modifier.height(2.dp))
+            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+        }
+    }
+}
+
+@Composable
+private fun OutChoiceCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    iconTint: Color,
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (selected) iconTint.copy(alpha = 0.10f) else Surface1.copy(alpha = 0.65f))
+            .border(1.dp, if (selected) iconTint.copy(alpha = 0.45f) else Stroke, RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(iconTint.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(19.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+            Spacer(Modifier.height(2.dp))
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+        }
+        if (selected) {
+            Icon(
+                imageVector = Icons.Rounded.CheckCircle,
+                contentDescription = "已选择",
+                tint = iconTint,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+private fun outIsUsb(d: AudioDeviceInfo): Boolean =
+    d.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+        d.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+        d.type == AudioDeviceInfo.TYPE_USB_ACCESSORY
+
+private fun outDeviceType(type: Int): String = when (type) {
+    AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "内置扬声器"
+    AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "听筒"
+    AudioDeviceInfo.TYPE_BUILTIN_MIC -> "内置麦克风"
+    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "蓝牙 A2DP"
+    AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "蓝牙通话"
+    AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "有线耳机"
+    AudioDeviceInfo.TYPE_WIRED_HEADSET -> "有线耳麦"
+    AudioDeviceInfo.TYPE_USB_DEVICE -> "USB 音频"
+    AudioDeviceInfo.TYPE_USB_HEADSET -> "USB 耳麦"
+    AudioDeviceInfo.TYPE_TELEPHONY -> "通话路由"
+    AudioDeviceInfo.TYPE_LINE_ANALOG -> "线路输出"
+    AudioDeviceInfo.TYPE_HDMI -> "HDMI"
+    else -> "音频输出"
+}
+
+private fun outSendAction(context: Context, action: String, configure: Intent.() -> Unit = {}) {
+    val intent = Intent(context, PlaybackService::class.java).apply {
+        this.action = action
+        configure()
+    }
+    context.startService(intent)
+}
+
+private fun outReadSysProp(key: String): String? = try {
+    val c = Class.forName("android.os.SystemProperties")
+    val m = c.getMethod("get", String::class.java, String::class.java)
+    (m.invoke(null, key, "") as? String)?.takeIf { it.isNotBlank() }
+} catch (_: Throwable) {
+    null
+}
+
+private fun outDeviceInfo(
+    context: Context,
+    devices: List<AudioDeviceInfo>,
+    usbdacVersion: String
+): List<Pair<String, String>> {
+    val out = ArrayList<Pair<String, String>>()
+    out.add("机型" to "${Build.MANUFACTURER} ${Build.MODEL} · ${Build.DEVICE}")
+    out.add("系统" to "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · 补丁 ${Build.VERSION.SECURITY_PATCH}")
+    out.add("固件" to Build.DISPLAY)
+    out.add("芯片" to "${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL} · ${Build.SUPPORTED_ABIS.joinToString("/")}")
+    try {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val mi = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(mi)
+        val gb = mi.totalMem.toDouble() / (1024.0 * 1024.0 * 1024.0)
+        val dm = context.resources.displayMetrics
+        val refresh = runCatching { context.display?.refreshRate }.getOrNull()
+        out.add("内存" to String.format(java.util.Locale.US, "%.1f GB", gb))
+        out.add(
+            "屏幕" to "${dm.widthPixels}×${dm.heightPixels} · ${dm.densityDpi}dpi" +
+                (refresh?.let { String.format(java.util.Locale.US, " · %.0fHz", it) } ?: "")
+        )
+    } catch (_: Throwable) {
+    }
+    try {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val sr = am.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)
+        val frames = am.getProperty(AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER)
+        out.add("混音属性" to "输出 ${sr ?: "?"} Hz · 每缓冲 ${frames ?: "?"} 帧")
+    } catch (_: Throwable) {
+    }
+    val props = listOf("aaudio.mmap_policy", "aaudio.mmap_exclusive_policy", "aaudio.hw_burst_min_usec")
+        .mapNotNull { k -> outReadSysProp(k)?.let { "$k=$it" } }
+    if (props.isNotEmpty()) out.add("AAudio" to props.joinToString(" · "))
+    val deviceLines = devices.take(6).map { d ->
+        val rates = d.sampleRates.sorted().joinToString("/") { rate ->
+            String.format(java.util.Locale.US, "%.1fk", rate / 1000.0).replace(".0k", "k")
+        }
+        "${outDeviceType(d.type)}: ${d.productName.toString().ifBlank { "音频设备" }}" +
+            (if (rates.isNotBlank()) " [$rates]" else "")
+    }
+    if (deviceLines.isNotEmpty()) out.add("输出设备" to deviceLines.joinToString("\n"))
+    out.add("原生引擎" to "$usbdacVersion · dr_flac · Oboe 1.11.2")
+    return out
+}
+
+@Composable
+private fun OutAttemptRow(attempt: ExclusiveAttempt) {
+    val color = if (attempt.success) Teal else Danger
+    Row(verticalAlignment = Alignment.Top) {
+        Icon(
+            imageVector = if (attempt.success) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+            contentDescription = null,
+            tint = color,
+            modifier = Modifier.padding(top = 1.dp).size(15.dp)
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = attempt.summary(),
+            style = MaterialTheme.typography.labelSmall,
+            color = color,
+            fontFamily = FontFamily.Monospace,
+            lineHeight = 16.sp
+        )
+    }
+}
+
+@Composable
+fun OutputScreen(
+    context: Context,
+    outputState: OutputState,
+    usbState: UsbDirectState,
+    controller: MediaController?,
+    onOpenDiagnostics: () -> Unit = {}
+) {
+    val audioManager = remember {
+        context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    }
+    var devices by remember { mutableStateOf<List<AudioDeviceInfo>>(emptyList()) }
+    var dacs by remember { mutableStateOf<List<DacDeviceInfo>>(emptyList()) }
+    var selectedDac by remember { mutableStateOf<DacDeviceInfo?>(null) }
+    var usbCaps by remember { mutableStateOf("") }
+    var usbMsg by remember { mutableStateOf("") }
+    var usbBusy by remember { mutableStateOf(false) }
+    val probeScope = rememberCoroutineScope()
+    val usbdacVersion = remember {
+        try {
+            "usbdac " + UsbDac.nativeVersion
+        } catch (t: Throwable) {
+            "usbdac 原生库加载失败"
+        }
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            devices = try {
+                audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            val found = withContext(Dispatchers.IO) {
+                UsbDacManager.listDacs(context.applicationContext)
+            }
+            dacs = found
+            val cur = selectedDac
+            if (cur == null || found.none { it.deviceName == cur.deviceName }) {
+                val next = found.firstOrNull()
+                selectedDac = next
+                if (next != null) UsbDirectPlayer.setDevice(context.applicationContext, next)
+            }
+            delay(2500)
+        }
+    }
+    val mainDevices = remember(devices) { devices.filter { !outIsUsb(it) } }
+    var directMsg by remember { mutableStateOf("") }
+    var directBusy by remember { mutableStateOf(false) }
+    var deviceInfoOpen by remember { mutableStateOf(false) }
+    var advancedOpen by remember { mutableStateOf(false) }
+    var systemOpen by remember { mutableStateOf(false) }
+    val deviceInfoLines = remember(devices, usbdacVersion) {
+        outDeviceInfo(context, devices, usbdacVersion)
+    }
+    val dac = dacs.firstOrNull { it.deviceName == selectedDac?.deviceName } ?: dacs.firstOrNull()
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+    ) {
+        Spacer(Modifier.height(4.dp))
+        Text("声音输出", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+        Text(
+            "选择音乐送到哪里播放。USB DAC 直连绕过系统混音，保留原采样率与位深。",
+            style = MaterialTheme.typography.bodySmall,
+            color = TextSecondary
+        )
+
+        OutSectionTitle("输出方式", "日常用系统混音；接 USB DAC 时可选直连")
+        OutChoiceCard(
+            icon = Icons.Rounded.Speaker,
+            iconTint = Amber,
+            title = "系统混音",
+            subtitle = if (outputState.mode == OutputMode.EXCLUSIVE) {
+                "当前请求 AAudio 独占（可能被系统回退）"
+            } else {
+                "兼容性最好 · 48 kHz 混音器 · 支持队列与通知栏控制"
+            },
+            selected = !usbState.enabled,
+            onClick = {
+                if (usbState.enabled) UsbDirectPlayer.setEnabled(context.applicationContext, false)
+                if (outputState.mode != OutputMode.MIXER) {
+                    outSendAction(context, PlaybackService.ACTION_SET_MODE) {
+                        putExtra(PlaybackService.EXTRA_MODE, OutputMode.MIXER.key)
+                    }
+                }
+            }
+        )
+        OutChoiceCard(
+            icon = Icons.Rounded.Usb,
+            iconTint = Teal,
+            title = "USB DAC 直连",
+            subtitle = "绕过系统混音 · 原采样率与位深直写 DAC · DSD DoP · 支持进度拖动",
+            selected = usbState.enabled,
+            onClick = {
+                if (!usbState.enabled) {
+                    val target = selectedDac ?: dacs.firstOrNull()
+                    if (target == null) {
+                        usbMsg = "未检测到 USB DAC，请用 OTG 连接 DAC 后再启用"
+                    } else {
+                        selectedDac = target
+                        UsbDirectPlayer.setDevice(context.applicationContext, target)
+                        if (!UsbDac.hasPermission(context.applicationContext, target)) {
+                            usbMsg = "等待 USB 权限弹窗…"
+                            UsbDac.requestPermission(context.applicationContext, target) { granted ->
+                                if (granted) {
+                                    usbMsg = ""
+                                    controller?.pause()
+                                    UsbDirectPlayer.setEnabled(context.applicationContext, true)
+                                } else {
+                                    usbMsg = "USB 权限被拒绝"
+                                }
+                            }
+                        } else {
+                            usbMsg = ""
+                            controller?.pause()
+                            UsbDirectPlayer.setEnabled(context.applicationContext, true)
+                        }
+                    }
+                }
+            }
+        )
+        if (usbState.enabled || usbState.isError) {
+            val status = when {
+                usbState.isError && usbState.message.isNotBlank() -> usbState.message
+                usbState.active && !usbState.paused ->
+                    "直连播放中" + if (usbState.dacName.isNotBlank()) " · ${usbState.dacName}" else ""
+                usbState.paused -> "已暂停 · DAC 保持锁定"
+                else -> usbState.message.ifBlank { "USB DAC 直连已启用" }
+            }
+            if (status.isNotBlank()) {
+                Text(
+                    text = status,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (usbState.isError) Danger else Teal,
+                    modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
+                )
+            }
+        }
+
+        OutSectionTitle("USB DAC", if (dacs.isEmpty()) "未连接" else "点击选择直连设备")
+        if (dacs.isEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Surface1.copy(alpha = 0.65f),
+                border = BorderStroke(1.dp, Stroke),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Usb, contentDescription = null, tint = TextTertiary, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text("未检测到 USB DAC", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                        Text(
+                            "请断开与电脑的 USB 连接，用 OTG 直连 DAC。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                }
+            }
+        } else {
+            dacs.forEach { item ->
+                val sel = item.deviceName == dac?.deviceName
+                OutChoiceCard(
+                    icon = Icons.Rounded.Usb,
+                    iconTint = Teal,
+                    title = item.productName.ifBlank { "USB DAC" },
+                    subtitle = if (sel && usbState.enabled) "当前直连设备" else "点击选择",
+                    selected = sel,
+                    onClick = {
+                        selectedDac = item
+                        UsbDirectPlayer.setDevice(context.applicationContext, item)
+                        usbCaps = ""
+                        usbMsg = ""
+                    }
+                )
+            }
+            if (dac != null && !UsbDac.hasPermission(context.applicationContext, dac)) {
+                OutlinedButton(
+                    onClick = {
+                        UsbDac.requestPermission(context.applicationContext, dac) { granted ->
+                            usbMsg = if (granted) "已获得 USB 权限" else "USB 权限被拒绝"
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, Stroke),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondary),
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                ) { Text("授权 USB DAC") }
+            }
+        }
+        if (usbMsg.isNotBlank()) {
+            Text(
+                usbMsg,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (usbMsg.contains("失败") || usbMsg.contains("拒绝")) Danger else TextSecondary,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+        }
+
+        val currentDeviceLabel = if (outputState.usbDeviceId == -1) {
+            "默认路由"
+        } else {
+            mainDevices.firstOrNull { it.id == outputState.usbDeviceId }?.let {
+                it.productName.toString().ifBlank { "音频设备" } + " · " + outDeviceType(it.type)
+            } ?: outputState.usbDeviceName.ifBlank { "默认路由" }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 18.dp, bottom = if (systemOpen) 6.dp else 0.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .clickable { systemOpen = !systemOpen }
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "系统输出设备",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    if (systemOpen) "系统混音模式使用；点击选择" else "当前：$currentDeviceLabel",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary
+                )
+            }
+            Text(
+                if (systemOpen) "收起" else "展开",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextTertiary
+            )
+            Spacer(Modifier.width(4.dp))
+            Icon(
+                imageVector = Icons.Rounded.ExpandMore,
+                contentDescription = null,
+                tint = TextTertiary,
+                modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = if (systemOpen) 180f else 0f }
+            )
+        }
+        if (systemOpen) {
+            OutChoiceCard(
+                icon = Icons.Rounded.Speaker,
+                iconTint = TextSecondary,
+                title = "默认路由（跟随系统）",
+                subtitle = "不指定设备；由系统决定",
+                selected = outputState.usbDeviceId == -1,
+                onClick = {
+                    outSendAction(context, PlaybackService.ACTION_SET_DEVICE) {
+                        putExtra(PlaybackService.EXTRA_DEVICE_ID, -1)
+                        putExtra(PlaybackService.EXTRA_DEVICE_NAME, "默认路由")
+                    }
+                }
+            )
+            mainDevices.forEach { d ->
+                val selected = outputState.usbDeviceId == d.id
+                OutChoiceCard(
+                    icon = Icons.Rounded.Speaker,
+                    iconTint = if (selected) Amber else TextSecondary,
+                    title = d.productName.toString().ifBlank { "音频设备" } + " · " + outDeviceType(d.type),
+                    subtitle = if (selected) "当前使用" else "点击选择",
+                    selected = selected,
+                    onClick = {
+                        outSendAction(context, PlaybackService.ACTION_SET_DEVICE) {
+                            putExtra(PlaybackService.EXTRA_DEVICE_ID, d.id)
+                            putExtra(PlaybackService.EXTRA_DEVICE_NAME, d.productName.toString().ifBlank { outDeviceType(d.type) })
+                        }
+                    }
+                )
+            }
+        }
+
+        OutSectionTitle("设备信息")
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(Surface1.copy(alpha = 0.75f))
+                .border(1.dp, Stroke, RoundedCornerShape(16.dp))
+                .clickable { deviceInfoOpen = !deviceInfoOpen }
+                .animateContentSize()
+                .padding(14.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Teal.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = Teal, modifier = Modifier.size(17.dp))
+                }
+                Spacer(Modifier.width(9.dp))
+                Text("本机与音频能力", style = MaterialTheme.typography.titleSmall, color = TextPrimary, modifier = Modifier.weight(1f))
+                Text(if (deviceInfoOpen) "收起" else "展开", style = MaterialTheme.typography.labelSmall, color = TextTertiary)
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    imageVector = Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = TextTertiary,
+                    modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = if (deviceInfoOpen) 180f else 0f }
+                )
+            }
+            if (!deviceInfoOpen) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary
+                )
+            } else {
+                Spacer(Modifier.height(10.dp))
+                deviceInfoLines.forEach { (label, value) ->
+                    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                        Text(label, style = MaterialTheme.typography.labelSmall, color = TextTertiary, modifier = Modifier.width(62.dp))
+                        Text(
+                            value,
+                            style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp),
+                            color = TextSecondary,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+
+        OutSectionTitle("高级与诊断", "探针、底层参数与完整证据；日常无需展开")
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(Surface1.copy(alpha = 0.6f))
+                .border(1.dp, Stroke, RoundedCornerShape(16.dp))
+                .clickable { advancedOpen = !advancedOpen }
+                .animateContentSize()
+                .padding(14.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Settings, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("高级与诊断", style = MaterialTheme.typography.titleSmall, color = TextPrimary, modifier = Modifier.weight(1f))
+                Text(if (advancedOpen) "收起" else "展开", style = MaterialTheme.typography.labelSmall, color = TextTertiary)
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    imageVector = Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = TextTertiary,
+                    modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = if (advancedOpen) 180f else 0f }
+                )
+            }
+            if (advancedOpen) {
+                Spacer(Modifier.height(10.dp))
+                Text("以下为排障与验证用途，不影响日常播放。", style = MaterialTheme.typography.labelSmall, color = TextTertiary)
+                Spacer(Modifier.height(8.dp))
+                OutChoiceCard(
+                    icon = Icons.Rounded.Bolt,
+                    iconTint = TextSecondary,
+                    title = "AAudio 独占请求（实验）",
+                    subtitle = "OPPO/ColorOS 通常回退为 SHARED；仅供验证",
+                    selected = outputState.mode == OutputMode.EXCLUSIVE,
+                    onClick = {
+                        outSendAction(context, PlaybackService.ACTION_SET_MODE) {
+                            putExtra(PlaybackService.EXTRA_MODE, OutputMode.EXCLUSIVE.key)
+                        }
+                    }
+                )
+                Text("AAudio 探测", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                if (!OboeNative.available) {
+                    Text(
+                        "原生独占引擎加载失败：${OboeNative.loadError}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Danger,
+                        modifier = Modifier.padding(bottom = 6.dp)
+                    )
+                }
+                FilledTonalButton(
+                    onClick = {
+                        outSendAction(context, PlaybackService.ACTION_TEST_EXCLUSIVE) {
+                            putExtra(PlaybackService.EXTRA_DEVICE_ID, outputState.usbDeviceId)
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
+                ) {
+                    Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("探测所选设备的独占能力")
+                }
+                OutlinedButton(
+                    onClick = {
+                        probeScope.launch {
+                            directBusy = true
+                            directMsg = "正在通过 AudioTrack 播放 96kHz/24bit 测试音（约 8 秒）…"
+                            directMsg = withContext(Dispatchers.IO) { DirectPcmProbe.playTone() }
+                            directBusy = false
+                        }
+                    },
+                    enabled = !directBusy,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, Stroke),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondary),
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                ) { Text(if (directBusy) "AudioTrack 测试中…" else "AudioTrack 直通探测（96kHz/24bit · 8s）") }
+                if (directMsg.isNotBlank()) {
+                    Text(
+                        "AudioTrack 探测：$directMsg",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+                val allShared = outputState.attempts.isNotEmpty() &&
+                    outputState.attempts.all { it.actualSharingMode == 1 }
+                if (allShared) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Danger.copy(alpha = 0.10f),
+                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text("系统策略限制：独占请求被降级为 SHARED", style = MaterialTheme.typography.labelLarge, color = Danger)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "OPPO/ColorOS 的 AAudioService 使用 aaudio-compatible-apps 白名单；未列入的第三方应用即使请求 LowLatency + EXCLUSIVE 也会被系统拒绝并回退为 SHARED。这是系统固件策略，不 root/不改系统无法绕过。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                        }
+                    }
+                }
+                if (outputState.attempts.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Surface1.copy(alpha = 0.85f),
+                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text("回读结果（真实 AAudio 参数）", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                            Spacer(Modifier.height(8.dp))
+                            outputState.attempts.forEach { attempt ->
+                                OutAttemptRow(attempt)
+                                Spacer(Modifier.height(6.dp))
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+                Text("DAC 探针", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                if (dac == null) {
+                    Text(
+                        "未检测到 USB DAC。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                        modifier = Modifier.padding(vertical = 4.dp)
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                val target = dac
+                                usbMsg = "等待 USB 权限弹窗…"
+                                UsbDac.requestPermission(context.applicationContext, target) { granted ->
+                                    if (!granted) {
+                                        usbMsg = "USB 权限被拒绝"
+                                    } else {
+                                        probeScope.launch {
+                                            usbBusy = true
+                                            usbMsg = "正在打开 DAC 并读取描述符…"
+                                            usbCaps = withContext(Dispatchers.IO) {
+                                                UsbDacManager.probe(context.applicationContext, target)
+                                            }
+                                            usbMsg = "探测完成"
+                                            usbBusy = false
+                                        }
+                                    }
+                                }
+                            },
+                            enabled = !usbBusy,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("授权并探测 DAC") }
+                        OutlinedButton(
+                            onClick = {
+                                val target = dac
+                                UsbDac.requestPermission(context.applicationContext, target) { granted ->
+                                    if (!granted) {
+                                        usbMsg = "USB 权限被拒绝"
+                                    } else {
+                                        probeScope.launch {
+                                            usbBusy = true
+                                            usbMsg = "正在通过 UAC 直连播放 48kHz/16bit 测试音（约 4 秒）…"
+                                            usbMsg = withContext(Dispatchers.IO) {
+                                                UsbDacManager.playTone(context.applicationContext, target)
+                                            }
+                                            usbBusy = false
+                                        }
+                                    }
+                                }
+                            },
+                            enabled = !usbBusy,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, Amber.copy(alpha = 0.4f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Amber),
+                            modifier = Modifier.weight(1f)
+                        ) { Text("UAC 48k/16 测试音") }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val target = dac
+                            UsbDac.requestPermission(context.applicationContext, target) { granted ->
+                                if (!granted) {
+                                    usbMsg = "USB 权限被拒绝"
+                                } else {
+                                    probeScope.launch {
+                                        usbBusy = true
+                                        usbMsg = "正在通过 UAC 直连播放 96kHz/24bit 测试音（约 4 秒）…"
+                                        usbMsg = withContext(Dispatchers.IO) {
+                                            UsbDacManager.playTone(
+                                                context.applicationContext,
+                                                target,
+                                                sampleRate = 96000,
+                                                bits = 24
+                                            )
+                                        }
+                                        usbBusy = false
+                                    }
+                                }
+                            }
+                        },
+                        enabled = !usbBusy,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, Teal.copy(alpha = 0.4f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Teal),
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                    ) { Text("UAC 96k/24 测试音（约 4 秒）") }
+                }
+                if (usbMsg.isNotBlank()) {
+                    Text(
+                        usbMsg,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (usbMsg.contains("失败") || usbMsg.contains("拒绝")) Danger else TextSecondary,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+                if (usbCaps.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Surface2.copy(alpha = 0.8f),
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text("DAC 能力回读", style = MaterialTheme.typography.labelMedium, color = Teal)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                usbCaps,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextPrimary,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = onOpenDiagnostics,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, Stroke),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondary),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("打开完整诊断报告") }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "说明：AAudio EXCLUSIVE 仅表示独占流打开并回读参数，不等于逐位 bit-perfect；系统混音固定 48 kHz。USB 直连的流状态 Verified 来自 usbdac 驱动回读，CRC 为写入 usbdac 队列的 PCM 校验，未做外部环回前不宣称整机 bit-perfect。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "底层引擎：$usbdacVersion · dr_flac",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextTertiary,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}

@@ -1,0 +1,100 @@
+Chengyin (澄音) — Local Hi-Fi Audio Player
+Copyright (C) 2026 Chengyin contributors
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, version 3 of the License only (GPL-3.0-only).
+See LICENSE for the complete license text.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+--------------------------------------------------------------------------------
+THIRD-PARTY COMPONENTS
+--------------------------------------------------------------------------------
+
+1. usbdac 0.2.6 — GPL-3.0-only
+   Copyright: usbdac contributors (https://github.com/johnneerdael/usbdac)
+   License: GNU General Public License, version 3 only (see LICENSE).
+   Homepage / source: https://github.com/johnneerdael/usbdac
+   The app links against the unmodified usbdac 0.2.6 Android library:
+     local-maven/dev/usbdac/usbdac/0.2.6/usbdac-0.2.6.aar
+     SHA-256: 2bbce2fd2053e10df6a673b798245039d3b5f4285d6eaa58a99a50fe860b8fd5
+   Corresponding source (upstream tag v0.2.6, commit f80af2701ef7bf253eddd18a77142ff9aad7d90c):
+     third_party/usbdac-0.2.6-source.tar.gz
+     SHA-256: C91278FDE674F00A7A8615F9FA5740D7EC0B8904C216B29C972FACE34E0A8530
+   No modifications were made to usbdac. Because Chengyin is distributed as a
+   combined work with usbdac (GPL-3.0-only), the whole Chengyin application is
+   licensed under GPL-3.0-only.
+
+2. dr_flac (dr_libs v0.13.5) — Public Domain (Unlicense) OR MIT-0 (dual-licensed)
+   Copyright: David Reid (mackron) — https://github.com/mackron/dr_libs
+   File: app/src/main/cpp/dr_flac.h (unmodified, contains its own license notice)
+   Chengyin uses it under MIT-0:
+     MIT No Attribution
+     Permission is hereby granted, free of charge, to any person obtaining a copy
+     of this software and associated documentation files (the "Software"), to deal
+     in the Software without restriction, including without limitation the rights
+     to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+     copies of the Software, and to permit persons to whom the Software is
+     furnished to do so.
+     THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+     IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+     FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+     AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+     LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+     SOFTWARE.
+
+3. Oboe 1.11.2 — Apache License 2.0
+   Copyright: The Android Open Source Project / Google LLC
+   https://github.com/google/oboe
+   Files: app/src/main/cpp/oboe/include/** (headers), prebuilt liboboe.so
+   (from com.google.oboe:oboe:1.11.2 AAR)
+   License text: licenses/Apache-2.0.txt
+
+4. AndroidX libraries — Apache License 2.0
+   Media3 (ExoPlayer/Session) 1.11.2, Room 2.8.5, Compose UI/Material3/Foundation
+   (BOM 2026.06.01), Lifecycle, Activity, Core KTX — Copyright The Android Open
+   Source Project. License text: licenses/Apache-2.0.txt
+
+5. Kotlin & kotlinx.coroutines — Apache License 2.0
+   Copyright JetBrains s.r.o. and Kotlin Programming Language contributors.
+
+6. libc++_shared.so (Android NDK 28.2) — Apache License 2.0 WITH LLVM-exception
+   Copyright LLVM Project / The Android Open Source Project.
+
+7. Gradle Wrapper — Apache License 2.0
+   Copyright Gradle, Inc.  gradle/wrapper/gradle-wrapper.jar (unmodified).
+
+8. Android platform APIs — Android SDK
+   Copyright The Android Open Source Project.
+
+--------------------------------------------------------------------------------
+ONLINE METADATA SERVICES (OPTIONAL, USER-TRIGGERED)
+--------------------------------------------------------------------------------
+
+The optional "在线补全 / 在线识别" feature sends only text metadata (track title,
+artist, album, duration) to public HTTP(S) endpoints; audio files are never
+uploaded. Downloaded covers and lyrics are cached in the app's private storage
+(filesDir/covers, filesDir/enrichments.json) and never modify audio files.
+
+  - iTunes Search API (itunes.apple.com) — Apple; artwork subject to Apple terms.
+  - NetEase Cloud Music public web endpoints (music.163.com) — unofficial,
+    unauthenticated endpoints; may change or rate-limit; used for CJK coverage.
+  - LRCLIB (lrclib.net) — open lyrics library; requests identify the app via
+    User-Agent "Chengyin/0.7.0 (Android; dev.localaudio.player)".
+
+No telemetry, analytics, advertising or user accounts are built in.
+
+--------------------------------------------------------------------------------
+REFERENCE / RESEARCH ONLY (NO CODE COPIED)
+--------------------------------------------------------------------------------
+
+Architecture and UI decisions were informed by public documentation and source
+of usbdac (GPL-3.0-only), dr_flac, Oboe, Android Media3 and general knowledge of
+open-source Android music players (Auxio, Gramophone, Metro, ViMusic, Fossify
+Music, Symphony, BlackHole, VLC, mpv-android). No code from those players is
+included in this repository.
