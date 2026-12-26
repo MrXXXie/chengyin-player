@@ -755,7 +755,10 @@ object UsbDirectPlayer {
                     val frames = n / srcFrameBytes
                     if (frames <= 0) continue
                     for (f in 0 until frames) {
-                        analyzer.pushSample(readSampleFloat(raw, f * srcFrameBytes, src))
+                        val offset = f * srcFrameBytes
+                        val left = readSampleFloat(raw, offset, src)
+                        val right = if (src.channels > 1) readSampleFloat(raw, offset + srcBytes, src) else left
+                        analyzer.pushSample(left, right)
                     }
                     val nowNs = System.nanoTime()
                     if (nowNs - lastSpectrumNs >= 33_000_000L) {

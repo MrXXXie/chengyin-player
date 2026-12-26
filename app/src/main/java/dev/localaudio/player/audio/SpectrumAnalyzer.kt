@@ -8,7 +8,7 @@ import kotlin.math.cos
 import kotlin.math.log10
 import kotlin.math.min
 import kotlin.math.pow
-import kotlin.math.sqrt
+import kotlin.math.max
 
 /** Real-time spectrum bands computed by our own FFT from the decoded PCM that goes to the USB DAC. */
 object SpectrumStore {
@@ -36,14 +36,17 @@ object SpectrumStore {
 
 /**
  * 1024-point radix-2 FFT spectrum analyser. Pure Kotlin, run on the UAC playback thread.
- * Log-spaced bands 40 Hz .. min(16 kHz, sr*0.45), magnitudes mapped from -60..0 dB to 0..1.
+ * Pack stereo into one complex FFT. Display-only range tracking never changes the PCM.
  */
 class SpectrumAnalyzer(
     private val sampleRate: Int,
     private val bandCount: Int = SpectrumStore.BAND_COUNT
 ) {
     private val fftSize = 1024
-    private val ring = FloatArray(fftSize)
+    private val left = FloatArray(fftSize)
+    private val right = FloatArray(fftSize)
+    private val powerDb = FloatArray(bandCount)
+    private var ceilingDb = -70f
     private var writePos = 0
     private val window = FloatArray(fftSize) { i ->
         0.5f - 0.5f * cos(2.0 * PI * i / (fftSize - 1)).toFloat()
@@ -59,43 +62,50 @@ class SpectrumAnalyzer(
         val maxHz = min(16000.0, sampleRate * 0.45).coerceAtLeast(minHz * 2.0)
         val binHz = sampleRate.toDouble() / fftSize
         for (b in 0 until bandCount) {
-            val f0 = minHz * (maxHz / minHz).pow(b.toDouble() / bandCount)
-            val f1 = minHz * (maxHz / minHz).pow((b + 1).toDouble() / bandCount)
-            val s = (f0 / binHz).toInt().coerceIn(1, fftSize / 2 - 1)
-            val e = (f1 / binHz).toInt().coerceIn(s + 1, fftSize / 2)
-            bandStart[b] = s
-            bandEnd[b] = e
+            // Reserve at least one bin per bar, even at 192 kHz.
+            val upper = ((maxHz / binHz).toInt() + 1).coerceIn(bandCount + 1, fftSize / 2)
+            val lo = if (b == 0) 1 else bandEnd[b - 1]
+            val logEdge = (minHz * (maxHz / minHz).pow((b + 1).toDouble() / bandCount) / binHz).toInt()
+            bandStart[b] = lo
+            bandEnd[b] = if (b == bandCount - 1) upper
+                else logEdge.coerceIn(lo + 1, upper - (bandCount - b - 1))
         }
     }
 
-    fun pushSample(sample: Float) {
-        ring[writePos] = sample
+    fun pushSample(l: Float, r: Float = l) {
+        left[writePos] = if (l.isFinite()) l.coerceIn(-1f, 1f) else 0f
+        right[writePos] = if (r.isFinite()) r.coerceIn(-1f, 1f) else 0f
         writePos = (writePos + 1) % fftSize
     }
 
     fun compute(): FloatArray {
         if (sampleRate <= 0) return FloatArray(bandCount)
         for (i in 0 until fftSize) {
-            re[i] = ring[(writePos + i) % fftSize] * window[i]
-            im[i] = 0f
+            val index = (writePos + i) % fftSize
+            re[i] = left[index] * window[i]
+            im[i] = right[index] * window[i]
         }
         fft(re, im)
+        val gain = (fftSize - 1) / 4f // Hann window coherent gain for a real sinusoid
+        var peak = -120f
         for (b in 0 until bandCount) {
-            val from = bandStart[b]
-            val to = bandEnd[b]
-            var sum = 0f
-            for (k in from until to) {
-                sum += re[k] * re[k] + im[k] * im[k]
+            var strongest = 0f
+            for (k in bandStart[b] until bandEnd[b]) {
+                val m = fftSize - k
+                // Mirror-pair power avoids cancellation for out-of-phase channels.
+                val energy = re[k]*re[k] + im[k]*im[k] + re[m]*re[m] + im[m]*im[m]
+                strongest = max(strongest, energy)
             }
-            val mag = sqrt(sum / (to - from).coerceAtLeast(1))
-            val db = 20f * log10((mag + 1e-9).toDouble()).toFloat()
-            val norm = ((db + 58f) / 58f).coerceIn(0f, 1f)
-            // fast attack, slower release
-            smoothed[b] = if (norm > smoothed[b]) {
-                smoothed[b] * 0.35f + norm * 0.65f
-            } else {
-                smoothed[b] * 0.80f + norm * 0.20f
-            }
+            val db = 10f * log10(max(1e-12f, strongest / (4f * gain * gain)))
+            powerDb[b] = db
+            peak = max(peak, db)
+        }
+        ceilingDb = max(peak + 3f, ceilingDb - 0.45f).coerceIn(-70f, 0f)
+        val floor = max(-96f, ceilingDb - 62f)
+        for (b in 0 until bandCount) {
+            val level = ((powerDb[b] - floor) / (ceilingDb - floor)).coerceIn(0f, 1f)
+            val speed = if (level > smoothed[b]) 0.78f else 0.24f
+            smoothed[b] += speed * (level * (1.5f - .5f * level) - smoothed[b])
         }
         return smoothed.copyOf()
     }

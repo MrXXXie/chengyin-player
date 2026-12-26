@@ -18,6 +18,9 @@ interface TrackDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveCorrection(item: TrackEnrichment)
 
+    @Query("SELECT id FROM tracks")
+    suspend fun indexedIds(): List<Long>
+
     @Query("SELECT COUNT(*) FROM tracks")
     suspend fun count(): Int
 

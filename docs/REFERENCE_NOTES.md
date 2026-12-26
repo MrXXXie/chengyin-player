@@ -46,3 +46,7 @@
 - [Metadator](https://github.com/BobbyESP/Metadator) 与 [Olbyine](https://github.com/Huliang2597/olbyine-music) 标示 AGPL-3.0，仅参考候选核对、封面展开和控制布局。[Twilight Echo](https://github.com/Px-asen/Twilight_Echo) 标示 Apache-2.0，参考专业参数分层。
 - [Android 共享媒体](https://developer.android.com/training/data-storage/shared/media) 与 [SAF](https://developer.android.com/training/data-storage/shared/documents-files) 用于两种授权范围。未使用全盘访问权限。
 - 手机端查询沿用 iTunes 和 [LRCLIB](https://lrclib.net/docs)，主动确认后才保存资料。第三方封面、歌词不随仓库发布。可选服务使用 [MusicBrainz](https://musicbrainz.org/doc/MusicBrainz_API) 文字搜索，未部署。未使用 [CAA](https://musicbrainz.org/doc/Cover_Art_Archive/API) 素材或 [AcoustID](https://acoustid.org/webservice) 指纹。正式外部使用前需再核对服务条款、提供者许可和封面授权。
+
+## v1.2.1
+
+本次仅改动本地扫描统计和自有 PCM 频谱。双声道作为复数 FFT 实部和虚部，取对称频点的总功率，按 Hann 窗增益归一化。没有新增依赖、远程服务、分析上传或外部素材。

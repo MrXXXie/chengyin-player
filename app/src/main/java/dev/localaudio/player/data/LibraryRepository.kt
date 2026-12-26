@@ -25,10 +25,12 @@ class LibraryRepository(private val context: Context) {
     suspend fun scan(media: Boolean, sources: Set<String>, excluded: Set<String>, recursive: Boolean,
         policy: ImportPolicy, progress: (String) -> Unit): String = withContext(Dispatchers.IO) {
         val found = linkedMapOf<Long, TrackEntity>()
+        val mediaIds = hashSetOf<Long>()
+        val timedIds = hashSetOf<Long>()
         var skipped = 0
         var failed = 0
         var duplicates = 0
-        fun status() = "识别 ${found.size} · 重复 $duplicates · 跳过 $skipped（格式/大小/排除）· 失败 $failed（授权/读取）"
+        fun status() = "识别 ${found.size} · 合并重叠 $duplicates · 跳过 $skipped（格式/大小/排除）· 失败 $failed（授权/读取）"
         fun attempt(block: () -> Unit) {
             try { block() } catch (e: CancellationException) { throw e } catch (_: Exception) { failed++ }
         }
@@ -115,6 +117,8 @@ class LibraryRepository(private val context: Context) {
             checkNotNull(resolver.query(collection, fields, "is_pending=0 AND is_trashed=0", null, null)).use { c ->
                 while (c.moveToNext()) attempt {
                     val id = c.getLong(0)
+                    mediaIds.add(id)
+                    if (c.getLong(5) > 0L) timedIds.add(id)
                     val path = c.getString(4).orEmpty().trimEnd('/')
                     val disk = if (volume == "external_primary") "primary" else volume
                     if (blocked("$disk:$path")) skipped++ else take(Entry(
@@ -125,11 +129,24 @@ class LibraryRepository(private val context: Context) {
             }
         }
         coroutineContext.ensureActive()
-        if (failed > 0 || found.isEmpty() && policy == ImportPolicy()) {
+        val preserve = failed > 0 || found.isEmpty() && policy == ImportPolicy()
+        if (preserve) {
             found.values.chunked(128).forEach { dao.upsertAll(it) }
         }
         else dao.replaceAll(found.values.toList())
-        status() + if (failed > 0 || found.isEmpty() && policy == ImportPolicy()) " · 已保留旧记录" else ""
+        // Compare the committed Room keys, not the number of candidates before deduplication.
+        val indexed = dao.indexedIds().toHashSet()
+        fun matched(ids: Set<Long>) = ids.count { it in indexed && it in found }
+        buildString {
+            append(status())
+            if (preserve) append(" · 已保留旧记录")
+            if (media) {
+                append("\n系统音频 ${matched(mediaIds)}/${mediaIds.size}")
+                append(" · 有时长 ${matched(timedIds)}/${timedIds.size}")
+                append(" · 未知时长 ${matched(mediaIds) - matched(timedIds)}")
+            }
+            append("\n曲库共 ${indexed.size} 首 · 本次未入库 ${found.keys.count { it !in indexed }}")
+        }
     }
 
     companion object {

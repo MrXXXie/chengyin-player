@@ -1452,7 +1452,7 @@ private fun UsbDirectPlayerScreen(
             )
         }
         Spacer(Modifier.height(8.dp))
-        Box(Modifier.fillMaxWidth().height(72.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth().height(96.dp), contentAlignment = Alignment.Center) {
             if (state.dsd) {
                 Text("DSD · DoP 原样直通  /  DSP 自动旁路", color = Teal,
                     style = MaterialTheme.typography.labelMedium)
@@ -1572,11 +1572,11 @@ private fun UsbDirectPlayerScreen(
                         when {
                             state.dsd -> "DSD 原始比特 · DoP 封装无损直通（EQ/DSP 自动旁路）"
                             state.dsp -> "应用内 PEQ · ${state.dspLabel}（非源码位精确）"
-                            state.lossless -> "无损链路 · 位深保持"
+                            state.lossless -> if (bpVerified) "位深保持 · 驱动已验证" else "位深保持 · 驱动未验证"
                             state.sourceInfo.isBlank() -> "等待协商"
                             else -> "PCM 转换 · 非源码位精确"
                         },
-                        if (state.lossless || state.dsd) Teal else Amber
+                        if (bpVerified && (state.lossless || state.dsd)) Teal else Amber
                     )
                     if (state.pcmCrc32.isNotBlank()) {
                         EvidenceLine(
@@ -1663,7 +1663,7 @@ private fun SpectrumPanel(active: Boolean, dsp: Boolean, modifier: Modifier = Mo
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(Surface1.copy(alpha = 0.55f))
+            .background(Color(0xF0101216))
             .border(1.dp, Stroke, RoundedCornerShape(14.dp))
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
@@ -1676,7 +1676,7 @@ private fun SpectrumPanel(active: Boolean, dsp: Boolean, modifier: Modifier = Mo
             )
             Spacer(Modifier.width(6.dp))
             Text(
-                if (dsp) "PEQ · 非源码位精确" else if (active) "PCM · 40Hz–16kHz" else "待播放",
+                if (dsp) "PEQ · 非源码位精确" else if (active) "PCM · 低频  →  高频" else "待播放",
                 style = MaterialTheme.typography.labelSmall,
                 color = TextTertiary
             )
@@ -1685,27 +1685,21 @@ private fun SpectrumPanel(active: Boolean, dsp: Boolean, modifier: Modifier = Mo
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(32.dp)
+                .height(56.dp)
         ) {
-            val n = bands.size.coerceAtLeast(1)
-            val gap = 2.dp.toPx()
-            val barW = ((size.width - gap * (n - 1)) / n).coerceAtLeast(1f)
-            val maxH = size.height
-            for (i in 0 until n) {
-                val v = bands.getOrElse(i) { 0f }.coerceIn(0.02f, 1f)
-                val h = maxH * v
+            val gap = 3.dp.toPx()
+            val barW = (size.width - gap * (bands.size - 1)) / bands.size
+            val fill = Brush.verticalGradient(listOf(Color(0xFFFFE4AC), Color(0xFFFFBE59), Amber))
+            val cap = 2.dp.toPx()
+            for (i in bands.indices) {
                 val x = i * (barW + gap)
-                val y = maxH - h
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        listOf(Amber, AmberDeep),
-                        startY = y,
-                        endY = maxH
-                    ),
-                    topLeft = Offset(x, y),
-                    size = Size(barW, h),
-                    cornerRadius = CornerRadius(barW / 2f, barW / 2f)
-                )
+                val h = if (active) size.height * bands[i].coerceIn(0f, 1f) else 0f
+                drawRoundRect(Amber.copy(alpha = .30f), Offset(x, size.height - cap),
+                    Size(barW, cap), CornerRadius(cap))
+                if (h <= cap) continue
+                val top = size.height - h
+                drawRoundRect(fill, Offset(x, top), Size(barW, h), CornerRadius(2.dp.toPx()))
+                drawRoundRect(Color(0xFFFFE7B9), Offset(x, top), Size(barW, cap), CornerRadius(cap))
             }
         }
     }
