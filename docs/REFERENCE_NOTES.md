@@ -54,3 +54,7 @@
 ## v1.2.2
 
 格式识别参考 [SACD 数据结构说明](https://github.com/sacd-ripper/sacd-ripper/blob/master/libs/libsacd/scarletbook.h) 中的扇区尺寸、区域目录和音频包字段。解析与检查用 Kotlin 独立实现，没有引入外部解密、驱动或 DST 代码。[Olbyine 1.5.0](https://github.com/Huliang2597/olbyine-music/releases/tag/v1.5.0) 只参考歌词及可见性机制，[Twilight Echo](https://github.com/Px-asen/Twilight_Echo) 只参考桌面音频分析、布局思路。usbdac AAR 及对应源码、GPL 与 AutoEq 声明不变。DoP 的 flush 会重置 marker，未据此推断同格式复用安全。未开启复用或故障重启。
+
+## v1.2.3
+
+参考 [Olbyine 1.5.0](https://github.com/Huliang2597/olbyine-music/releases/tag/v1.5.0) 的歌词可读性与低负荷思路，以及 [Twilight Echo](https://github.com/Px-asen/Twilight_Echo) 的封面配色和音频信息分层。采用澄音现有 Compose 组件独立实现。未导入第三方源码、封面、歌词或字体。

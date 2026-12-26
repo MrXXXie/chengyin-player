@@ -68,7 +68,7 @@ internal fun Wallpaper(look: Look) {
 }
 
 @Composable
-internal fun AppearanceDialog(auto:()->Unit,original:Look, apply:(Look)->Unit, nav:()->Unit, diagnostics:()->Unit, close:()->Unit) {
+internal fun AppearanceDialog(sleep:()->Unit,eq:()->Unit,output:()->Unit,imports:()->Unit,auto:()->Unit,original:Look, apply:(Look)->Unit, nav:()->Unit, diagnostics:()->Unit, close:()->Unit) {
     val context = LocalContext.current
     var draft by remember { mutableStateOf(original) }
     var error by remember { mutableStateOf("") }
@@ -107,9 +107,13 @@ internal fun AppearanceDialog(auto:()->Unit,original:Look, apply:(Look)->Unit, n
             }
             TextButton({draft=Look()}) {Text("恢复默认外观")}
             HorizontalDivider()
-            TextButton(auto){Text("自动匹配资料")}
-            TextButton(nav){Text("底部导航")}
-            TextButton(diagnostics){Text("输出诊断")}
+            TextButton(nav){Text("外观 · 底部导航")}
+            TextButton(sleep){Text("播放 · 睡眠定时")}
+            TextButton(imports){Text("曲库 · 导入与扫描")}
+            TextButton(auto){Text("曲库 · 自动匹配资料")}
+            TextButton(output){Text("音频输出 · USB DAC")}
+            TextButton(eq){Text("调音台 · EQ 与耳机库")}
+            TextButton(diagnostics){Text("诊断 · 信号链")}
         }
     },confirmButton={TextButton({draft.save(context);apply(draft)}) {Text("应用")}},
         dismissButton={TextButton(close){Text("取消")}})

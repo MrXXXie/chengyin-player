@@ -1,6 +1,7 @@
 package dev.localaudio.player.ui
 
 import android.content.Context
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
@@ -200,6 +201,7 @@ internal fun TransportBar(t: Transport, compact: Boolean = false) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun QueueSheet(t: Transport, dismiss: () -> Unit) {
+    val scope = rememberCoroutineScope()
     val state = rememberLazyListState(initialFirstVisibleItemIndex = t.index.coerceAtLeast(0))
     val latest by rememberUpdatedState(t)
     ModalBottomSheet(onDismissRequest = dismiss, containerColor = Surface1,
@@ -207,7 +209,9 @@ private fun QueueSheet(t: Transport, dismiss: () -> Unit) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("播放队列 · " + t.rows.size, Modifier.weight(1f), color = TextPrimary,
                 style = MaterialTheme.typography.titleLarge)
-            Text(t.mode.label, color = Amber, style = MaterialTheme.typography.labelMedium)
+            TextButton({scope.launch { state.animateScrollToItem(t.index) }},enabled=t.index in t.rows.indices) {
+                Text("定位当前")
+            }
         }
         Text(if (t.rows.isEmpty()) "从曲库选择歌曲开始播放" else "拖动左侧手柄排序 · 移出队列不会删除文件",
             Modifier.padding(horizontal = 20.dp, vertical = 10.dp), color = TextSecondary,

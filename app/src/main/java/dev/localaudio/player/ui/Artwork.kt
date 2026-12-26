@@ -184,6 +184,32 @@ fun TrackArtwork(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
+        } else if (size >= 80.dp) {
+            val label = when (trackId.mod(4)) {
+                1 -> Color(0xFF7EAFA5)
+                2 -> Color(0xFFBD816C)
+                3 -> Color(0xFF9891BD)
+                else -> Amber
+            }
+            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                val radius = this.size.minDimension * .45f
+                drawRect(Brush.linearGradient(listOf(label.copy(alpha=.36f),Color.Transparent)))
+                drawCircle(Color(0xff090a0e),radius)
+                val shine = Brush.sweepGradient(listOf(
+                    Color(0xff15171B),Color(0xff424242),Color(0xff17181B),Color(0xff101115),
+                    Color(0xff35373B),Color(0xff15171B)
+                ))
+                drawCircle(shine,radius*.98f)
+                val groove = androidx.compose.ui.graphics.drawscope.Stroke(.65.dp.toPx())
+                for (i in 0..34) {
+                    drawCircle(Color.Black.copy(alpha=if(i%7==0) .55f else .22f),
+                        radius*(.36f+i*.017f),style=groove)
+                }
+                drawCircle(label,radius*.32f)
+                drawCircle(Color.Black.copy(alpha=.45f),radius*.28f,style=groove)
+                drawCircle(Color(0xff161518),radius*.055f)
+                drawCircle(Color.White.copy(alpha=.5f),radius*.055f,style=groove)
+            }
         } else {
             Icon(
                 imageVector = Icons.Rounded.MusicNote,

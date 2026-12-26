@@ -21,6 +21,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -280,6 +281,26 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
         val systemTrack = tracks.firstOrNull { it.id == systemTrackId }
         val useUacTrack = usbState.enabled
         val activeId = if (usbState.enabled) usbState.trackId else systemTrackId
+        val history = rememberPrefs("recent")
+        val reallyPlaying = if (usbState.enabled) usbState.active && !usbState.paused &&
+            usbState.positionMs > 0 else snapshot.isPlaying
+        LaunchedEffect(activeId,reallyPlaying,tracks.isEmpty()) {
+            if (reallyPlaying && activeId >= 0 && tracks.isNotEmpty()) {
+                val old = history.getString("ids","").orEmpty().split(',').mapNotNull(String::toLongOrNull)
+                history.edit().putString("ids",(listOf(activeId)+old.filterNot { it==activeId }).take(100).joinToString(",")).apply()
+            }
+        }
+        androidx.compose.runtime.DisposableEffect(controller) {
+            SleepTimer.pause = {
+                val u = UsbDirectStore.snapshot()
+                if (u.enabled && u.active && !u.paused) UsbDirectPlayer.pauseOrResume()
+                controller?.pause()
+            }
+            onDispose { SleepTimer.pause=null }
+        }
+        val libraryState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+        var sleepMenu by remember { mutableStateOf(false) }
+        if (sleepMenu) SleepDialog { sleepMenu=false }
         val activeEnrichment = if (useUacTrack) uacEnrichment else systemEnrichment
         val activeCover = activeEnrichment?.coverFile?.takeIf { it.isNotBlank() }
         val activeUri = if (useUacTrack) {
@@ -451,7 +472,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                 .fillMaxSize()
                         ) {
                             when (current) {
-                                MainTab.LIBRARY -> LibraryScreen(
+                                MainTab.LIBRARY -> libraryState.SaveableStateProvider("library") { LibraryScreen(
                                     tracks = tracks,
                                     enrichments = enrichments,
                                     onMatch = enrichTrack,
@@ -493,11 +514,12 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                             playFrom(list, index, controller)
                                         }
                                     }
-                                )
+                                ) }
 
                                 MainTab.PLAYER -> {
                                     if (usbState.enabled) {
                                         UsbDirectPlayerScreen(
+                                            albumName = uacEnrichment?.album ?: uacTrack?.album.orEmpty(),
                                             transport = transport, coverModifier = fullCover,
                                             state = usbState,
                                             accent = accent,
@@ -546,8 +568,11 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                 }
             }
             }
-            if (appearance) AppearanceDialog({appearance=false;showAuto=true},look, {look=it;appearance=false},
-                {appearance=false;showSettings=true},{appearance=false;tab=MainTab.DIAG},{appearance=false})
+            if (appearance) AppearanceDialog(
+                sleep = {appearance=false;sleepMenu=true}, eq={appearance=false;showEq=true},
+                output={appearance=false;tab=MainTab.OUTPUT}, imports={appearance=false;importing=true},
+                auto = {appearance=false;showAuto=true},original=look,apply= {look=it;appearance=false},
+                nav={appearance=false;showSettings=true},diagnostics={appearance=false;tab=MainTab.DIAG},close={appearance=false})
             if (showEq) {
                 EqScreen(onDismiss = { showEq = false })
             }
@@ -1148,19 +1173,14 @@ private fun PlayerScreen(
         Spacer(Modifier.height(14.dp))
         TrackHeading(displayTitle, displayArtist)
         Spacer(Modifier.height(12.dp))
-        val metaBits = buildList {
-            add(formatLabel(snapshot.mimeType))
-            add(if (outputState.mode == OutputMode.EXCLUSIVE) "AAudio EXCLUSIVE 请求" else "系统混音 48kHz")
-            if (enrichment?.source?.isNotBlank() == true) add("在线：${enrichment.source}")
+        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            if (snapshot.hasItem) InfoPill(formatLabel(snapshot.mimeType),Amber)
+            InfoPill(if (outputState.mode == OutputMode.EXCLUSIVE) "AAudio 独占请求" else "系统混音",TextSecondary)
         }
-        Text(
-            text = metaBits.joinToString("  ·  "),
-            style = MaterialTheme.typography.labelSmall,
-            color = TextTertiary,
-            textAlign = TextAlign.Center
-        )
         Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            ListeningActions(snapshot.mediaId.toLongOrNull() ?: -1L)
             SmallActionChip(
                 icon = Icons.Rounded.Subtitles,
                 label = "歌词",
@@ -1288,6 +1308,7 @@ private fun AppSeekBar(
 
 @Composable
 private fun UsbDirectPlayerScreen(
+    albumName: String,
     transport: Transport,
     coverModifier: Modifier,
     state: UsbDirectState,
@@ -1421,7 +1442,7 @@ private fun UsbDirectPlayerScreen(
         PlayerCover(state.trackId, artworkUri, coverFile, coverSize, artScale, accent,
             coverModifier, transport, onBack, onShowLyrics)
         Spacer(Modifier.height(12.dp))
-        TrackHeading(displayTitle, displayArtist)
+        TrackHeading(displayTitle, listOf(displayArtist, albumName).filter { it.isNotBlank() }.joinToString(" · "))
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (state.mimeType.isNotBlank()) {
@@ -1448,7 +1469,9 @@ private fun UsbDirectPlayerScreen(
             )
         }
         Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            ListeningActions(state.trackId)
             SmallActionChip(
                 icon = Icons.Rounded.Subtitles,
                 label = "歌词",
@@ -1890,6 +1913,10 @@ private fun PlayerCover(
     ) {
         Crossfade(CoverSource(id, uri, file), animationSpec = tween(240), label = "cover") { art ->
             TrackArtwork(trackId = art.id, uri = art.uri, size = size, corner = corner, coverFile = art.file)
+            if (LocalLook.current==2) {
+                Box(Modifier.size(size).background(Brush.verticalGradient(
+                    listOf(Color.Transparent,Color.Transparent,accent.copy(alpha=.12f),Obsidian.copy(alpha=.58f)))))
+            }
         }
     }
 }
@@ -1912,7 +1939,7 @@ private fun TrackHeading(title: String, artist: String) {
     Crossfade(title to artist, animationSpec = tween(200), label = "metadata") { (name, byline) ->
         Column(Modifier.fillMaxWidth(), horizontalAlignment = if(LocalLook.current==2) Alignment.Start else Alignment.CenterHorizontally) {
             Text(name, style = MaterialTheme.typography.headlineSmall, color = TextPrimary,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             Spacer(Modifier.height(5.dp))
             Text(byline, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
                 color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)

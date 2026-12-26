@@ -95,20 +95,9 @@ class LibraryRepository(private val context: Context) {
         }
         // Some document providers return null from getMediaUri even for indexed audio.
         // Match only an unambiguous physical volume + relative path + exact display name.
-        val paths = mutableMapOf<String,Long>()
+        val pendingDocuments = mutableMapOf<String,Long>()
         val volumes = if (media) MediaStore.getExternalVolumeNames(context) else emptySet()
         fun disk(volume:String) = if(volume=="external_primary") "primary" else volume.lowercase()
-        for (volume in volumes) attempt {
-            val collection = MediaStore.Audio.Media.getContentUri(volume)
-            val fields = arrayOf("_id","relative_path","_display_name")
-            checkNotNull(resolver.query(collection,fields,"is_pending=0 AND is_trashed=0",null,null)).use { c ->
-                while(c.moveToNext()) {
-                    coroutineContext.ensureActive()
-                    val key = disk(volume)+":"+c.getString(1).orEmpty()+c.getString(2)
-                    paths[key] = if (key in paths) -1L else c.getLong(0)
-                }
-            }
-        }
         val excludedIds = excluded.map { Docs.getTreeDocumentId(Uri.parse(it)).trimEnd('/') }
         fun blocked(id: String) = excludedIds.any { id.equals(it,true) || id.startsWith("$it/",true) }
         val visited = hashSetOf<String>()
@@ -143,9 +132,10 @@ class LibraryRepository(private val context: Context) {
                         val canonical = runCatching { MediaStore.getMediaUri(context, uri) }.getOrNull()
                         val key = "${root.authority}:$doc"
                         val indexKey = doc.substringBefore(':').lowercase()+":"+doc.substringAfter(':')
-                        val mapped = if (root.authority=="com.android.externalstorage.documents")
-                            paths[indexKey]?.takeIf { it>=0 } else null
-                        val id = mapped ?: canonical?.lastPathSegment?.toLongOrNull() ?: stableId(key)
+                        val id = canonical?.lastPathSegment?.toLongOrNull() ?: stableId(key)
+                        if (root.authority=="com.android.externalstorage.documents") {
+                            pendingDocuments[indexKey] = id
+                        }
                         entries.add(Entry(uri,name,mime,if (cursor.isNull(3)) -1 else cursor.getLong(3),
                             doc.substringBeforeLast('/', "单独导入").replace(':','/'), id))
                     }
@@ -164,6 +154,14 @@ class LibraryRepository(private val context: Context) {
                     if (c.getLong(5) > 0L) timedIds.add(id)
                     val path = c.getString(4).orEmpty().trimEnd('/')
                     val disk = disk(volume)
+                    // Resolving a SAF URI may cause MediaStore to index it during this very scan.
+                    // Reconcile against the live cursor so the richer SAF row keeps its local lyrics.
+                    val physical = disk + ":" + c.getString(4).orEmpty() + c.getString(1).orEmpty()
+                    val previousId = pendingDocuments.remove(physical)
+                    if (previousId != null && previousId != id && previousId in found && id !in found) {
+                        val document = found.remove(previousId)!!
+                        found[id] = document.copy(id=id, durationMs=document.durationMs.takeIf { it>0 } ?: c.getLong(5))
+                    }
                     if (blocked("$disk:$path")) skipped++ else take(Entry(
                         ContentUris.withAppendedId(collection,id),c.getString(1).orEmpty(),c.getString(2).orEmpty(),
                         if (c.isNull(3)) -1 else c.getLong(3), "$disk/$path",id,c.getLong(5),

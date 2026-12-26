@@ -245,17 +245,18 @@ fun LyricsScreen(
     }
     val source = enrichment?.lyricsSource.orEmpty()
     val hasLyrics = synced.isNotEmpty() || plainLines.isNotEmpty()
-    val backdrop = rememberArtworkBitmap(trackId, uri, px = 96, coverFile = coverFile)
     val prefs = rememberPrefs("lyrics")
     var sweep by remember { mutableIntStateOf(if (prefs.getBoolean("sweep",true)) 1 else 0) }
+    var focus by remember { mutableIntStateOf(if (prefs.getBoolean("focus",false)) 1 else 0) }
+    val backdrop = if (focus==0) rememberArtworkBitmap(trackId, uri, px=96, coverFile=coverFile) else null
     val listState = rememberLazyListState()
     val activeIndex = remember(synced, positionMs) {
         if (synced.isEmpty()) -1 else synced.indexOfLast { it.timeMs <= positionMs }
     }
-    LaunchedEffect(activeIndex) {
+    LaunchedEffect(activeIndex,focus) {
         if (activeIndex >= 0) {
-            val target = (activeIndex - 2).coerceAtLeast(0)
-            runCatching { listState.animateScrollToItem(target) }
+            val target = (activeIndex - if (focus==1) 1 else 2).coerceAtLeast(0)
+            if (focus==1) listState.scrollToItem(target) else listState.animateScrollToItem(target)
         }
     }
     Dialog(
@@ -321,7 +322,11 @@ fun LyricsScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    androidx.compose.material3.TextButton(onClick = {
+                    if(synced.isNotEmpty()) androidx.compose.material3.TextButton(onClick = {
+                        focus = 1 - focus
+                        prefs.edit().putBoolean("focus",focus==1).apply()
+                    }) { Text(if(focus==1) "专注" else "标准", color=Amber) }
+                    if(synced.isNotEmpty() && focus==0) androidx.compose.material3.TextButton(onClick = {
                         sweep = 1 - sweep
                         prefs.edit().putBoolean("sweep",sweep==1).apply()
                     }) { Text(if(sweep==1) "逐字" else "逐行", color=Amber) }
@@ -354,7 +359,7 @@ fun LyricsScreen(
                         state = listState,
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                         contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 36.dp, bottom = 160.dp),
-                        verticalArrangement = Arrangement.spacedBy(24.dp)
+                        verticalArrangement = Arrangement.spacedBy(if(focus==1) 36.dp else 24.dp)
                     ) {
                         itemsIndexed(synced) { index, line ->
                             val isActive = index == activeIndex
@@ -370,8 +375,9 @@ fun LyricsScreen(
                                     if (onSeek != null) m.clickable { onSeek(line.timeMs) } else m
                                 }
                             Box(modifier = rowModifier) {
-                                if (isActive && sweep == 0) {
-                                    Text(line.text, Modifier.fillMaxWidth(), color = Amber, fontSize = 22.sp,
+                                if (isActive && (sweep == 0 || focus == 1)) {
+                                    Text(line.text, Modifier.fillMaxWidth(), color = Amber, fontSize = if(focus==1) 29.sp else 22.sp,
+                                        lineHeight = if(focus==1) 41.sp else 32.sp,
                                         fontWeight = FontWeight.Bold, textAlign = align)
                                 } else if (isActive) {
                                     KaraokeLine(
@@ -392,6 +398,7 @@ fun LyricsScreen(
                                         ),
                                         color = TextSecondary.copy(
                                             alpha = when {
+                                                focus==1 && distance>1 -> .22f
                                                 distance <= 1 -> 0.82f
                                                 distance == 2 -> 0.58f
                                                 else -> 0.40f

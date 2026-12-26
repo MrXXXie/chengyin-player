@@ -8,7 +8,7 @@
 
 澄音（Chengyin）是一款面向本地曲库与 USB DAC 直连播放的 Android 高保真播放器。它的核心目标不是“能放”，而是：**在 USB DAC 直连档，把无损文件按源采样率与位深逐位送到外置 DAC；DSD 不转 PCM，直接以 DoP 封装送给 DAC；做不到无损的路径直接拒绝，而不是悄悄重采样/降位深。** 同时保留一个兼容性良好的系统混音档（Media3/ExoPlayer），并在界面上把二者清楚分开。
 
-> 本地候选版本：`1.2.2`（versionCode 12，尚未公开发布），包名 `dev.localaudio.player`，minSdk 34 / targetSdk 36 / arm64-v8a。
+> 本地候选版本：`1.2.3`（versionCode 13，尚未公开发布），包名 `dev.localaudio.player`，minSdk 34 / targetSdk 36 / arm64-v8a。
 > 官方 APK 见 [GitHub Releases](https://github.com/MrXXXie/chengyin-player/releases/latest)；仓库只含源码，不含 APK、签名密钥或任何个人数据。
 
 ## 下载安装
@@ -19,6 +19,13 @@
 - 全库扫描需要「音乐和音频」权限，单独授权文件或目录可不授予全库权限；连接 USB DAC 后在「输出」页选择 **USB DAC 直连** 并允许 USB 权限。
 
 ---
+
+## v1.2.3 曲库和播放交互
+
+- 专辑、歌手、歌单和目录详情采用封面取色与唱片排版。曲库可多选后播放、追加队列或加入歌单，更多菜单保留排序和批量收藏。
+- 最近播放在本机保留最近 100 个曲目 ID，可清除。播放页提供收藏和睡眠定时，队列内可定位当前歌曲。睡眠计时依赖当前进程和播放控制器，应用被终止时失效。
+- 歌词页支持逐字、逐行和专注大字。专注模式减少背景及滚动动画。设置收纳外观、定时、导入、资料、输出、调音台和诊断。
+- 修复目录授权触发媒体索引更新时，同一文件在一次扫描中重复出现的问题。校验和测试范围见 docs/VERIFICATION.md。
 
 ## v1.2.2 本地候选版本
 
@@ -175,7 +182,7 @@ LocalAudioPlayer/
 - 仅当你主动点击「查询在线候选」或开启自动匹配时，应用才通过 HTTPS 向下列服务发送**文字元数据**（标题、艺术家、专辑、时长；**绝不发送音频文件**）：
   - iTunes Search API（Apple）— 元数据与封面；
 
-  - LRCLIB（lrclib.net）— 同步/纯文本歌词，User-Agent 标识为 `Chengyin/1.2.2 (Android; dev.localaudio.player)`。
+  - LRCLIB（lrclib.net）— 同步/纯文本歌词，User-Agent 标识为 `Chengyin/1.2.3 (Android; dev.localaudio.player)`。
 - 校正结果存入 Room，封面存放在应用私有目录。兼容旧版 enrichments.json，不写回音乐文件。壁纸仅在本机采样和显示。
 - 公开仓库不包含调试探针、设备标识、签名密钥或私人数据；诊断信息仅在应用内显示，不上传。
 
