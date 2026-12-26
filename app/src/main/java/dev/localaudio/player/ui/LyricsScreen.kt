@@ -246,6 +246,8 @@ fun LyricsScreen(
     val source = enrichment?.lyricsSource.orEmpty()
     val hasLyrics = synced.isNotEmpty() || plainLines.isNotEmpty()
     val backdrop = rememberArtworkBitmap(trackId, uri, px = 96, coverFile = coverFile)
+    val prefs = rememberPrefs("lyrics")
+    var sweep by remember { mutableIntStateOf(if (prefs.getBoolean("sweep",true)) 1 else 0) }
     val listState = rememberLazyListState()
     val activeIndex = remember(synced, positionMs) {
         if (synced.isEmpty()) -1 else synced.indexOfLast { it.timeMs <= positionMs }
@@ -319,6 +321,10 @@ fun LyricsScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                    androidx.compose.material3.TextButton(onClick = {
+                        sweep = 1 - sweep
+                        prefs.edit().putBoolean("sweep",sweep==1).apply()
+                    }) { Text(if(sweep==1) "逐字" else "逐行", color=Amber) }
                 }
                 if (!hasLyrics) {
                     Box(
@@ -364,7 +370,10 @@ fun LyricsScreen(
                                     if (onSeek != null) m.clickable { onSeek(line.timeMs) } else m
                                 }
                             Box(modifier = rowModifier) {
-                                if (isActive) {
+                                if (isActive && sweep == 0) {
+                                    Text(line.text, Modifier.fillMaxWidth(), color = Amber, fontSize = 22.sp,
+                                        fontWeight = FontWeight.Bold, textAlign = align)
+                                } else if (isActive) {
                                     KaraokeLine(
                                         line = line,
                                         positionMs = positionMs,

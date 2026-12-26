@@ -11,3 +11,7 @@ POST /v1/candidates 使用 application/json，请求最多 4096 字节。仅 tit
 200 响应的 candidates 数组最多五条，包含 title、artist、album、mbid、confidence 和 source。评分比较标题、艺人、专辑和时长，分值只作排序参考。空数组表示无候选。400 表示输入无效，429 需稍后重试，503 表示服务不可用。客户端应始终保留本地结果。
 
 进程内缓存最多 128 条，十分钟过期。外部请求间隔至少 1.1 秒，禁用请求日志。实际外部署需另行确认访问控制、删除策略、限流、TLS、运维和 [MusicBrainz API 使用要求](https://musicbrainz.org/doc/MusicBrainz_API)。不代理音乐或图片。
+
+## v1.2.2 可选客户端
+
+设置中输入受信任的 HTTPS 根地址并启用后生效，客户端在根地址后追加 /v1/candidates。响应中还需提供 durationMs。仅回环地址的 Python 服务没有直接公网访问能力。客户端不接受明文 HTTP。未部署，未启用指纹。

@@ -1,6 +1,7 @@
 """Optional loopback MusicBrainz candidate service. Python 3.11+, standard library."""
 import json
 import os
+import re
 import threading
 import time
 from collections import OrderedDict
@@ -36,7 +37,7 @@ def search(key):
                          for field, value in zip(fields, key) if value)
     url = "https://musicbrainz.org/ws/2/recording/?" + urlencode(
         {"query": query, "fmt": "json", "limit": 8})
-    req = Request(url, headers={"User-Agent": f"Chengyin/1.2.0 ({contact})"})
+    req = Request(url, headers={"User-Agent": f"Chengyin/1.2.2 ({contact})"})
     with urlopen(req, timeout=4) as response:
         return json.loads(response.read(1024 * 1024))["recordings"]
 
@@ -57,7 +58,12 @@ def rank(key, row):
     if key[3]:
         points.append((2, max(0, 1 - abs((row.get("length") or 0) - key[3])/10000)))
     score = round(100 * sum(w*x for w, x in points) / sum(w for w, _ in points))
-    return dict(title=title, artist=artist, album=album, mbid=row["id"],
+    versions = r"\b(?:live|studio|remaster(?:ed)?|acoustic|remix|demo)\b|现场|伴奏|重制"
+    def edition(t, a):
+        return set(re.findall(versions, (t + " " + a).casefold()))
+    if edition(title, album) != edition(key[0], key[2]) or (not key[2] and len(set(albums))>1):
+        score = min(75,score)
+    return dict(title=title, artist=artist, album=album, mbid=row["id"], durationMs=row.get("length") or 0,
                 confidence=score, source="MusicBrainz")
 
 

@@ -49,7 +49,14 @@ class OnlineMetadataService(private val context: Context) {
         val artistHint = track.artist.trim()
         val query = listOf(baseTitle, artistHint).filter { it.isNotBlank() }.joinToString(" ")
 
-        val meta = runCatching { searchItunes(query, baseTitle, artistHint, track.durationMs) }.getOrNull()
+        require(listOf(baseTitle,artistHint,track.album).all(MatchRules::safe))
+        val endpoint = app.getSharedPreferences("matching",0).getString("endpoint","").orEmpty()
+        val meta = runCatching {
+            if (endpoint.isEmpty()) searchItunes(query, baseTitle, artistHint, track.durationMs, track.album)
+            else aggregate(endpoint,track)
+        }.getOrNull()
+        val exact = meta != null && meta.confidence>=90 && MatchRules.confident(baseTitle,artistHint,track.album,track.durationMs,
+            meta.title,meta.artist,meta.album,meta.durationMs)
 
         var title = existing?.title.orEmpty()
         var artist = existing?.artist.orEmpty()
@@ -67,20 +74,15 @@ class OnlineMetadataService(private val context: Context) {
         var metaAccepted = false
 
         if (meta != null) {
-            // Embedded tags are trusted more: accept online correction only when strongly matched.
-            val strongEnough = if (track.titleSource == "embedded" && track.artist.isNotBlank()) {
-                meta.confidence >= 72
-            } else {
-                meta.confidence >= 58
-            }
-            if (strongEnough) {
-                metaAccepted = true
+            if (meta.confidence >= 50) {
+                metaAccepted = exact
                 title = meta.title.ifBlank { title }
                 artist = meta.artist.ifBlank { artist }
                 album = meta.album.ifBlank { album }
                 source = meta.source
-                confidence = meta.confidence
-                normalizeCoverUrl(meta.coverUrl).takeIf { it.isNotBlank() }?.let { coverUrl = it }
+                confidence = if (exact) 96 else meta.confidence.coerceAtMost(89)
+                coverUrl = if (exact && MatchRules.artwork(track.album,meta.album))
+                    normalizeCoverUrl(meta.coverUrl) else ""
             }
         }
 
@@ -92,18 +94,16 @@ class OnlineMetadataService(private val context: Context) {
         var coverFile = existing?.coverFile?.takeIf { it.isNotBlank() && File(it).exists() }.orEmpty()
         val reuseExistingCover = existing == null || meta == null || !metaAccepted || coverUrl.isBlank() ||
             existing.coverUrl == coverUrl
-        if (!reuseExistingCover) coverFile = ""
-        if (coverFile.isBlank() && coverUrl.isNotBlank()) {
+        if (!reuseExistingCover || meta != null && coverUrl.isEmpty()) coverFile = ""
+        if (metaAccepted && coverFile.isBlank() && coverUrl.isNotBlank()) {
             coverFile = downloadCover(track.id, coverUrl)
-            if (coverFile.isBlank()) {
-                coverFile = existing?.coverFile?.takeIf { it.isNotBlank() && File(it).exists() }.orEmpty()
-            }
+
         }
 
         val metadataChanged = metaAccepted &&
             (title != existing?.title || artist != existing?.artist || album != existing?.album)
         var lyrics = if (!metadataChanged) existingLyrics else null
-        val canTryLrclib = metaAccepted || (track.titleSource == "embedded" && track.artist.isNotBlank())
+        val canTryLrclib = endpoint.isEmpty() && track.localLyrics.isBlank() && (exact || meta == null && track.artist.isNotBlank())
         if ((lyrics == null || !lyrics.hasContent()) && canTryLrclib) {
             lyrics = try {
                 fetchLrclib(
@@ -113,7 +113,7 @@ class OnlineMetadataService(private val context: Context) {
                     track.durationMs
                 )
             } catch (t: Throwable) {
-                Log.w(TAG, "lrclib failed: ${t.message}")
+                Log.w(TAG, "LRCLIB unavailable")
                 null
             }
         }
@@ -147,7 +147,33 @@ class OnlineMetadataService(private val context: Context) {
     // iTunes Search API
     // ---------------------------------------------------------------------------------------
 
-    private fun searchItunes(query: String, baseTitle: String, artistHint: String, durationMs: Long): Candidate? {
+    private fun aggregate(endpoint:String,t:TrackEntity): Candidate? {
+        val url = URL(endpoint.trimEnd('/') + "/v1/candidates")
+        require(url.protocol=="https" && url.userInfo==null && url.query==null && url.ref==null)
+        val http=url.openConnection() as HttpURLConnection
+        return try {
+            http.requestMethod="POST"
+            http.instanceFollowRedirects=false
+            http.connectTimeout=4000
+            http.readTimeout=6000
+            http.doOutput=true
+            http.setRequestProperty("Content-Type","application/json")
+            val body=JSONObject().put("title",t.title).put("artist",t.artist).put("album",t.album)
+                .put("durationMs",t.durationMs)
+            http.outputStream.use { it.write(body.toString().toByteArray()) }
+            if(http.responseCode!=200) return null
+            val bytes=http.inputStream.use { it.readNBytes(65537) }
+            if(bytes.size>65536) return null
+            val rows=JSONObject(String(bytes,Charsets.UTF_8)).getJSONArray("candidates")
+            (0 until minOf(5,rows.length())).map { i ->
+                val row=rows.getJSONObject(i)
+                Candidate(row.str("title"),row.str("artist"),row.str("album"),row.optLong("durationMs"),
+                    source="MusicBrainz",confidence=row.optInt("confidence").coerceIn(0,100))
+            }.maxByOrNull { it.confidence }
+        } finally { http.disconnect() }
+    }
+
+    private fun searchItunes(query: String, baseTitle: String, artistHint: String, durationMs: Long, albumHint: String): Candidate? {
         val deviceCountry = Locale.getDefault().country.uppercase(Locale.US)
         val storefronts = LinkedHashSet<String>()
         if (deviceCountry.isNotBlank() && deviceCountry != "CN") storefronts.add(deviceCountry)
@@ -163,19 +189,23 @@ class OnlineMetadataService(private val context: Context) {
                 null
             } ?: continue
             val results = JSONObject(body).optJSONArray("results") ?: continue
+            val editions = mutableSetOf<String>()
             for (i in 0 until results.length()) {
                 val o = results.optJSONObject(i) ?: continue
                 val name = o.str("trackName")
                 val artist = o.str("artistName")
                 val album = o.str("collectionName")
                 val dur = o.optLong("trackTimeMillis")
-                val score = score(baseTitle, artistHint, durationMs, name, artist, dur)
+                val score = if (MatchRules.confident(baseTitle,artistHint,albumHint,durationMs,name,artist,album,dur))
+                    96 else score(baseTitle, artistHint, durationMs, name, artist, dur).coerceAtMost(89)
                 if (score < 58) continue
+                if (score>=95) editions.add(o.str("collectionId").ifBlank { album })
                 val art100 = o.str("artworkUrl100")
                 val cover = if (art100.isNotBlank()) art100.replace("100x100bb", "600x600bb") else ""
                 val cand = Candidate(name, artist, album, dur, cover, "iTunes", score)
                 if (best == null || cand.confidence > best!!.confidence) best = cand
             }
+            if (editions.size>1) return best?.copy(confidence=80,coverUrl="")
             if (best != null && best!!.confidence >= 78) break
         }
         return best
@@ -188,7 +218,7 @@ class OnlineMetadataService(private val context: Context) {
     private fun fetchLrclib(title: String, artist: String, album: String, durationMs: Long): LyricsResult? {
         val durSec = if (durationMs > 0) (durationMs / 1000).toInt() else 0
         val headers = mapOf(
-                "User-Agent" to "Chengyin/1.2.1 (Android; dev.localaudio.player)",
+                "User-Agent" to "Chengyin/1.2.2 (Android; dev.localaudio.player)",
             "Accept" to "application/json"
         )
         // 1) Exact signature lookup when we have enough information.
@@ -203,7 +233,11 @@ class OnlineMetadataService(private val context: Context) {
             }
             if (body != null) {
                 try {
-                    parseLrclibRecord(JSONObject(body))?.let { if (it.hasContent()) return it }
+                    val o = JSONObject(body)
+                    if (MatchRules.confident(title,artist,album,durationMs,o.str("trackName"),o.str("artistName"),
+                            o.str("albumName"),o.optLong("duration")*1000L)) {
+                        parseLrclibRecord(o)?.let { if (it.hasContent()) return it }
+                    }
                 } catch (_: Throwable) {
                 }
             }
@@ -232,7 +266,7 @@ class OnlineMetadataService(private val context: Context) {
             val candArtist = o.str("artistName")
             val dur = o.optLong("duration") * 1000L
             val sc = score(title, artist, durationMs, name, candArtist, dur)
-            if (sc < 50 || sc <= bestScore) continue
+            if (sc <= bestScore || !MatchRules.confident(title,artist,album,durationMs,name,candArtist,o.str("albumName"),dur)) continue
             val parsed = parseLrclibRecord(o) ?: continue
             if (!parsed.hasContent()) continue
             bestScore = sc
@@ -427,7 +461,7 @@ class OnlineMetadataService(private val context: Context) {
             connectTimeout = timeoutMs
             readTimeout = timeoutMs + 3000
             instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "Chengyin/1.2.1 (Android; dev.localaudio.player)")
+            setRequestProperty("User-Agent", "Chengyin/1.2.2 (Android; dev.localaudio.player)")
             setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
             headers.forEach { (k, v) -> setRequestProperty(k, v) }
         }
@@ -458,7 +492,7 @@ class OnlineMetadataService(private val context: Context) {
     companion object {
         private const val TAG = "OnlineMetadata"
         private const val MOBILE_UA =
-            "Chengyin/1.2.1 (Android; dev.localaudio.player) Mozilla/5.0 (Linux; Android 14; Mobile) " +
+            "Chengyin/1.2.2 (Android; dev.localaudio.player) Mozilla/5.0 (Linux; Android 14; Mobile) " +
                 "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
     }
 }

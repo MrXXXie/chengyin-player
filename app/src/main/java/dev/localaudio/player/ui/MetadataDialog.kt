@@ -16,11 +16,15 @@ internal fun MetadataDialog(track: TrackEntity, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     var item by remember { mutableStateOf((EnrichmentStore.get(track.id) ?: TrackEnrichment(track.id))
         .copy(title=track.title,artist=track.artist,album=track.album)) }
+    val pending = AutoMatch.progress.value.review[track.id]
     var busy by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf("可直接修改并保存。在线查询仅发送标题、艺人、专辑和时长，不改写源文件。") }
     AlertDialog(onDismissRequest=close,title={Text("校正资料")},text={
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            Text(track.title+" · "+track.artist)
+            Text(track.title+" · "+track.artist+" · "+track.album)
+            if (pending != null) TextButton({item=pending}) {
+                Text("采用候选 · ${pending.title} / ${pending.artist} / ${pending.album} · ${pending.confidence}")
+            }
             OutlinedTextField(item.title,{item=item.copy(title=it,source="手动",confidence=0)},label={Text("标题")})
             OutlinedTextField(item.artist,{item=item.copy(artist=it,source="手动",confidence=0)},label={Text("歌手")})
             OutlinedTextField(item.album,{item=item.copy(album=it,source="手动",confidence=0)},label={Text("专辑")})
@@ -43,7 +47,7 @@ internal fun MetadataDialog(track: TrackEntity, close: () -> Unit) {
                 it.contains("://") || it.contains("/") || it.contains('\\')
             }) { Text(if(busy)"查询中…" else "查询在线候选") }
         }
-    },confirmButton={ TextButton({scope.launch { runCatching { EnrichmentStore.put(item.copy(updatedAt=System.currentTimeMillis())) }
-            .onSuccess { close() }.onFailure { note="保存失败，请检查可用空间" } }},enabled=!busy && item.title.isNotBlank()){Text("保存到本机")} },
+    },confirmButton={ TextButton({scope.launch { runCatching { EnrichmentStore.put(item.copy(source=if(item.source.isBlank()) "手动" else item.source,updatedAt=System.currentTimeMillis())) }
+            .onSuccess { AutoMatch.accept(track.id); close() }.onFailure { note="保存失败，请检查可用空间" } }},enabled=!busy && item.title.isNotBlank()){Text("保存到本机")} },
         dismissButton={TextButton(close){Text("取消")}})
 }

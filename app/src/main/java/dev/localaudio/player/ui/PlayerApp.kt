@@ -157,6 +157,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 
+private val LocalCovered = androidx.compose.runtime.staticCompositionLocalOf { false }
+
 private enum class MainTab(val label: String) {
     LIBRARY("曲库"), PLAYER("播放"), OUTPUT("输出"), DIAG("诊断")
 }
@@ -222,7 +224,7 @@ internal fun formatLabel(mime: String): String = when (mime.lowercase(Locale.US)
     "audio/ogg", "audio/opus" -> "OGG"
     "audio/alac" -> "ALAC"
     "audio/x-ape" -> "APE"
-    "audio/x-dsf", "audio/dsf", "audio/x-dff", "audio/dff", "audio/dsd" -> "DSD"
+    "audio/x-dsd-iso", "audio/x-dsf", "audio/dsf", "audio/x-dff", "audio/dff", "audio/dsd" -> "DSD"
     "" -> "—"
     else -> mime.substringAfter('/').uppercase(Locale.US).take(6)
 }
@@ -253,6 +255,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
     AppTheme {
         val context = LocalContext.current
         var look by remember { mutableStateOf(Look.load(context)) }
+        var showAuto by remember { mutableStateOf(false) }
         var appearance by remember { mutableStateOf(false) }
         val scope = rememberCoroutineScope()
         val initialTabs = remember { loadBottomTabs(context) }
@@ -301,6 +304,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
         var showEq by remember { mutableStateOf(false) }
         var matching by remember { mutableStateOf<TrackEntity?>(null) }
         val enrichTrack: (TrackEntity) -> Unit = { matching = it }
+        if (showAuto) AutoMatchDialog(tracks, { matching=it }, {showAuto=false})
         matching?.let { MetadataDialog(it) { matching = null } }
 
         LaunchedEffect(usbState.message, usbState.isError) {
@@ -362,7 +366,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                         )
                     )
             )
-            androidx.compose.runtime.CompositionLocalProvider(LocalLook provides look.style) {
+            androidx.compose.runtime.CompositionLocalProvider(LocalLook provides look.style, LocalCovered provides (showEq || lyricsTrackId != null || appearance || importing || matching != null || showAuto)) {
             SharedTransitionLayout {
                 val shared = this
                 androidx.compose.material3.Scaffold(
@@ -542,7 +546,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                 }
             }
             }
-            if (appearance) AppearanceDialog(look, {look=it;appearance=false},
+            if (appearance) AppearanceDialog({appearance=false;showAuto=true},look, {look=it;appearance=false},
                 {appearance=false;showSettings=true},{appearance=false;tab=MainTab.DIAG},{appearance=false})
             if (showEq) {
                 EqScreen(onDismiss = { showEq = false })
@@ -618,7 +622,7 @@ private fun rememberPlayerSnapshot(controller: MediaController?): PlayerSnapshot
                     mimeType = md?.extras?.getString("mimeType").orEmpty(),
                 )
             }
-            delay(300)
+            delay(if (c?.isPlaying == true) 240 else 480)
         }
     }
     return snap
@@ -661,7 +665,7 @@ private fun AppTopBar(
                 softWrap = false
             )
         }
-        if (usbActive) {
+        if (usbActive && !LocalCovered.current) {
             val dot by rememberInfiniteTransition(label = "topDot").animateFloat(
                 initialValue = 0.35f,
                 targetValue = 1f,
@@ -707,6 +711,7 @@ private fun AppTopBar(
 
 @Composable
 private fun PlayingBars(color: Color, modifier: Modifier = Modifier) {
+    if (LocalCovered.current) return
     val transition = rememberInfiniteTransition(label = "playingBars")
     val a by transition.animateFloat(
         initialValue = 0.35f,
@@ -918,7 +923,13 @@ internal fun TrackRow(
     more: () -> Unit,
     onClick: () -> Unit
 ) {
-    val title = cleanText(enrichment?.title ?: track.title, LocalTagReader.cleanFilename(track.displayName))
+    val prefix = when {
+        track.mimeType == "audio/x-dsd-iso" -> ""
+        track.discNumber>0 && track.trackNumber>0 -> "${track.discNumber}.${track.trackNumber}  "
+        track.trackNumber>0 -> "${track.trackNumber}  "
+        else -> ""
+    }
+    val title = prefix + cleanText(enrichment?.title ?: track.title, LocalTagReader.cleanFilename(track.displayName))
     val artist = cleanText(enrichment?.artist ?: track.artist, "未知艺术家")
     val album = cleanText(enrichment?.album ?: track.album, "")
     val coverFile = enrichment?.coverFile?.takeIf { it.isNotBlank() }
@@ -1302,7 +1313,7 @@ private fun UsbDirectPlayerScreen(
         label = "uacArtScale"
     )
     val coverSize = playerCoverSize()
-    val statusDot by rememberInfiniteTransition(label = "uacStatusDot").animateFloat(
+    val statusDot by if (!state.active || LocalCovered.current) rememberUpdatedState(.4f) else rememberInfiniteTransition(label = "uacStatusDot").animateFloat(
         initialValue = 0.35f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
@@ -1557,6 +1568,17 @@ private fun UsbDirectPlayerScreen(
                 }
                 if (detailsOpen) {
                     Spacer(Modifier.height(10.dp))
+                    if (!state.dsd && !LocalCovered.current) {
+                        val levels by SpectrumStore.levels.collectAsStateWithLifecycle()
+                        levels?.let { level ->
+                            val db = 20 * kotlin.math.log10(level.peak.coerceAtLeast(1e-6f))
+                            val rms = 20 * kotlin.math.log10(level.rms.coerceAtLeast(1e-6f))
+                            EvidenceLine("表", "源 PCM · ${level.frames} 帧 · 处理前\n".plus(
+                                "峰值 %.1f / RMS %.1f dBFS · 余量 %.1f dB".format(db,rms,-db)), TextSecondary)
+                        }
+                    }
+                    if (state.dsp) EvidenceLine("峰", "处理后超限样本 ${state.clipped}",
+                        if (state.clipped == 0L) Teal else Amber)
                     EvidenceLine("DAC", state.dacName.ifBlank { "—" }, TextSecondary)
                     if (state.sourceInfo.isNotBlank()) {
                         EvidenceLine("源", state.sourceInfo, TextSecondary)
@@ -1659,6 +1681,7 @@ private fun SmallActionChip(
 
 @Composable
 private fun SpectrumPanel(active: Boolean, dsp: Boolean, modifier: Modifier = Modifier) {
+    if (LocalCovered.current) return
     val bands by SpectrumStore.bands.collectAsStateWithLifecycle()
     Column(
         modifier = modifier
@@ -1842,6 +1865,7 @@ private fun playFrom(tracks: List<TrackEntity>, index: Int, controller: MediaCon
 @Composable
 private fun playerCoverSize(): androidx.compose.ui.unit.Dp {
     val config = LocalConfiguration.current
+    if (config.screenWidthDp > config.screenHeightDp) return (config.screenHeightDp * .42f).dp
     val style = LocalLook.current
     val width = when(style) { 1 -> 212; 2 -> config.screenWidthDp-40; else -> config.screenWidthDp-56 }
     return minOf(width,config.screenHeightDp - if(style==2) 490 else 526,400).coerceAtLeast(128).dp

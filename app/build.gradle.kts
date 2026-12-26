@@ -13,8 +13,8 @@ android {
         applicationId = "dev.localaudio.player"
         minSdk = 34
         targetSdk = 36
-        versionCode = 11
-        versionName = "1.2.1"
+        versionCode = 12
+        versionName = "1.2.2"
         ndk {
             abiFilters += "arm64-v8a"
         }

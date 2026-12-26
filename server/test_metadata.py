@@ -3,10 +3,15 @@ import threading
 import unittest
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
-from metadata import Catalog, Handler
+from metadata import Catalog, Handler, rank
 
 
 class LocalIntegration(unittest.TestCase):
+    def test_editions(self):
+        for version in ("Live", "Remastered", "Studio"):
+            row=dict(id="test", title="A", length=72000, releases=[{"title":version}])
+            self.assertLess(rank(("A","","",72000),row)["confidence"],90)
+
     def test_lookup(self):
         requests = []
         def mock(key):

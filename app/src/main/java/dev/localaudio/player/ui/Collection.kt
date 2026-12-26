@@ -55,7 +55,7 @@ internal fun LibraryScreen(
         }
     }
     val catalog = remember(data,query,tab,group,sort,lists) {
-        val matches = data.filter { t -> listOf(t.title,t.artist,t.album,t.albumArtist,t.displayName,t.folder,t.mimeType)
+        val matches = if(query.isBlank()) data else data.filter { t -> listOf(t.title,t.artist,t.album,t.albumArtist,t.displayName,t.folder,t.mimeType)
             .any { it.contains(query.trim(),true) } }
         val groups = linkedMapOf<String,MutableList<TrackEntity>>()
         fun put(key:String,t:TrackEntity) { groups.getOrPut(key){mutableListOf()}.add(t) }
@@ -158,7 +158,8 @@ internal fun LibraryScreen(
         val meta = enrichments[t.id]
         AlertDialog(onDismissRequest={detail=null},title={Text(t.title)},text={
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text(listOf(t.artist,t.album,t.folder,t.displayName,t.mimeType,formatMs(t.durationMs),"${t.sizeBytes} B",
+                Text(listOf(t.artist,t.album,t.albumArtist.takeIf { it.isNotBlank() }?.let { "专辑艺人 · "+it }.orEmpty(),
+                    if(t.discNumber>0 || t.trackNumber>0) "碟号 ${t.discNumber} · 曲序 ${t.trackNumber}" else "",t.folder,t.displayName,t.mimeType,formatMs(t.durationMs),"${t.sizeBytes} B",
                     if(t.sampleRate>0)"${t.sampleRate} Hz · ${t.bitDepth} bit" else "解码能力以实际协商为准",
                     meta?.let { "${it.source} · 置信度 ${it.confidence}" }.orEmpty()).filter { it.isNotBlank() }.joinToString("\n"))
                 TextButton({save("收藏",lists["收藏"].orEmpty()+t.id);detail=null}) { Text("加入收藏") }

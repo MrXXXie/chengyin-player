@@ -22,6 +22,7 @@ data class UsbDirectState(
     val dsd: Boolean = false,
     val dsp: Boolean = false,
     val dspLabel: String = "",
+    val clipped: Long = 0,
     val message: String = "",
     val isError: Boolean = false,
     val dacName: String = ""

@@ -27,6 +27,7 @@ class LibraryRepository(private val context: Context) {
         val found = linkedMapOf<Long, TrackEntity>()
         val mediaIds = hashSetOf<Long>()
         val timedIds = hashSetOf<Long>()
+        var unknownSize = 0
         var skipped = 0
         var failed = 0
         var duplicates = 0
@@ -42,8 +43,26 @@ class LibraryRepository(private val context: Context) {
             val bytes = if (e.size >= 0 && policy == ImportPolicy()) e.size else {
                 resolver.openFileDescriptor(e.uri, "r")?.use { it.statSize }?.takeIf { it >= 0 } ?: e.size
             }
-            if (!policy.accepts(bytes)) { skipped++; return }
+            if (!policy.accepts(bytes)) { if(bytes < 0) unknownSize++; skipped++; return }
+            if (mime=="audio/x-dsd-iso") {
+                val toc=checkNotNull(resolver.openAssetFileDescriptor(e.uri,"r")).use { afd ->
+                    java.io.FileInputStream(afd.fileDescriptor).use { f ->
+                        val length=if(afd.length>0) afd.length else f.channel.size()-afd.startOffset
+                        dev.localaudio.player.audio.SacdImage(f.channel,afd.startOffset,length).stereo()
+                    }
+                }
+                val album=e.name.substringBeforeLast('.')
+                toc.indices.forEach { index ->
+                    val id=stableId("sacd:${e.id}:$index")
+                    if(id in found) duplicates++ else found[id]=TrackEntity(id,
+                        "轨道 ${index+1}","",album,0L,mime,bytes,e.name,
+                        trackNumber=index+1,codec="DSD64 SACD",sampleRate=2822400,channels=2,
+                        location=e.uri.toString(),folder=e.folder)
+                }
+                return
+            }
             val t = LocalTagReader.read(context, e.uri, e.name, mime)
+            val localAlbum = e.album.takeUnless { it == "<unknown>" }.orEmpty()
             val duration = if (e.duration > 0) e.duration else runCatching {
                 MediaMetadataRetriever().use {
                     it.setDataSource(context, e.uri)
@@ -54,7 +73,13 @@ class LibraryRepository(private val context: Context) {
                 e.lrc?.let { uri -> runCatching {
                     resolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
                         val chars = CharArray(65536)
-                        String(chars, 0, reader.read(chars).coerceAtLeast(0)).trimStart('\uFEFF')
+                        var used=0
+                        while(used<chars.size) {
+                            val n=reader.read(chars,used,chars.size-used)
+                            if(n<=0) break
+                            used+=n
+                        }
+                        String(chars, 0, used).trimStart('\uFEFF')
                     }
                 }.getOrNull() }.orEmpty()
             }
@@ -62,11 +87,27 @@ class LibraryRepository(private val context: Context) {
             val title = clean(t.title).ifBlank { clean(e.title) }
             val origin = if (!t.title.isNullOrBlank()) "embedded" else if (title.isNotBlank()) "mediastore" else "filename"
             found[e.id] = TrackEntity(e.id, title.ifBlank { LocalTagReader.cleanFilename(e.name) },
-                clean(t.artist).ifBlank { clean(e.artist) }, clean(t.album).ifBlank { clean(e.album) },
+                clean(t.artist).ifBlank { clean(e.artist) }, clean(t.album).ifBlank { clean(localAlbum) },
                 duration, mime, bytes, e.name, clean(t.albumArtist), t.trackNumber, t.discNumber,
                 t.year, t.genre.orEmpty(), t.sampleRate, t.bitDepth, t.channels, t.bitrateKbps,
                 t.codec.ifBlank { mime.substringAfter('/').uppercase() }, origin, origin,
                 e.uri.toString(), e.folder, lyric.take(65536))
+        }
+        // Some document providers return null from getMediaUri even for indexed audio.
+        // Match only an unambiguous physical volume + relative path + exact display name.
+        val paths = mutableMapOf<String,Long>()
+        val volumes = if (media) MediaStore.getExternalVolumeNames(context) else emptySet()
+        fun disk(volume:String) = if(volume=="external_primary") "primary" else volume.lowercase()
+        for (volume in volumes) attempt {
+            val collection = MediaStore.Audio.Media.getContentUri(volume)
+            val fields = arrayOf("_id","relative_path","_display_name")
+            checkNotNull(resolver.query(collection,fields,"is_pending=0 AND is_trashed=0",null,null)).use { c ->
+                while(c.moveToNext()) {
+                    coroutineContext.ensureActive()
+                    val key = disk(volume)+":"+c.getString(1).orEmpty()+c.getString(2)
+                    paths[key] = if (key in paths) -1L else c.getLong(0)
+                }
+            }
         }
         val excludedIds = excluded.map { Docs.getTreeDocumentId(Uri.parse(it)).trimEnd('/') }
         fun blocked(id: String) = excludedIds.any { id.equals(it,true) || id.startsWith("$it/",true) }
@@ -101,7 +142,10 @@ class LibraryRepository(private val context: Context) {
                         if (ImportPolicy.mime(name,mime) == null) { skipped++; continue }
                         val canonical = runCatching { MediaStore.getMediaUri(context, uri) }.getOrNull()
                         val key = "${root.authority}:$doc"
-                        val id = canonical?.lastPathSegment?.toLongOrNull() ?: stableId(key)
+                        val indexKey = doc.substringBefore(':').lowercase()+":"+doc.substringAfter(':')
+                        val mapped = if (root.authority=="com.android.externalstorage.documents")
+                            paths[indexKey]?.takeIf { it>=0 } else null
+                        val id = mapped ?: canonical?.lastPathSegment?.toLongOrNull() ?: stableId(key)
                         entries.add(Entry(uri,name,mime,if (cursor.isNull(3)) -1 else cursor.getLong(3),
                             doc.substringBeforeLast('/', "单独导入").replace(':','/'), id))
                     }
@@ -109,7 +153,6 @@ class LibraryRepository(private val context: Context) {
                 entries.forEach { item -> attempt { take(item.copy(lrc = lyrics[item.name.substringBeforeLast('.').lowercase()])) } }
             }
         } }
-        val volumes = if (media) MediaStore.getExternalVolumeNames(context) else emptySet()
         if (media && volumes.isEmpty()) failed++
         for (volume in volumes) attempt {
             val collection = MediaStore.Audio.Media.getContentUri(volume)
@@ -120,7 +163,7 @@ class LibraryRepository(private val context: Context) {
                     mediaIds.add(id)
                     if (c.getLong(5) > 0L) timedIds.add(id)
                     val path = c.getString(4).orEmpty().trimEnd('/')
-                    val disk = if (volume == "external_primary") "primary" else volume
+                    val disk = disk(volume)
                     if (blocked("$disk:$path")) skipped++ else take(Entry(
                         ContentUris.withAppendedId(collection,id),c.getString(1).orEmpty(),c.getString(2).orEmpty(),
                         if (c.isNull(3)) -1 else c.getLong(3), "$disk/$path",id,c.getLong(5),
@@ -136,9 +179,13 @@ class LibraryRepository(private val context: Context) {
         else dao.replaceAll(found.values.toList())
         // Compare the committed Room keys, not the number of candidates before deduplication.
         val indexed = dao.indexedIds().toHashSet()
+        if (AutoMatch.enabled(context)) withContext(Dispatchers.Main) {
+            AutoMatch.start(context,found.values.toList())
+        }
         fun matched(ids: Set<Long>) = ids.count { it in indexed && it in found }
         buildString {
             append(status())
+            if (unknownSize>0) append(" · 大小未知已跳过 $unknownSize")
             if (preserve) append(" · 已保留旧记录")
             if (media) {
                 append("\n系统音频 ${matched(mediaIds)}/${mediaIds.size}")

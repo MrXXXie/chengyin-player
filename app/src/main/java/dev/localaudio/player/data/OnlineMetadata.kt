@@ -103,6 +103,13 @@ object EnrichmentStore {
 
     fun get(trackId: Long): TrackEnrichment? = _items.value[trackId]
 
+    suspend fun saveIfNew(item: TrackEnrichment): Boolean = mutex.withLock {
+        if (item.trackId in _items.value) return@withLock false
+        dao.saveCorrection(item)
+        _items.value = _items.value + (item.trackId to item)
+        true
+    }
+
     suspend fun put(item: TrackEnrichment) {
         mutex.withLock {
             dao.saveCorrection(item)

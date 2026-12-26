@@ -8,7 +8,7 @@
 
 澄音（Chengyin）是一款面向本地曲库与 USB DAC 直连播放的 Android 高保真播放器。它的核心目标不是“能放”，而是：**在 USB DAC 直连档，把无损文件按源采样率与位深逐位送到外置 DAC；DSD 不转 PCM，直接以 DoP 封装送给 DAC；做不到无损的路径直接拒绝，而不是悄悄重采样/降位深。** 同时保留一个兼容性良好的系统混音档（Media3/ExoPlayer），并在界面上把二者清楚分开。
 
-> 本地候选版本：`1.2.1`（versionCode 11，尚未公开发布），包名 `dev.localaudio.player`，minSdk 34 / targetSdk 36 / arm64-v8a。
+> 本地候选版本：`1.2.2`（versionCode 12，尚未公开发布），包名 `dev.localaudio.player`，minSdk 34 / targetSdk 36 / arm64-v8a。
 > 官方 APK 见 [GitHub Releases](https://github.com/MrXXXie/chengyin-player/releases/latest)；仓库只含源码，不含 APK、签名密钥或任何个人数据。
 
 ## 下载安装
@@ -19,6 +19,13 @@
 - 全库扫描需要「音乐和音频」权限，单独授权文件或目录可不授予全库权限；连接 USB DAC 后在「输出」页选择 **USB DAC 直连** 并允许 USB 权限。
 
 ---
+
+## v1.2.2 本地候选版本
+
+- 设置 → 自动匹配资料。默认关闭。启用后在当前进程按队列查询缺失资料，启用时及完成扫描时开始。可取消本轮、关闭、重试或核对待选候选。标题、艺人、专辑、时长严格匹配时才自动保存，已有校正受保护。不会修改音乐文件。查询仅用于元数据，无在线音频。
+- 在关闭自动匹配时填入可选 HTTPS 服务根地址，启用后使用该服务。留空时使用 iTunes 与 LRCLIB。服务代码见 server/，没有内置部署地址。
+- 扫描按卷、路径、文件名回查无法映射的本地文档。歌词页支持切换逐行与逐字。直连详情提供处理前峰值、RMS、余量及处理后超限样本数。
+- 仅通过 SAF 尝试导入未受保护的 SACD ISO。支持范围仅限实验性、2048 字节扇区、双声道、64 倍速原始 DSD、完整帧且按扇区分曲的子集。未验证真实光盘镜像，不支持 DST、加密或多声道。详见 docs/VERIFICATION.md。
 
 ## v1.2.1 使用说明
 
@@ -165,10 +172,10 @@ LocalAudioPlayer/
 ## 隐私与在线服务
 - **无账号、无遥测、无广告、无统计 SDK**。
 - 本地播放、解码、UAC 直通、DSD DoP 全部离线完成。
-- 仅当你主动点击「查询在线候选」时，应用才通过 HTTPS 向下列服务发送**文字元数据**（标题、艺术家、专辑、时长；**绝不发送音频文件**）：
+- 仅当你主动点击「查询在线候选」或开启自动匹配时，应用才通过 HTTPS 向下列服务发送**文字元数据**（标题、艺术家、专辑、时长；**绝不发送音频文件**）：
   - iTunes Search API（Apple）— 元数据与封面；
 
-  - LRCLIB（lrclib.net）— 同步/纯文本歌词，User-Agent 标识为 `Chengyin/1.2.1 (Android; dev.localaudio.player)`。
+  - LRCLIB（lrclib.net）— 同步/纯文本歌词，User-Agent 标识为 `Chengyin/1.2.2 (Android; dev.localaudio.player)`。
 - 校正结果存入 Room，封面存放在应用私有目录。兼容旧版 enrichments.json，不写回音乐文件。壁纸仅在本机采样和显示。
 - 公开仓库不包含调试探针、设备标识、签名密钥或私人数据；诊断信息仅在应用内显示，不上传。
 
@@ -187,7 +194,7 @@ LocalAudioPlayer/
 10. **构建与签名**：官方 APK 发布在 GitHub Releases；仓库不含 APK 与密钥。release 构建目前使用 Android Debug 自签名证书（便于直接安装与升级），如需私有签名请自行配置 `signingConfig` 后构建；使用不同签名覆盖安装前需卸载旧版。
 11. **DSP/EQ 边界**：PEQ 仅作用于 USB DAC 直连的 PCM 源，开启即非源码位精确；DSD/DoP 自动旁路以保持无损；系统混音档目前不受调音台 EQ 影响。耳机库为 AutoEq MIT 数据（736 款 oratory1990 测量），不是飞傲官方/云端耳机库。
 12. **歌词**：已用合成样本检查对唱、逐字、点行与切歌回退。支持内嵌 USLT 和 FLAC 歌词字段，授权目录中同名 LRC 优先于在线缓存。
-13. 同格式流复用、原地重启、SACD ISO、DST 及私有签名没有引入。项目只播放本地文件。
+13. 同格式流复用、原地重启、DST 及私有签名没有引入。项目只播放本地文件。
 
 ---
 

@@ -112,7 +112,7 @@ private suspend fun decodeArtwork(
     coverFile: String?,
     maxPx: Int
 ): Bitmap? = withContext(Dispatchers.IO) {
-    decodeScaledFile(coverFile, maxPx) ?: if (uri != null) {
+    val local = if (uri != null) {
         try {
             context.contentResolver.loadThumbnail(uri, Size(maxPx, maxPx), null)?.also {
                 runCatching { it.prepareToDraw() }
@@ -123,6 +123,7 @@ private suspend fun decodeArtwork(
     } else {
         null
     }
+    local ?: decodeScaledFile(coverFile, maxPx)
 }
 
 private suspend fun loadArtwork(
@@ -151,7 +152,10 @@ fun TrackArtwork(
     val context = LocalContext.current
     val px = if (size <= 64.dp) THUMB_PX else COVER_PX
     val key = cacheKey(trackId, coverFile, px, uri?.toString())
-    var art by remember(key) { mutableStateOf(artCache.get(key)) }
+    var art by remember(key) {
+        val fallback = if (px == COVER_PX) THUMB_PX else COVER_PX
+        mutableStateOf(artCache.get(key) ?: artCache.get(cacheKey(trackId,coverFile,fallback,uri?.toString())))
+    }
     LaunchedEffect(key, uri) {
         if (uri != null || !coverFile.isNullOrBlank()) {
             art = loadArtwork(context, trackId, uri, coverFile, px)

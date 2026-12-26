@@ -68,7 +68,7 @@ internal fun Wallpaper(look: Look) {
 }
 
 @Composable
-internal fun AppearanceDialog(original:Look, apply:(Look)->Unit, nav:()->Unit, diagnostics:()->Unit, close:()->Unit) {
+internal fun AppearanceDialog(auto:()->Unit,original:Look, apply:(Look)->Unit, nav:()->Unit, diagnostics:()->Unit, close:()->Unit) {
     val context = LocalContext.current
     var draft by remember { mutableStateOf(original) }
     var error by remember { mutableStateOf("") }
@@ -107,6 +107,7 @@ internal fun AppearanceDialog(original:Look, apply:(Look)->Unit, nav:()->Unit, d
             }
             TextButton({draft=Look()}) {Text("恢复默认外观")}
             HorizontalDivider()
+            TextButton(auto){Text("自动匹配资料")}
             TextButton(nav){Text("底部导航")}
             TextButton(diagnostics){Text("输出诊断")}
         }

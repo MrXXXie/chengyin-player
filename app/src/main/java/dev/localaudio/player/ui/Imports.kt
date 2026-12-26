@@ -106,7 +106,7 @@ internal fun ImportDialog(repository: LibraryRepository, dismiss: () -> Unit) {
                     }
                     SizeField("最小 · 空为不限",min,lo,idle,{min=it},{lo=it})
                     SizeField("最大 · 空为不限",max,hi,idle,{max=it},{hi=it})
-                    Text("按实际字节，含边界。重新扫描会更新曲库索引，保留歌单和源文件。识别文件不保证支持解码。",
+                    Text("按实际字节，含边界。重新扫描会更新曲库索引，保留歌单和源文件。ISO 仅试验支持无保护、整帧双声道 DSD64。DST 不支持。识别不保证能解码。",
                         color=TextTertiary,style=MaterialTheme.typography.bodySmall)
                 }
                 if (job != null) LinearProgressIndicator(Modifier.fillMaxWidth(),color=Amber)

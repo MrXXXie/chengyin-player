@@ -17,11 +17,68 @@ object SpectrumStore {
     private val _bands = MutableStateFlow(List(BAND_COUNT) { 0f })
     val bands: StateFlow<List<Float>> = _bands.asStateFlow()
 
-    fun update(values: FloatArray) {
+    data class Levels(val peak: Float, val rms: Float, val frames: Int)
+    private val _levels = MutableStateFlow<Levels?>(null)
+    val levels = _levels.asStateFlow()
+    private val generation = java.util.concurrent.atomic.AtomicLong()
+    private val executor = java.util.concurrent.Executors.newSingleThreadExecutor {
+        Thread(it, "Spectrum").apply { isDaemon=true; priority=Thread.MIN_PRIORITY }
+    }
+
+    /** One read-only, pre-DSP PCM snapshot in flight. Never queue work behind a slow FFT. */
+    class Meter(rate:Int): Runnable {
+        private val busy = java.util.concurrent.atomic.AtomicBoolean()
+        private val analyzer = SpectrumAnalyzer(rate)
+        private val data = FloatArray(2048)
+        private var last = 0L
+        private var frames = 0
+        private var epoch = 0L
+
+        fun begin(n:Int): Boolean {
+            if (_bands.subscriptionCount.value==0 && _levels.subscriptionCount.value==0) return false
+            val now = System.nanoTime()
+            if (now-last<45000000L || !busy.compareAndSet(false,true)) return false
+            epoch=generation.get()
+            frames=n
+            last=now
+            return true
+        }
+
+        fun write(i:Int,l:Float,r:Float) {
+            data[2*i]=l
+            data[2*i+1]=r
+        }
+        fun submit() { executor.execute(this) }
+        override fun run() {
+            try {
+                var peak=0f
+                var sum=0.0
+                for(i in 0 until frames) {
+                    val l=data[2*i]
+                    val r=data[2*i+1]
+                    analyzer.pushSample(l,r)
+                    peak=max(peak,max(kotlin.math.abs(l),kotlin.math.abs(r)))
+                    sum+=l*l+r*r
+                }
+                val result=analyzer.compute()
+                val levels=Levels(peak,kotlin.math.sqrt(sum/(2*frames)).toFloat(),frames)
+                synchronized(generation) {
+                    if(generation.get()==epoch) {
+                        _levels.value=levels
+                        update(result)
+                    }
+                }
+            } finally { busy.set(false) }
+        }
+    }
+
+    private fun update(values: FloatArray) {
         _bands.value = values.toList()
     }
 
-    fun reset() {
+    fun reset() = synchronized(generation) {
+        generation.incrementAndGet()
+        _levels.value=null
         val cur = _bands.value
         var any = false
         for (v in cur) {
@@ -35,7 +92,7 @@ object SpectrumStore {
 }
 
 /**
- * 1024-point radix-2 FFT spectrum analyser. Pure Kotlin, run on the UAC playback thread.
+ * 1024-point radix-2 FFT spectrum analyser. Pure Kotlin, run on the display analysis worker.
  * Pack stereo into one complex FFT. Display-only range tracking never changes the PCM.
  */
 class SpectrumAnalyzer(

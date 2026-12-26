@@ -270,6 +270,7 @@ object UsbDirectPlayer {
 
         @Volatile
         private var dspLabel: String = ""
+        private var clipped = 0L
 
         fun start() {
             worker = requests.submit { if (running) run() }
@@ -384,6 +385,7 @@ object UsbDirectPlayer {
                     lossless = losslessChain,
                     dsd = dsdChain,
                     dsp = dspChain,
+                    clipped = clipped,
                     dspLabel = dspLabel
                 )
             }
@@ -730,8 +732,8 @@ object UsbDirectPlayer {
                 val rawFrames = 1024
                 val raw = ByteBuffer.allocateDirect(rawFrames * srcFrameBytes).order(ByteOrder.LITTLE_ENDIAN)
                 val crcScratch = ByteArray(32 * 1024)
-                val analyzer = SpectrumAnalyzer(src.sampleRate)
-                var lastSpectrumNs = 0L
+                clipped = 0L
+                val meter = SpectrumStore.Meter(src.sampleRate)
                 val dsp = dspSnapshot?.let { PeqProcessor(src.sampleRate, src.channels, it.bands, it.preampDb) }
                 val useDsp = dsp != null
                 val floatScratch = if (useDsp) FloatArray(rawFrames * src.channels) else null
@@ -754,16 +756,14 @@ object UsbDirectPlayer {
                     }
                     val frames = n / srcFrameBytes
                     if (frames <= 0) continue
-                    for (f in 0 until frames) {
-                        val offset = f * srcFrameBytes
-                        val left = readSampleFloat(raw, offset, src)
-                        val right = if (src.channels > 1) readSampleFloat(raw, offset + srcBytes, src) else left
-                        analyzer.pushSample(left, right)
-                    }
-                    val nowNs = System.nanoTime()
-                    if (nowNs - lastSpectrumNs >= 33_000_000L) {
-                        lastSpectrumNs = nowNs
-                        SpectrumStore.update(analyzer.compute())
+                    if (meter.begin(frames)) {
+                        for (f in 0 until frames) {
+                            val offset = f * srcFrameBytes
+                            val left = readSampleFloat(raw, offset, src)
+                            val right = if (src.channels > 1) readSampleFloat(raw, offset + srcBytes, src) else left
+                            meter.write(f,left,right)
+                        }
+                        meter.submit()
                     }
                     val outBuf: ByteBuffer
                     if (useDsp) {
@@ -774,6 +774,7 @@ object UsbDirectPlayer {
                             scratch[i] = readSampleFloat(raw, i * srcBytes, src)
                         }
                         dsp!!.process(scratch, frames, channels)
+                        clipped = dsp.peakClipped
                         wireBuf.clear()
                         for (i in 0 until frames * channels) {
                             writeWireFloat(wireBuf, scratch[i], fmt.validBits, fmt.subslotBytes)
@@ -1005,178 +1006,6 @@ object UsbDirectPlayer {
     // DSD straight to the DAC via DoP (DSD over PCM): DSF/DFF -> usbdac DsdDopOutput -> DAC
     // ---------------------------------------------------------------------------------------
 
-    private interface DsdSource : Closeable {
-        val dsdRate: Int
-        val channels: Int
-        val totalByteFrames: Long
-        val description: String
-        /** Writes chronological interleaved DSD bytes (oldest bit in bit 7) for up to [maxByteFrames] 8-bit-per-channel frames. */
-        fun read(out: ByteBuffer, maxByteFrames: Int): Int
-        /** Positions at a DSD byte-frame (one byte per channel = 8 DSD bits per channel). */
-        fun seekToByteFrame(frame: Long): Boolean
-    }
-
-    private fun dsdRateName(rate: Int): String = when (rate) {
-        2822400 -> "DSD64"
-        5644800 -> "DSD128"
-        11289600 -> "DSD256"
-        22579200 -> "DSD512"
-        else -> "${rate}Hz"
-    }
-
-    private val DSD_BIT_REVERSE: ByteArray = ByteArray(256) { i ->
-        var v = i and 0xFF
-        var r = 0
-        for (b in 0 until 8) {
-            r = (r shl 1) or (v and 1)
-            v = v shr 1
-        }
-        r.toByte()
-    }
-
-    private fun dsdLe64(b: ByteArray, o: Int): Long =
-        (b[o].toLong() and 0xFF) or ((b[o + 1].toLong() and 0xFF) shl 8) or
-            ((b[o + 2].toLong() and 0xFF) shl 16) or ((b[o + 3].toLong() and 0xFF) shl 24) or
-            ((b[o + 4].toLong() and 0xFF) shl 32) or ((b[o + 5].toLong() and 0xFF) shl 40) or
-            ((b[o + 6].toLong() and 0xFF) shl 48) or ((b[o + 7].toLong() and 0xFF) shl 56)
-
-    private fun dsdLe32(b: ByteArray, o: Int): Int =
-        (b[o].toInt() and 0xFF) or ((b[o + 1].toInt() and 0xFF) shl 8) or
-            ((b[o + 2].toInt() and 0xFF) shl 16) or ((b[o + 3].toInt() and 0xFF) shl 24)
-
-    private fun dsdBe64(b: ByteArray, o: Int): Long =
-        ((b[o].toLong() and 0xFF) shl 56) or ((b[o + 1].toLong() and 0xFF) shl 48) or
-            ((b[o + 2].toLong() and 0xFF) shl 40) or ((b[o + 3].toLong() and 0xFF) shl 32) or
-            ((b[o + 4].toLong() and 0xFF) shl 24) or ((b[o + 5].toLong() and 0xFF) shl 16) or
-            ((b[o + 6].toLong() and 0xFF) shl 8) or (b[o + 7].toLong() and 0xFF)
-
-    private fun dsdBe32(b: ByteArray, o: Int): Int =
-        ((b[o].toInt() and 0xFF) shl 24) or ((b[o + 1].toInt() and 0xFF) shl 16) or
-            ((b[o + 2].toInt() and 0xFF) shl 8) or (b[o + 3].toInt() and 0xFF)
-
-    private fun dsdBe16(b: ByteArray, o: Int): Int =
-        ((b[o].toInt() and 0xFF) shl 8) or (b[o + 1].toInt() and 0xFF)
-
-    private fun dsdReadFullyAt(ch: FileChannel, pos: Long, dst: ByteArray, off: Int, len: Int) {
-        val bb = ByteBuffer.wrap(dst, off, len)
-        var p = pos
-        while (bb.hasRemaining()) {
-            val n = ch.read(bb, p)
-            if (n <= 0) throw EOFException("DSD 文件读取越界")
-            p += n
-        }
-    }
-
-    private class DsfSource(
-        private val channel: FileChannel,
-        private val closeables: List<Closeable>,
-        private val baseOffset: Long,
-        private val dataStart: Long,
-        private val blockSize: Int,
-        override val channels: Int,
-        override val dsdRate: Int,
-        override val totalByteFrames: Long
-    ) : DsdSource {
-        private var pos = 0L
-        private val scratch = Array(channels) { ByteArray(8192) }
-        override val description: String =
-            "DSF ${dsdRateName(dsdRate)}（${dsdRate}Hz → DoP ${dsdRate / 16}Hz/24bit）"
-
-        override fun read(out: ByteBuffer, maxByteFrames: Int): Int {
-            if (pos >= totalByteFrames) return -1
-            val frames = minOf(
-                maxByteFrames.toLong(),
-                totalByteFrames - pos,
-                (out.remaining() / channels).toLong()
-            ).toInt()
-            if (frames <= 0) return 0
-            if (frames > 8192) throw IllegalStateException("DSF 读取块过大")
-            for (c in 0 until channels) {
-                val dst = scratch[c]
-                var idx = 0
-                var j = pos
-                while (idx < frames) {
-                    val block = j / blockSize
-                    val off = (j % blockSize).toInt()
-                    val take = minOf(frames - idx, blockSize - off)
-                    val fileOff = baseOffset + dataStart + (block * channels + c) * blockSize + off
-                    dsdReadFullyAt(channel, fileOff, dst, idx, take)
-                    idx += take
-                    j += take
-                }
-            }
-            val p0 = out.position()
-            for (i in 0 until frames) {
-                for (c in 0 until channels) {
-                    // DSF stores DSD LSB-first; DoP expects the oldest bit in bit 7.
-                    out.put(DSD_BIT_REVERSE[scratch[c][i].toInt() and 0xFF])
-                }
-            }
-            pos += frames
-            return out.position() - p0
-        }
-
-        override fun seekToByteFrame(frame: Long): Boolean {
-            if (frame < 0 || frame > totalByteFrames) return false
-            pos = frame
-            return true
-        }
-
-        override fun close() {
-            closeables.forEach { runCatching { it.close() } }
-        }
-    }
-
-    private class DffSource(
-        private val channel: FileChannel,
-        private val closeables: List<Closeable>,
-        private val baseOffset: Long,
-        private val dataStart: Long,
-        override val channels: Int,
-        override val dsdRate: Int,
-        override val totalByteFrames: Long
-    ) : DsdSource {
-        private var pos = 0L
-        override val description: String =
-            "DFF ${dsdRateName(dsdRate)}（${dsdRate}Hz → DoP ${dsdRate / 16}Hz/24bit）"
-
-        override fun read(out: ByteBuffer, maxByteFrames: Int): Int {
-            if (pos >= totalByteFrames) return -1
-            val frames = minOf(
-                maxByteFrames.toLong(),
-                totalByteFrames - pos,
-                (out.remaining() / channels).toLong()
-            ).toInt()
-            if (frames <= 0) return 0
-            val len = frames * channels
-            val p0 = out.position()
-            val oldLimit = out.limit()
-            out.limit(p0 + len)
-            var filePos = baseOffset + dataStart + pos * channels
-            try {
-                while (out.position() < p0 + len) {
-                    val n = channel.read(out, filePos)
-                    if (n <= 0) throw EOFException("DFF 数据提前结束")
-                    filePos += n
-                }
-            } finally {
-                out.limit(oldLimit)
-            }
-            pos += frames
-            return len
-        }
-
-        override fun seekToByteFrame(frame: Long): Boolean {
-            if (frame < 0 || frame > totalByteFrames) return false
-            pos = frame
-            return true
-        }
-
-        override fun close() {
-            closeables.forEach { runCatching { it.close() } }
-        }
-    }
-
     private fun openDsdSource(context: Context, track: TrackEntity): DsdSource {
         val uri = LibraryRepository.trackUri(track.id)
         val afd = context.contentResolver.openAssetFileDescriptor(uri, "r")
@@ -1188,6 +1017,23 @@ object UsbDirectPlayer {
         try {
             val fileLen = (if (afd.length > 0) afd.length else channel.size() - base).coerceAtLeast(0L)
             if (fileLen < 16) throw IllegalStateException("DSD 文件过短")
+            if(track.mimeType=="audio/x-dsd-iso") {
+                val image=SacdImage(channel,base,fileLen)
+                val item=image.stereo().getOrNull(track.trackNumber-1) ?: error("SACD 曲序失效，请重扫")
+                val audio=image.Audio(item)
+                return object : DsdSource {
+                    override val dsdRate=2822400
+                    override val channels=2
+                    override val totalByteFrames=audio.frames
+                    override val description="SACD ISO · 双声道 DSD64 · 第 ${track.trackNumber} 轨"
+                    override fun read(out:ByteBuffer,maxByteFrames:Int):Int {
+                        val n=audio.read(out,maxByteFrames)
+                        return if(n<0) -1 else n*2
+                    }
+                    override fun seekToByteFrame(frame:Long)=audio.seek(frame)
+                    override fun close() { closeables.forEach { runCatching { it.close() } } }
+                }
+            }
             val magic = ByteArray(4)
             dsdReadFullyAt(channel, base, magic, 0, 4)
             val id = String(magic, Charsets.US_ASCII)
@@ -1200,139 +1046,6 @@ object UsbDirectPlayer {
             closeables.forEach { runCatching { it.close() } }
             throw t
         }
-    }
-
-    private fun parseDsf(ch: FileChannel, closeables: List<Closeable>, base: Long, fileLen: Long): DsdSource {
-        var off = 28L
-        var channels = 0
-        var dsdRate = 0
-        var blockSize = 0
-        var sampleCount = 0L
-        var fmtSeen = false
-        var dataStart = -1L
-        var dataSize = 0L
-        val hdr = ByteArray(12)
-        while (off + 12 <= fileLen) {
-            dsdReadFullyAt(ch, base + off, hdr, 0, 12)
-            val id = String(hdr, 0, 4, Charsets.US_ASCII)
-            val csize = dsdLe64(hdr, 4)
-            if (csize < 12) throw IllegalStateException("DSF chunk 长度异常")
-            val payloadLen = csize - 12
-            val payload = off + 12
-            when (id) {
-                "fmt " -> {
-                    if (payloadLen < 40 || payloadLen > 1024) throw IllegalStateException("DSF fmt chunk 异常")
-                    val f = ByteArray(payloadLen.toInt())
-                    dsdReadFullyAt(ch, base + payload, f, 0, f.size)
-                    val formatVersion = dsdLe32(f, 0)
-                    val formatId = dsdLe32(f, 4)
-                    val chCount = dsdLe32(f, 12)
-                    val rate = dsdLe32(f, 16)
-                    val bits = dsdLe32(f, 20)
-                    val samples = dsdLe64(f, 24)
-                    val bs = dsdLe32(f, 32)
-                    if (formatVersion != 1) throw IllegalStateException("DSF 版本 $formatVersion 不支持")
-                    if (formatId != 0) throw IllegalStateException("DSF 编码 $formatId 不支持（仅 DSD raw）")
-                    if (bits != 1) throw IllegalStateException("DSF 位深 $bits 异常")
-                    if (chCount !in 1..8 || rate <= 0 || rate % 16 != 0 || bs <= 0) {
-                        throw IllegalStateException("DSF 参数非法：ch=$chCount rate=$rate block=$bs")
-                    }
-                    channels = chCount
-                    dsdRate = rate
-                    blockSize = bs
-                    sampleCount = samples
-                    fmtSeen = true
-                    off += csize
-                }
-                "data" -> {
-                    dataStart = payload
-                    val avail = (fileLen - payload).coerceAtLeast(0L)
-                    dataSize = minOf(if (payloadLen > 0) payloadLen else avail, avail)
-                    break
-                }
-                else -> off += csize
-            }
-        }
-        if (!fmtSeen || dataStart < 0) throw IllegalStateException("DSF 缺少 fmt/data 块")
-        val blockBytes = blockSize.toLong() * channels
-        val blocks = dataSize / blockBytes
-        var byteFrames = blocks * blockSize
-        if (sampleCount > 0) byteFrames = minOf(byteFrames, sampleCount / 8)
-        if (byteFrames <= 0) throw IllegalStateException("DSF 没有可播放的 DSD 数据")
-        return DsfSource(ch, closeables, base, dataStart, blockSize, channels, dsdRate, byteFrames)
-    }
-
-    private fun parseDff(ch: FileChannel, closeables: List<Closeable>, base: Long, fileLen: Long): DsdSource {
-        var off = 12L
-        var channels = 0
-        var dsdRate = 0
-        var compression = ""
-        var dataStart = -1L
-        var dataSize = 0L
-        val hdr = ByteArray(12)
-        while (off + 12 <= fileLen) {
-            dsdReadFullyAt(ch, base + off, hdr, 0, 12)
-            val id = String(hdr, 0, 4, Charsets.US_ASCII)
-            val size = dsdBe64(hdr, 4)
-            if (size < 0) throw IllegalStateException("DFF chunk 长度异常")
-            val payload = off + 12
-            when (id) {
-                "PROP" -> {
-                    val p4 = ByteArray(4)
-                    dsdReadFullyAt(ch, base + payload, p4, 0, 4)
-                    if (String(p4, Charsets.US_ASCII) != "SND ") throw IllegalStateException("DFF PROP 非 SND")
-                    var sub = payload + 4
-                    val subEnd = (payload + size).coerceAtMost(fileLen)
-                    while (sub + 12 <= subEnd) {
-                        val sh = ByteArray(12)
-                        dsdReadFullyAt(ch, base + sub, sh, 0, 12)
-                        val sid = String(sh, 0, 4, Charsets.US_ASCII)
-                        val ssize = dsdBe64(sh, 4)
-                        val sp = sub + 12
-                        if (ssize < 0 || sp + ssize > fileLen) throw IllegalStateException("DFF 子块越界")
-                        when (sid) {
-                            "FS  " -> {
-                                if (ssize < 4) throw IllegalStateException("DFF FS 块异常")
-                                val b = ByteArray(4)
-                                dsdReadFullyAt(ch, base + sp, b, 0, 4)
-                                dsdRate = dsdBe32(b, 0)
-                            }
-                            "CHNL" -> {
-                                if (ssize < 2) throw IllegalStateException("DFF CHNL 块异常")
-                                val b = ByteArray(2)
-                                dsdReadFullyAt(ch, base + sp, b, 0, 2)
-                                channels = dsdBe16(b, 0)
-                            }
-                            "CMPR" -> {
-                                if (ssize < 4) throw IllegalStateException("DFF CMPR 块异常")
-                                val b = ByteArray(4)
-                                dsdReadFullyAt(ch, base + sp, b, 0, 4)
-                                compression = String(b, Charsets.US_ASCII)
-                            }
-                        }
-                        sub += 12 + ssize + (ssize and 1L)
-                    }
-                    off += 12 + size + (size and 1L)
-                }
-                "DSD " -> {
-                    dataStart = payload
-                    val avail = (fileLen - payload).coerceAtLeast(0L)
-                    dataSize = minOf(size, avail)
-                    break
-                }
-                else -> off += 12 + size + (size and 1L)
-            }
-        }
-        if (channels !in 1..8 || dsdRate <= 0 || dsdRate % 16 != 0) {
-            throw IllegalStateException("DFF 参数非法：ch=$channels rate=$dsdRate")
-        }
-        if (compression.isNotBlank() && compression != "DSD ") {
-            throw IllegalStateException("DFF 压缩格式 ${compression.trim()} 暂不支持（仅 DSD raw）")
-        }
-        if (dataStart < 0) throw IllegalStateException("DFF 缺少 DSD 数据块")
-        val byteFrames = dataSize / channels
-        if (byteFrames <= 0) throw IllegalStateException("DFF 没有可播放数据")
-        return DffSource(ch, closeables, base, dataStart, channels, dsdRate, byteFrames)
     }
 
     private fun openSource(context: Context, track: TrackEntity): PcmSource? {
