@@ -5,7 +5,7 @@ import kotlin.math.abs
 
 internal data class AlbumEdition(val id: Long, val album: String, val artist: String, val year: Int, val count: Int)
 internal data class AlbumSong(val title: String, val artist: String, val ms: Long, val disc: Int, val number: Int)
-internal data class AlbumOrder(val edition: Long, val ids: List<Long>)
+internal data class AlbumOrder(val edition: Long, val ids: List<Long>, val complete: Boolean = true)
 
 internal object AlbumRules {
     private val COMPILATION_KEYS = setOf("various artists", "various", "va", "群星", "群星合集", "合辑").map(::key)
@@ -40,13 +40,24 @@ internal object AlbumRules {
     private fun safeArtist(s: String): Boolean =
         MatchRules.artists(s).let { parts -> parts.isNotEmpty() && parts.all(MatchRules::safe) }
 
-    fun eligible(tracks: List<TrackEntity>): Boolean = tracks.isNotEmpty() && tracks.all { t ->
-        listOf(t.album, artist(t), performer(t), t.title).all(::known) &&
-            MatchRules.safe(t.album) && safeArtist(artist(t)) && t.durationMs > 0
+    fun eligible(tracks: List<TrackEntity>): Boolean {
+        if (tracks.isEmpty()) return false
+        // Only the album and this query artist leave the device. Mixed credits stay local.
+        val queryArtist = albumArtist(tracks)
+        if (queryArtist.isNotEmpty() && !safeArtist(queryArtist)) return false
+        return tracks.all { t ->
+            listOf(t.album, performer(t), t.title).all(::known) &&
+                MatchRules.safe(t.album) && t.durationMs > 0
+        }
     }
 
     private fun albumArtistMatches(local: List<TrackEntity>, onlineArtist: String): Boolean {
         val online = artistKey(onlineArtist)
+        val declared = local.map { effective(it.albumArtist) }.filter(String::isNotEmpty).map(::artistKey).distinct()
+        if (declared.isNotEmpty()) {
+            val owner = declared.singleOrNull() ?: return false
+            return online == owner || (owner in COMPILATION_KEYS && online in COMPILATION_KEYS)
+        }
         val albumKeys = local.map { artistKey(artist(it)) }.distinct()
         val performerKeys = local.map { artistKey(performer(it)) }.distinct()
         if (online in albumKeys) return true
@@ -134,7 +145,7 @@ internal object AlbumRules {
     }
 
     fun verify(local: List<TrackEntity>, edition: AlbumEdition, online: List<AlbumSong>): AlbumOrder? {
-        if (!matches(local, edition) || online.size != local.size) return null
+        if (!matches(local, edition) || online.size != local.size || local.distinctBy { it.id }.size != local.size) return null
         val discs = online.groupBy { it.disc }.toSortedMap()
         if (discs.keys.toList() != (1..discs.size).toList()) return null
         val slots = ArrayList<AlbumSong>(online.size)

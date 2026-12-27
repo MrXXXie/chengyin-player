@@ -37,6 +37,7 @@ android {
         targetSdk = 36
         versionCode = 15
         versionName = "1.3.0"
+        manifestPlaceholders["appLabel"] = "澄音"
         ndk {
             abiFilters += "arm64-v8a"
         }
@@ -74,6 +75,11 @@ android {
     buildTypes {
         debug {
             isMinifyEnabled = false
+            // QA 验收包：-Pqa=true 时使用独立包名 dev.localaudio.player.qa，不覆盖正式应用。
+            if (providers.gradleProperty("qa").orNull == "true") {
+                applicationIdSuffix = ".qa"
+                manifestPlaceholders["appLabel"] = "澄音 QA"
+            }
         }
         release {
             isMinifyEnabled = false

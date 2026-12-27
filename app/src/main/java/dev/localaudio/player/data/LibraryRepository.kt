@@ -15,12 +15,12 @@ class LibraryRepository(private val context: Context) {
     private val dao = AppDatabase.get(context).trackDao()
     private val resolver = context.contentResolver
     /**
-     * 数据库查询顺序不是业务排序契约：此流只做加载与本地标签清洗，
-     * 各视图由 LibraryOrdering / AlbumOrdering 显式排序。
+     * 数据库查询不提供业务排序：此流显式按持久化的首次入库顺序 addedOrder（再按 id）排列，
+     * 未核验专辑据此保留原有顺序；其它视图另由 LibraryOrdering 显式排序。
      */
     val tracks = dao.observeAll().map { list ->
         list.forEach { if (it.location.isNotBlank()) locations[it.id] = Uri.parse(it.location) }
-        list.map { it.cleanTags() }
+        list.map { it.cleanTags() }.sortedWith(compareBy<TrackEntity>({ it.addedOrder }, { it.id }))
     }
     private data class Entry(val uri: Uri, val name: String, val mime: String, val size: Long,
         val folder: String, val id: Long, val duration: Long = 0, val title: String = "",
@@ -191,11 +191,17 @@ class LibraryRepository(private val context: Context) {
         coroutineContext.ensureActive()
         progress("保存曲库 · ${found.size}/${found.size}")
         val previous = dao.indexedIds().toHashSet()
+        val existing = dao.snapshot().associateBy { it.id }
+        var nextOrder = (existing.values.maxOfOrNull { it.addedOrder } ?: 0L) + 1L
+        val ordered = found.values.map { t ->
+            val old = existing[t.id]
+            if (old != null) t.copy(addedOrder = old.addedOrder) else t.copy(addedOrder = nextOrder++)
+        }
         val preserve = failed > 0 || found.isEmpty() && policy == ImportPolicy()
         if (preserve) {
-            found.values.chunked(128).forEach { dao.upsertAll(it) }
+            ordered.chunked(128).forEach { dao.upsertAll(it) }
         }
-        else dao.replaceAll(found.values.toList())
+        else dao.replaceAll(ordered)
         // Compare the committed Room keys, not the number of candidates before deduplication.
         val indexed = dao.indexedIds().toHashSet()
         val added = found.keys.filter { it !in previous && it in indexed }

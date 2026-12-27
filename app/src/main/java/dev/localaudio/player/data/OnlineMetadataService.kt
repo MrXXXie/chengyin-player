@@ -204,7 +204,8 @@ class OnlineMetadataService(private val context: Context) {
         val albumArtist = AlbumRules.albumArtist(local)
         val query = (albumName + " " + MatchRules.artistQuery(albumArtist)).trim()
         val countries = linkedSetOf<String>()
-        if (Regex("[ぁ-ヿ]").containsMatchIn(query)) countries.add("JP")
+        val kana = Regex("[ぁ-ヿ]")
+        if (kana.containsMatchIn(query) || local.any { kana.containsMatchIn(it.title) }) countries.add("JP")
         if (Regex("[一-鿿]").containsMatchIn(query)) countries.add("TW")
         Locale.getDefault().country.takeIf { it.matches(Regex("[A-Z]{2}")) }?.let(countries::add)
         countries.add("US")
@@ -228,7 +229,9 @@ class OnlineMetadataService(private val context: Context) {
             return AlbumEdition(o.optLong("collectionId"), album, artist,
                 o.str("releaseDate").take(4).toIntOrNull() ?: 0, o.optInt("trackCount"))
         }
-        var ambiguous = false
+        val verified = linkedSetOf<AlbumOrder>()
+        val tables = mutableMapOf<Long, List<AlbumSong>>()
+        var inconsistent = false
         var tooMany = false
         var hadCandidate = false
         var responses = 0
@@ -245,7 +248,7 @@ class OnlineMetadataService(private val context: Context) {
                     tooMany = true
                     continue
                 }
-                val verified = candidates.mapNotNull { candidate ->
+                val matches = candidates.mapNotNull { candidate ->
                     try {
                         val rows = fetch("lookup?id=" + candidate.id + "&entity=song&limit=200&country=" + country)
                         val header = rows.singleOrNull { it.optString("wrapperType") == "collection" }
@@ -254,10 +257,12 @@ class OnlineMetadataService(private val context: Context) {
                         if (songs.any { it.optLong("collectionId") != candidate.id ||
                                 MatchRules.cleanMetadataField(it.str("collectionName")) != candidate.album ||
                                 it.str("kind") != "song" }) return@mapNotNull null
-                        AlbumRules.verify(local, candidate, songs.map { o ->
+                        val table = songs.map { o ->
                             AlbumSong(o.str("trackName"), o.str("artistName"), o.optLong("trackTimeMillis"),
                                 o.optInt("discNumber"), o.optInt("trackNumber"))
-                        })
+                        }.sortedWith(compareBy({ it.disc }, { it.number }))
+                        if (tables.getOrPut(candidate.id) { table } != table) inconsistent = true
+                        AlbumRules.verify(local, candidate, table)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -265,26 +270,22 @@ class OnlineMetadataService(private val context: Context) {
                         null
                     }
                 }
-                if (verified.size > 1) {
-                    ambiguous = true
-                    continue
-                }
-                if (verified.size == 1) {
-                    if (ambiguous) continue
-                    return@withContext verified.single()
-                }
+                verified.addAll(matches)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 lastError = e
             }
         }
-        if (ambiguous) throw IllegalStateException("匹配到多个版本")
+        ensureActive()
+        check(!inconsistent && verified.size <= 1) { "匹配到多个版本" }
+        check(!tooMany) { "同名版本过多" }
+        // A fallback can identify a candidate, but partial coverage must never reorder the library.
+        verified.singleOrNull()?.let { return@withContext it.copy(complete = lastError == null) }
         val last = lastError
         when {
             last is IllegalArgumentException -> throw IllegalArgumentException(last.message?.takeIf { it.isNotBlank() } ?: "书目信息异常")
             last is java.io.IOException -> throw java.io.IOException("在线曲目表暂不可用")
-            tooMany -> throw IllegalStateException("同名版本过多")
             responses == 0 && last != null -> throw java.io.IOException("在线曲目表暂不可用")
             hadCandidate -> throw IllegalStateException("整张曲目表未能一一对应")
             else -> throw IllegalStateException("未找到专辑信息一致的版本")

@@ -112,7 +112,7 @@ class PlaybackService : MediaSessionService() {
                 ACTION_TEST_EXCLUSIVE -> handleTestExclusive(
                     args.getInt(EXTRA_DEVICE_ID, prefs.getInt(KEY_DEVICE_ID, -1))
                 )
-                else -> return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED))
+                else -> return Futures.immediateFuture(SessionResult(androidx.media3.session.SessionError.ERROR_NOT_SUPPORTED))
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }

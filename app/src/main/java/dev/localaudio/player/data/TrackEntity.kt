@@ -28,7 +28,9 @@ data class TrackEntity(
     val location: String = "",
     val folder: String = "",
     val localLyrics: String = "",
-    val hasEmbeddedArt: Boolean = false
+    val hasEmbeddedArt: Boolean = false,
+    /** 首次入库（扫描发现）顺序，只增不改；未核验专辑按此顺序展示，不按标题/文件名/本地曲号重排。 */
+    val addedOrder: Long = 0L
 )
 
 /** True for DSD-family files (DSF/DFF) that must go through DoP / native DSD instead of PCM codecs. */

@@ -91,48 +91,6 @@ internal class LibraryOrdering(private val order: BrowseOrder, locale: Locale = 
     }
 }
 
-/**
- * Local fallback order for an album without a verified online order.
- * One instance owns a mutable Collator/cache; create a fresh instance per sort/thread.
- * discNumber (<= 0 means disc 1) -> trackNumber (> 0 first, missing last) -> natural file name -> id.
- */
-internal class LocalAlbumOrdering(locale: Locale = Locale.getDefault()) : Comparator<TrackEntity> {
-    private val natural = NaturalText(locale)
-
-    override fun compare(a: TrackEntity, b: TrackEntity): Int {
-        val discA = if (a.discNumber <= 0) 1 else a.discNumber
-        val discB = if (b.discNumber <= 0) 1 else b.discNumber
-        val disc = discA.compareTo(discB)
-        if (disc != 0) return disc
-
-        val hasTrackA = a.trackNumber > 0
-        val hasTrackB = b.trackNumber > 0
-        if (hasTrackA != hasTrackB) return if (hasTrackA) -1 else 1
-        if (hasTrackA) {
-            val track = a.trackNumber.compareTo(b.trackNumber)
-            if (track != 0) return track
-        }
-
-        val fileA = a.displayName.trim()
-        val fileB = b.displayName.trim()
-        if (fileA != fileB) {
-            if (fileA.isEmpty()) return 1
-            if (fileB.isEmpty()) return -1
-            val file = natural.compare(fileA, fileB)
-            if (file != 0) return file
-        }
-        return a.id.compareTo(b.id)
-    }
-}
-
-internal object AlbumOrdering {
-    /** Returns a new, thread-confined comparator on every call (Collator/cache are mutable). */
-    fun local(locale: Locale = Locale.getDefault()): Comparator<TrackEntity> = LocalAlbumOrdering(locale)
-
-    fun sorted(tracks: List<TrackEntity>, locale: Locale = Locale.getDefault()): List<TrackEntity> =
-        tracks.sortedWith(local(locale))
-}
-
 // Reorder known references only. An unavailable volume must not cost a playlist its slots.
 internal fun orderedIds(ids: List<Long>, tracks: List<TrackEntity>, order: BrowseOrder): List<Long> {
     val byId = tracks.associateBy { it.id }

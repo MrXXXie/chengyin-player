@@ -76,13 +76,21 @@ internal fun rememberAlbumOrder(members: List<TrackEntity>): AlbumControl {
 
     if (confirm) AlertDialog(onDismissRequest={confirm=false},title={Text("核对在线曲序")},text={
         Text("仅将本张专辑名和专辑艺人发送至 Apple iTunes 查询。整张专辑的 ${members.size} 首歌逐一匹配后才会排列，保留原文件和播放队列。")
+    },dismissButton={
+        TextButton({confirm=false}) {Text("取消")}
+        if (order != null) TextButton({
+            request++
+            prefs.edit().remove(fingerprint).apply()
+            order = null
+            failure = ""
+            confirm = false
+        }) { Text("恢复原顺序") }
     },confirmButton={TextButton({
         confirm=false
         request++
         failure=""
         loading=true
-    }) {Text("查询并核对")}},
-        dismissButton={TextButton({confirm=false}) {Text("取消")}})
+    }) {Text("查询并核对")}})
 
     // F5: every request/cancel bumps `request`; a stale coroutine can never write prefs or order.
     if (loading) LaunchedEffect(request) {
@@ -92,6 +100,7 @@ internal fun rememberAlbumOrder(members: List<TrackEntity>): AlbumControl {
             val result = OnlineMetadataService(app).lookupAlbum(members)
             ensureActive()
             if (token != request) return@LaunchedEffect
+            check(result.complete) { "部分地区查询失败，无法确认唯一版本" }
             val current = fingerprint
             if (current.isNotEmpty()) {
                 prefs.edit().putString(current,(listOf(result.edition)+result.ids).joinToString(",")).apply()
@@ -106,7 +115,7 @@ internal fun rememberAlbumOrder(members: List<TrackEntity>): AlbumControl {
         }
     }
 
-    val status = order?.let { "iTunes · ${it.edition} · 已核对 ${it.ids.size} 首" } ?: "未核对 · 本地曲序"
+    val status = order?.let { "iTunes · ${it.edition} · 已核对 ${it.ids.size} 首" } ?: "未核对 · 保留原顺序"
     return AlbumControl(order,ready,when {
         !ready -> "正在恢复已核对顺序…"
         loading -> "正在核对整张专辑…"

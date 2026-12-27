@@ -7,7 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [TrackEntity::class, TrackEnrichment::class], version = 6, exportSchema = true)
+@Database(entities = [TrackEntity::class, TrackEnrichment::class], version = 7, exportSchema = true)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun trackDao(): TrackDao
 
@@ -21,8 +21,20 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "localaudio.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7).build().also { INSTANCE = it }
             }
+
+        // v1.3.0：未核验专辑不得按标题/文件名/本地曲号推测排序；持久化“首次观察到的顺序”。
+        // 旧库迁移按当前存储顺序（rowid=id）冻结为首次观察序列，不声称恢复真实历史扫描顺序。
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tracks ADD COLUMN addedOrder INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE TEMP TABLE migrated_order (pos INTEGER PRIMARY KEY, trackId INTEGER UNIQUE)")
+                db.execSQL("INSERT INTO migrated_order(trackId) SELECT id FROM tracks ORDER BY id")
+                db.execSQL("UPDATE tracks SET addedOrder = (SELECT pos FROM migrated_order WHERE trackId = tracks.id)")
+                db.execSQL("DROP TABLE migrated_order")
+            }
+        }
 
         private val MIGRATION_5_6 = object : Migration(5, 6) {
             override fun migrate(db: SupportSQLiteDatabase) {

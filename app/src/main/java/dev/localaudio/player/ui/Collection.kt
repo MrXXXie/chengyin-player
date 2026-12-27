@@ -395,7 +395,7 @@ internal fun LibraryScreen(
                     Row(verticalAlignment=Alignment.CenterVertically) {
                         if(choosing) Checkbox(t.id in selected,{toggle()})
                         Box(Modifier.weight(1f)) {
-                            val row = if (albumView) ranks[t.id]?.let { t.copy(trackNumber=it,discNumber=0) } ?: t else t
+                            val row = if (albumView) ranks[t.id]?.let { t.copy(trackNumber=it,discNumber=0) } ?: t.copy(trackNumber=0,discNumber=0) else t
                             TrackRow(row,enrichments[t.id],currentMediaId==t.id.toString(),isPlaying,{detail=t}) {
                                 if(choosing) toggle() else if(!albumPending) onPlay(songs,i)
                             }
@@ -515,10 +515,9 @@ private class BrowseSnapshot(val data: List<TrackEntity>, val query:String, val 
                     val rb = rank[b.id] ?: Int.MAX_VALUE
                     if (ra != rb) ra.compareTo(rb) else a.id.compareTo(b.id)
                 }
-            } else {
-                // D4 plan A: no verified order -> explicit local disc/track/file-name order, never DAO order.
-                songs.sortWith(AlbumOrdering.local())
             }
+            // 未核验专辑：保持曲库流的顺序（持久化的首次入库顺序 addedOrder），
+            // 绝不按标题、拼音、文件名或本地碟/曲号推测重排。
             tab < 3 -> songs.sortWith(ordering.songs)
         }
         fun label(name: String) = when(tab) {

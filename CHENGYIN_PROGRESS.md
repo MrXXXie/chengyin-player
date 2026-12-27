@@ -146,3 +146,13 @@
 - 专家工作稿：`_work/product.md`、`ui.md`、`ux.md`、`release.md`、`arch-2-3.md`、`tester.md`、`tools.md`
 - 主工程源码（只读核对 2026-12-27）：`app/src/main/java/dev/localaudio/player/data/*`、`playback/PlaybackService.kt`、`ui/*`、`app/build.gradle.kts`、`.gitignore`、`server/metadata.py`
 - 历史验证：`docs/VERIFICATION.md`（v1.2.4 及以前）
+
+## 2026-12-27 第二轮候选 · NO-GO，优先于旧快照的方案 A
+
+- [x] D4 采用 ADR-001 方案 B，持久化入库顺序，旧库按首次观察的存储顺序分配连续正序号。SQLite 内存测试覆盖负、零、一般以及最大整数 ID。原有 v7 库不重置。
+- [x] JVM 合成测试 AlbumGroupingCheck 通过。无统一专辑艺人的混合署名不拆专辑，空专辑归未知，明确冲突的专辑艺人不混用。查询整专时不上传逐曲署名。
+- [x] 独立团队 harness 的本地副本回归。lookup 41、rules 24、enrich 18、legacy 1、corrupt 1 均通过。T4d 按完整多碟消歧判断，R2-obs 期望碟号或曲号改变使指纹失效。新增同 ID 同表、同 ID 冲突、不同版本、部分查询失败四条。D1/D2/D3 四项 JVM 门禁通过，DAO 人工复核无标题排序。
+- [x] 跨区查询完成前不采用首个结果。部分地区网络失败允许识别候选，但 complete=false 时 UI 拒绝写缓存和重排。重新核对弹窗提供恢复原顺序入口。
+- [x] 两张 QA 库样本的主机 JVM 实网核对均保序，均无唯一匹配。仅为负向证据，非最终手机 UI 验收。
+- [x] 独立包 assembleDebug 与 lintDebug 通过，0 错误、57 警告、2 提示。签名及包名已核对。
+- [ ] 重新验证 Room 迁移、真机正向结果和拒绝结果、冷启动首帧与队列、封面和人工校正、恢复原序、离线复扫、音乐资料管理页及签名升级。独立团队需从本次提交重新取快照。未签字、未发布。
