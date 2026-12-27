@@ -29,6 +29,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        dev.localaudio.player.ui.theme.lightPalette.value = getSharedPreferences("appearance",0).getBoolean("light",false)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -58,6 +59,13 @@ class MainActivity : ComponentActivity() {
         }, ContextCompat.getMainExecutor(this))
 
         setContent {
+            val light = dev.localaudio.player.ui.theme.lightPalette.value
+            androidx.compose.runtime.SideEffect {
+                androidx.core.view.WindowCompat.getInsetsController(window,window.decorView).apply {
+                    isAppearanceLightStatusBars=light
+                    isAppearanceLightNavigationBars=light
+                }
+            }
             PlayerApp(
                 controller = controller,
                 repository = repository

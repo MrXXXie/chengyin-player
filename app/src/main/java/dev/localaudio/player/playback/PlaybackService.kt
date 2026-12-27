@@ -88,6 +88,7 @@ class PlaybackService : MediaSessionService() {
         }
         val p = ExoPlayer.Builder(this, renderers)
             .setAudioAttributes(audioAttributes(), true)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
             .setHandleAudioBecomingNoisy(true)
             .build()
         p.addListener(object : Player.Listener {

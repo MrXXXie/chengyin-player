@@ -29,6 +29,15 @@ data class TrackEnrichment(
     val updatedAt: Long = 0L
 ) {
     val hasLyrics: Boolean get() = lyricsPlain.isNotBlank() || lyricsSynced.isNotBlank()
+    // Legacy entries store one source. Mixed edits retain per-field provenance in the same column.
+    fun origin(field: String): String {
+        if (!source.startsWith("字段|")) return source
+        return source.split('|').firstOrNull { it.startsWith("$field=") }?.substringAfter('=').orEmpty()
+    }
+    fun origins(title: String=origin("标题"), artist:String=origin("歌手"),
+                album:String=origin("专辑"), art:String=origin("封面")) =
+        "字段|标题=$title|歌手=$artist|专辑=$album|封面=$art"
+
     val hasCover: Boolean get() = coverFile.isNotBlank() && File(coverFile).exists()
 }
 
@@ -42,16 +51,21 @@ object EnrichmentStore {
     private val scope = kotlinx.coroutines.CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
     private lateinit var file: File
 
+    private val ready = kotlinx.coroutines.CompletableDeferred<Unit>()
+    suspend fun awaitReady() = ready.await()
+
+    @Synchronized
     fun init(context: Context) {
         if (loaded) return
         loaded = true
         dao = AppDatabase.get(context.applicationContext).trackDao()
         file = File(context.applicationContext.filesDir, "enrichments.json")
         scope.launch {
-            mutex.withLock {
-                val legacy = readLegacy()
-                val stored = runCatching { dao.corrections() }.getOrDefault(emptyList())
-                _items.value = legacy + stored.associateBy { it.trackId }
+            try {
+                _items.value = readLegacy() + dao.corrections().associateBy { it.trackId }
+                ready.complete(Unit)
+            } catch (e: Exception) {
+                ready.completeExceptionally(e)
             }
         }
     }
@@ -103,17 +117,46 @@ object EnrichmentStore {
 
     fun get(trackId: Long): TrackEnrichment? = _items.value[trackId]
 
-    suspend fun saveIfNew(item: TrackEnrichment): Boolean = mutex.withLock {
-        if (item.trackId in _items.value) return@withLock false
-        dao.saveCorrection(item)
-        _items.value = _items.value + (item.trackId to item)
-        true
-    }
-
-    suspend fun put(item: TrackEnrichment) {
-        mutex.withLock {
-            dao.saveCorrection(item)
-            _items.value = _items.value + (item.trackId to item)
+    // A stale dialog or network response must not overwrite a more recent correction.
+    suspend fun save(expected: TrackEnrichment?, item: TrackEnrichment): Boolean {
+        awaitReady()
+        return mutex.withLock {
+            if (get(item.trackId) != expected) return@withLock false
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                dao.saveCorrection(item)
+                _items.value = _items.value + (item.trackId to item)
+            }
+            true
         }
     }
+}
+
+fun TrackEntity.resolved(e: TrackEnrichment?) = if (e == null) this else copy(
+    title = e.title.ifBlank { title }, artist = e.artist.ifBlank { artist }, album = e.album.ifBlank { album })
+
+internal fun supplement(track: TrackEntity, old: TrackEnrichment?, candidate: TrackEnrichment): TrackEnrichment {
+    require(candidate.trackId == track.id && candidate.confidence >= 95)
+    val base = old ?: TrackEnrichment(track.id)
+    val current = track.resolved(old)
+    val manualImage = base.origin("封面").contains("人工") && base.coverFile.isNotBlank()
+    val art = !track.hasEmbeddedArt && (!manualImage || base.coverUrl.isNotBlank() && base.coverUrl == candidate.coverUrl) &&
+        !validCoverFile(base.coverFile) && validCoverFile(candidate.coverFile) &&
+        (base.coverUrl.isBlank() || base.coverUrl == candidate.coverUrl) &&
+        (current.album.isBlank() || MatchRules.artwork(current.album, candidate.album))
+    val lyrics = !base.hasLyrics && track.localLyrics.isBlank() && candidate.hasLyrics
+    return base.copy(
+        artist = if (current.artist.isBlank()) candidate.artist else base.artist,
+        album = if (current.album.isBlank()) candidate.album else base.album,
+        coverFile = if (art) candidate.coverFile else base.coverFile,
+        coverUrl = if (art) candidate.coverUrl else base.coverUrl,
+        lyricsPlain = if (lyrics) candidate.lyricsPlain else base.lyricsPlain,
+        lyricsSynced = if (lyrics) candidate.lyricsSynced else base.lyricsSynced,
+        lyricsSource = if (lyrics) candidate.lyricsSource else base.lyricsSource,
+        source = if (old == null) "自动 · ${candidate.source}" else base.origins(
+            artist=if(current.artist.isBlank()) candidate.source else base.origin("歌手"),
+            album=if(current.album.isBlank()) candidate.source else base.origin("专辑"),
+            art=if(art && !manualImage) candidate.source else base.origin("封面")),
+        confidence = old?.confidence ?: candidate.confidence,
+        updatedAt = candidate.updatedAt
+    )
 }

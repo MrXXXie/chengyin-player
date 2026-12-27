@@ -16,7 +16,7 @@ class LibraryRepository(private val context: Context) {
     private val resolver = context.contentResolver
     val tracks = dao.observeAll().map { list ->
         list.forEach { if (it.location.isNotBlank()) locations[it.id] = Uri.parse(it.location) }
-        list
+        list.map { it.cleanTags() }
     }
     private data class Entry(val uri: Uri, val name: String, val mime: String, val size: Long,
         val folder: String, val id: Long, val duration: Long = 0, val title: String = "",
@@ -37,7 +37,7 @@ class LibraryRepository(private val context: Context) {
         }
         fun take(e: Entry) {
             coroutineContext.ensureActive()
-            if ((skipped + found.size + failed + duplicates) % 12 == 0) progress(status())
+            if (!media && found.size % 12 == 0) progress("读取授权文件 · ${status()}")
             if (e.id in found) { duplicates++; return }
             val mime = ImportPolicy.mime(e.name, e.mime) ?: run { skipped++; return }
             val bytes = if (e.size >= 0 && policy == ImportPolicy()) e.size else {
@@ -61,14 +61,24 @@ class LibraryRepository(private val context: Context) {
                 }
                 return
             }
-            val t = LocalTagReader.read(context, e.uri, e.name, mime)
-            val localAlbum = e.album.takeUnless { it == "<unknown>" }.orEmpty()
-            val duration = if (e.duration > 0) e.duration else runCatching {
-                MediaMetadataRetriever().use {
-                    it.setDataSource(context, e.uri)
-                    it.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+            var t = LocalTagReader.read(context, e.uri, e.name, mime)
+            // Android may copy ALBUMARTIST into ARTIST for a FLAC with no performer tag.
+            val embeddedArtist = t.artist.orEmpty().tagText()
+            val localAlbum = e.album.takeUnless { it == "<unknown>" || it == e.folder.substringAfterLast('/') }.orEmpty()
+            var duration = e.duration
+            if (duration <= 0) duration = t.durationMs
+            if (duration <= 0 || t.artist.isNullOrBlank() || t.album.isNullOrBlank() || t.title.isNullOrBlank()) {
+                runCatching {
+                    MediaMetadataRetriever().use {
+                        it.setDataSource(context, e.uri)
+                        if (duration <= 0) duration = it.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                        fun tag(old: String?, key: Int) = old?.takeIf(String::isNotBlank) ?: it.extractMetadata(key)
+                        t = t.copy(title = tag(t.title, MediaMetadataRetriever.METADATA_KEY_TITLE),
+                            artist = tag(t.artist, MediaMetadataRetriever.METADATA_KEY_ARTIST),
+                            album = tag(t.album, MediaMetadataRetriever.METADATA_KEY_ALBUM))
+                    }
                 }
-            }.getOrNull() ?: 0L
+            }
             val lyric = t.lyrics.ifBlank {
                 e.lrc?.let { uri -> runCatching {
                     resolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
@@ -83,15 +93,17 @@ class LibraryRepository(private val context: Context) {
                     }
                 }.getOrNull() }.orEmpty()
             }
-            fun clean(s: String?) = s?.trim()?.takeUnless { it == "<unknown>" || it == "—" }.orEmpty()
+            fun clean(s: String?) = s.orEmpty().tagText()
+            val performer = MatchRules.performer(embeddedArtist, clean(t.albumArtist),
+                clean(t.artist).ifBlank { clean(e.artist) })
             val title = clean(t.title).ifBlank { clean(e.title) }
             val origin = if (!t.title.isNullOrBlank()) "embedded" else if (title.isNotBlank()) "mediastore" else "filename"
             found[e.id] = TrackEntity(e.id, title.ifBlank { LocalTagReader.cleanFilename(e.name) },
-                clean(t.artist).ifBlank { clean(e.artist) }, clean(t.album).ifBlank { clean(localAlbum) },
+                performer, clean(t.album).ifBlank { clean(localAlbum) },
                 duration, mime, bytes, e.name, clean(t.albumArtist), t.trackNumber, t.discNumber,
                 t.year, t.genre.orEmpty(), t.sampleRate, t.bitDepth, t.channels, t.bitrateKbps,
                 t.codec.ifBlank { mime.substringAfter('/').uppercase() }, origin, origin,
-                e.uri.toString(), e.folder, lyric.take(65536))
+                e.uri.toString(), e.folder, lyric.take(65536), t.hasEmbeddedArt)
         }
         // Some document providers return null from getMediaUri even for indexed audio.
         // Match only an unambiguous physical volume + relative path + exact display name.
@@ -148,7 +160,10 @@ class LibraryRepository(private val context: Context) {
             val collection = MediaStore.Audio.Media.getContentUri(volume)
             val fields = arrayOf("_id","_display_name","mime_type","_size","relative_path","duration","title","artist","album")
             checkNotNull(resolver.query(collection, fields, "is_pending=0 AND is_trashed=0", null, null)).use { c ->
+                val total = c.count
                 while (c.moveToNext()) attempt {
+                    if (c.position % 12 == 0) progress("读取本地标签 ${c.position}/$total · ${status()}")
+
                     val id = c.getLong(0)
                     mediaIds.add(id)
                     if (c.getLong(5) > 0L) timedIds.add(id)
@@ -170,6 +185,8 @@ class LibraryRepository(private val context: Context) {
             }
         }
         coroutineContext.ensureActive()
+        progress("保存曲库 · ${found.size}/${found.size}")
+        val previous = dao.indexedIds().toHashSet()
         val preserve = failed > 0 || found.isEmpty() && policy == ImportPolicy()
         if (preserve) {
             found.values.chunked(128).forEach { dao.upsertAll(it) }
@@ -177,6 +194,12 @@ class LibraryRepository(private val context: Context) {
         else dao.replaceAll(found.values.toList())
         // Compare the committed Room keys, not the number of candidates before deduplication.
         val indexed = dao.indexedIds().toHashSet()
+        val added = found.keys.filter { it !in previous && it in indexed }
+        if (added.isNotEmpty()) {
+            val recent=context.getSharedPreferences("recent",0)
+            val older=recent.getString("added","").orEmpty().split(',').mapNotNull(String::toLongOrNull)
+            recent.edit().putString("added",(added.asReversed()+older).distinct().take(50).joinToString(",")).apply()
+        }
         if (AutoMatch.enabled(context)) withContext(Dispatchers.Main) {
             AutoMatch.start(context,found.values.toList())
         }
@@ -202,4 +225,19 @@ class LibraryRepository(private val context: Context) {
             .digest(key.toByteArray())).long and Long.MAX_VALUE) or (1L shl 62)
         fun trackUri(id: Long): Uri = locations[id] ?: ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,id)
     }
+}
+
+
+private fun String.tagText() = trim { it.isWhitespace() || it == '\u0000' }
+    .takeUnless { it.equals("<unknown>",true) || it == "—" }.orEmpty()
+
+// Older indices may contain an ID3v1 NUL or MediaStore's folder-name fallback.
+private fun TrackEntity.cleanTags(): TrackEntity {
+    val artistText = artist.tagText()
+    val albumText = album.tagText().takeUnless {
+        tagSource != "embedded" && it == folder.substringAfterLast('/')
+    }.orEmpty()
+    val name = title.tagText().ifBlank { LocalTagReader.cleanFilename(displayName) }
+    return if (name==title && artistText==artist && albumText==album) this
+        else copy(title=name, artist=artistText, album=albumText)
 }

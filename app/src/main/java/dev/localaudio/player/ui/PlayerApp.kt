@@ -166,7 +166,7 @@ private enum class MainTab(val label: String) {
 
 private const val UI_PREFS = "ui_prefs"
 private const val KEY_BOTTOM_TABS = "bottom_tabs"
-private val DEFAULT_BOTTOM_TABS = listOf(MainTab.LIBRARY, MainTab.PLAYER, MainTab.OUTPUT)
+private val DEFAULT_BOTTOM_TABS = listOf(MainTab.LIBRARY, MainTab.PLAYER)
 
 private fun loadBottomTabs(context: Context): List<MainTab> {
     val raw = context.getSharedPreferences(UI_PREFS, Context.MODE_PRIVATE)
@@ -266,19 +266,35 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
             mutableStateOf(if (MainTab.LIBRARY in initialTabs) MainTab.LIBRARY else initialTabs.first())
         }
         val tracks by repository.tracks.collectAsStateWithLifecycle(initialValue = emptyList())
+        LaunchedEffect(tracks) { dev.localaudio.player.data.AutoMatch.restore(context, tracks) }
         val outputState by OutputStateStore.state.collectAsStateWithLifecycle()
         val usbState by UsbDirectStore.state.collectAsStateWithLifecycle()
         val snapshot = rememberPlayerSnapshot(controller)
-        val enrichments by EnrichmentStore.items.collectAsStateWithLifecycle(
+        val corrections by EnrichmentStore.items.collectAsStateWithLifecycle(
             initialValue = emptyMap<Long, TrackEnrichment>()
         )
-        val transport = rememberTransport(controller, usbState, enrichments)
+        val enrichments = remember(tracks, corrections) {
+            val byId = tracks.associateBy { it.id }
+            corrections.mapValues { (id, info) ->
+                val local = byId[id]
+                info.copy(title = info.title.ifBlank { local?.title.orEmpty() },
+                    artist = info.artist.ifBlank { local?.artist.orEmpty() },
+                    album = info.album.ifBlank { local?.album.orEmpty() })
+            }
+        }
+        val transport = rememberTransport(controller, usbState, enrichments, tracks)
         val systemTrackId = snapshot.mediaId.toLongOrNull() ?: -1L
         val uacTrackId = if (usbState.enabled) usbState.trackId else -1L
-        val systemEnrichment = enrichments[systemTrackId]
-        val uacEnrichment = enrichments[uacTrackId]
         val uacTrack = tracks.firstOrNull { it.id == uacTrackId }
         val systemTrack = tracks.firstOrNull { it.id == systemTrackId }
+        fun playbackInfo(t: TrackEntity?, id: Long): TrackEnrichment? {
+            val info = enrichments[id]
+            if (t == null || t.albumArtist.isBlank() || info?.artist.orEmpty().ifBlank { t.artist }.isNotBlank()) return info
+            return (info ?: TrackEnrichment(id, title=t.title, album=t.album))
+                .copy(artist=dev.localaudio.player.data.MatchRules.artistLabel("", t.albumArtist))
+        }
+        val systemEnrichment = playbackInfo(systemTrack, systemTrackId)
+        val uacEnrichment = playbackInfo(uacTrack, uacTrackId)
         val useUacTrack = usbState.enabled
         val activeId = if (usbState.enabled) usbState.trackId else systemTrackId
         val history = rememberPrefs("recent")
@@ -326,7 +342,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
         var matching by remember { mutableStateOf<TrackEntity?>(null) }
         val enrichTrack: (TrackEntity) -> Unit = { matching = it }
         if (showAuto) AutoMatchDialog(tracks, { matching=it }, {showAuto=false})
-        matching?.let { MetadataDialog(it) { matching = null } }
+        matching?.let { selected -> MetadataDialog(tracks.firstOrNull { it.id == selected.id } ?: selected) { matching = null } }
 
         LaunchedEffect(usbState.message, usbState.isError) {
             if (usbState.isError && usbState.message.isNotBlank()) {
@@ -366,8 +382,8 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                         .background(
                             Brush.verticalGradient(
                                 listOf(
-                                    accent.copy(alpha = if(look.style==2) .65f else .22f),
-                                    Color(0xFF11141A),
+                                    accent.copy(alpha = if(look.light) .1f else if(look.style==2) .65f else .22f),
+                                    Surface1,
                                     Obsidian
                                 )
                             )
@@ -380,7 +396,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                Obsidian.copy(alpha = if(wall) .62f else .34f),
+                                Obsidian.copy(alpha = if(look.light) .84f else if(wall) .62f else .34f),
                                 Obsidian.copy(alpha = 0.80f),
                                 Obsidian
                             )
@@ -400,8 +416,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                             AppTopBar(
                                 accent = accent,
                                 usbActive = uacActive,
-                                onSettings = { appearance = true },
-                                onEq = { showEq = true }
+                                onSettings = { appearance = true }
                             )
                         }
                     },
@@ -476,6 +491,33 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                     tracks = tracks,
                                     enrichments = enrichments,
                                     onMatch = enrichTrack,
+                                    onOnline = { showAuto=true },
+                                    onNext = { song ->
+                                        val i = transport.rows.indexOfFirst { it.id==song.id.toString() }
+                                        val now = transport.index
+                                        val message = when {
+                                            !usbState.enabled && song.looksLikeDsd() -> "DSD 需要 USB 直连"
+                                            i>=0 && i==now -> "正在播放此曲"
+                                            usbState.enabled -> {
+                                                if (transport.mode==dev.localaudio.player.playback.PlayMode.ONE)
+                                                    transport.change(dev.localaudio.player.playback.PlayMode.ORDER)
+                                                UsbDirectPlayer.playNext(song)
+                                                "已安排下一首"
+                                            }
+                                            controller==null -> "播放服务未连接"
+                                            else -> {
+                                                if (transport.mode==dev.localaudio.player.playback.PlayMode.SHUFFLE ||
+                                                    transport.mode==dev.localaudio.player.playback.PlayMode.ONE)
+                                                    transport.change(dev.localaudio.player.playback.PlayMode.ORDER)
+                                                val to=(now+1).coerceIn(0,transport.rows.size)
+                                                if(i>=0) controller.moveMediaItem(i,if(i<now) now else to)
+                                                else controller.addMediaItems(to,mediaItems(listOf(song)))
+                                                if(controller.playbackState==androidx.media3.common.Player.STATE_IDLE) controller.prepare()
+                                                "已安排下一首 · 顺序优先"
+                                            }
+                                        }
+                                        scope.launch { snackbar.showSnackbar(message) }
+                                    },
                                     onAppend = { batch ->
                                         val queued = transport.rows.mapTo(hashSetOf()) { it.id }
                                         val fresh = batch.filterNot { it.id.toString() in queued }
@@ -536,6 +578,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                             transport = transport, coverModifier = fullCover,
                                             controller = controller,
                                             snapshot = snapshot,
+                                            sourceRate = systemTrack?.sampleRate ?: 0,
                                             outputState = outputState,
                                             accent = accent,
                                             onBack = { tab = MainTab.LIBRARY },
@@ -658,7 +701,6 @@ private fun AppTopBar(
     accent: Color,
     usbActive: Boolean,
     onSettings: () -> Unit,
-    onEq: () -> Unit
 ) {
     Row(
         modifier = Modifier
@@ -716,13 +758,6 @@ private fun AppTopBar(
                 Text("UAC", style = MaterialTheme.typography.labelSmall, color = Teal, fontWeight = FontWeight.Bold)
             }
             Spacer(Modifier.width(4.dp))
-        }
-        IconButton(onClick = onEq) {
-            Icon(
-                imageVector = Icons.Rounded.Tune,
-                contentDescription = "调音台 / 耳机库",
-                tint = Amber
-            )
         }
         IconButton(onClick = onSettings) {
             Icon(
@@ -849,9 +884,9 @@ private fun NowPlayingBar(
                             PlayingBars(color = accent, modifier = Modifier.padding(end = 6.dp))
                         }
                         Text(
-                            text = "$statusLabel · $artist",
+                            text = "$artist · $statusLabel",
                             style = MaterialTheme.typography.bodySmall,
-                            color = accent,
+                            color = TextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -891,7 +926,7 @@ private fun AppBottomBar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Color(0xFF0F1114).copy(alpha = 0.95f))
+            .background(Surface1.copy(alpha = 0.95f))
     ) {
         HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 0.5.dp)
         Row(
@@ -955,7 +990,7 @@ internal fun TrackRow(
         else -> ""
     }
     val title = prefix + cleanText(enrichment?.title ?: track.title, LocalTagReader.cleanFilename(track.displayName))
-    val artist = cleanText(enrichment?.artist ?: track.artist, "未知艺术家")
+    val artist = cleanText(dev.localaudio.player.data.MatchRules.artistLabel(enrichment?.artist ?: track.artist, track.albumArtist), "未知艺术家")
     val album = cleanText(enrichment?.album ?: track.album, "")
     val coverFile = enrichment?.coverFile?.takeIf { it.isNotBlank() }
     Row(
@@ -1054,6 +1089,7 @@ private fun PlayerScreen(
     coverModifier: Modifier,
     controller: MediaController?,
     snapshot: PlayerSnapshot,
+    sourceRate: Int,
     outputState: OutputState,
     accent: Color,
     onBack: () -> Unit,
@@ -1144,13 +1180,13 @@ private fun PlayerScreen(
                     .padding(start = 12.dp)
             ) {
                 Text(
-                    "NOW PLAYING",
+                    "正在播放", maxLines=1, overflow=TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.6.sp),
                     color = Amber,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = displayAlbum,
+                    text = if (sourceRate>0) (sourceRate / 1000.0).toString().removeSuffix(".0") + " kHz" else "本地音频",
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary,
                     maxLines = 1,
@@ -1171,7 +1207,7 @@ private fun PlayerScreen(
         PlayerCover(snapshot.mediaId.toLongOrNull() ?: -1L, snapshot.uri, coverFile, coverSize, artScale, accent,
             coverModifier, transport, onBack, onShowLyrics)
         Spacer(Modifier.height(14.dp))
-        TrackHeading(displayTitle, displayArtist)
+        TrackHeading(displayTitle, listOf(displayArtist,displayAlbum).joinToString(" · "))
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             if (snapshot.hasItem) InfoPill(formatLabel(snapshot.mimeType),Amber)
@@ -1341,10 +1377,11 @@ private fun UsbDirectPlayerScreen(
         label = "uacDotAlpha"
     )
     val artworkUri = if (state.trackId >= 0) LibraryRepository.trackUri(state.trackId) else null
-    val bpVerified = state.bitPerfect.startsWith("Verified")
+    val bpVerified = !state.isError && state.bitPerfect.startsWith("Verified")
     val bpText = when {
         state.bitPerfect.isBlank() -> "流状态待回读"
         bpVerified -> "流状态 Verified"
+        "FEEDBACK_UNLOCKED" in state.bitPerfect -> "反馈未锁定"
         else -> "流状态 未验证"
     }
 
@@ -1385,13 +1422,13 @@ private fun UsbDirectPlayerScreen(
                     .padding(start = 12.dp)
             ) {
                 Text(
-                    "USB DAC 直连",
-                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.6.sp),
+                    "USB 直连", maxLines=1, overflow=TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelSmall,
                     color = Teal,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    "绕过系统混音 · 原采样率与位深直通",
+                    state.dacName.ifBlank { "外置 DAC" } + if (state.dsp) " · DSP 处理" else " · 绕过系统混音",
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary,
                     maxLines = 1,
@@ -1449,12 +1486,15 @@ private fun UsbDirectPlayerScreen(
                 InfoPill(formatLabel(state.mimeType), formatColor(state.mimeType))
             }
             val statusText = when {
+                state.isError && "CLOCK_UNVERIFIED" in state.message -> "时钟未验证 · 已拒播"
+                state.isError && "UNSUPPORTED" in state.message -> "设备不支持 · 已拒播"
+                state.isError -> "直连失败 · 查看下方详情"
                 state.sourceInfo.isBlank() -> if (state.active) "正在协商" else "等待播放"
                 state.dsd && bpVerified -> "DSD DoP · Verified"
                 state.dsd -> "DSD DoP"
                 state.trackId < 0 -> bpText
-                state.dsp && bpVerified -> "DSP · ${state.dspLabel} · Verified"
-                state.dsp -> "DSP · ${state.dspLabel}"
+                state.dsp && bpVerified -> "DSP · 非源码位精确"
+                state.dsp -> "DSP · 非源码位精确"
                 state.lossless && bpVerified -> "无损 · Verified"
                 state.lossless -> "位深保持 · $bpText"
                 else -> "PCM 转换 · $bpText"
@@ -1709,7 +1749,7 @@ private fun SpectrumPanel(active: Boolean, dsp: Boolean, modifier: Modifier = Mo
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xF0101216))
+            .background(Surface1)
             .border(1.dp, Stroke, RoundedCornerShape(14.dp))
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {

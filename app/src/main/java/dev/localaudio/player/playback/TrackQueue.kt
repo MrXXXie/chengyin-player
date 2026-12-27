@@ -60,6 +60,15 @@ data class TrackQueue<T>(
                 (upcoming + (if (selected == null) fresh.drop(1) else fresh)).shuffled() else upcoming)
     }
 
+    fun nextUp(item: T): TrackQueue<T> {
+        val now = selected ?: return this
+        if (item !in items || item == now) return this
+        val rest = items.toMutableList().apply { remove(item) }
+        rest.add(rest.indexOf(now)+1,item)
+        return copy(items=rest, upcoming=if(mode==PlayMode.SHUFFLE) listOf(item)+(upcoming-item) else upcoming,
+            mode=if(mode==PlayMode.ONE) PlayMode.ORDER else mode)
+    }
+
     fun move(from: Int, to: Int): TrackQueue<T> {
         if (from !in items.indices || to !in items.indices) return this
         return copy(items = items.toMutableList().apply { add(to, removeAt(from)) })

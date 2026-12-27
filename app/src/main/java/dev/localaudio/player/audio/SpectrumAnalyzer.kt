@@ -25,30 +25,57 @@ object SpectrumStore {
         Thread(it, "Spectrum").apply { isDaemon=true; priority=Thread.MIN_PRIORITY }
     }
 
-    /** One read-only, pre-DSP PCM snapshot in flight. Never queue work behind a slow FFT. */
-    class Meter(rate:Int): Runnable {
+    /** Single producer, bounded snapshots. Dispatch only when the DAC consumes the frame. */
+    class Meter(private val rate:Int): Runnable {
+        private class Block {
+            val data = FloatArray(2048)
+            var center = 0L
+            var count = 0
+        }
+        private val ring = Array(64) { Block() }
+        private var head = 0
+        private var count = 0
+        private var last = -rate.toLong()
         private val busy = java.util.concurrent.atomic.AtomicBoolean()
         private val analyzer = SpectrumAnalyzer(rate)
         private val data = FloatArray(2048)
-        private var last = 0L
         private var frames = 0
         private var epoch = 0L
 
-        fun begin(n:Int): Boolean {
+        fun begin(n:Int, start:Long): Boolean {
             if (_bands.subscriptionCount.value==0 && _levels.subscriptionCount.value==0) return false
-            val now = System.nanoTime()
-            if (now-last<45000000L || !busy.compareAndSet(false,true)) return false
-            epoch=generation.get()
-            frames=n
-            last=now
+            if (start-last < rate/40) return false
+            last=start
+            ring[head].center=start+n/2
+            ring[head].count=n
             return true
         }
 
         fun write(i:Int,l:Float,r:Float) {
-            data[2*i]=l
-            data[2*i+1]=r
+            ring[head].data[2*i]=l
+            ring[head].data[2*i+1]=r
         }
-        fun submit() { executor.execute(this) }
+
+        fun submit() {
+            head=(head+1)%ring.size
+            count=min(count+1,ring.size)
+        }
+
+        fun advance(played:Long) {
+            var due: Block? = null
+            while (count>0) {
+                val block=ring[(head+ring.size-count)%ring.size]
+                if (block.center>played) break
+                due=block
+                count--
+            }
+            if (due==null || played-due.center>rate/10 || !busy.compareAndSet(false,true)) return
+            epoch=generation.get()
+            frames=due.count
+            due.data.copyInto(data,endIndex=frames*2)
+            executor.execute(this)
+        }
+
         override fun run() {
             try {
                 var peak=0f

@@ -16,6 +16,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.TrendingFlat
 import dev.localaudio.player.data.TrackEnrichment
+import dev.localaudio.player.data.TrackEntity
+import dev.localaudio.player.data.resolved
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -36,18 +38,19 @@ import dev.localaudio.player.audio.UsbDirectState
 import dev.localaudio.player.playback.PlayMode
 import dev.localaudio.player.ui.theme.*
 
-internal data class QueueRow(val id: String, val title: String, val artist: String)
+internal data class QueueRow(val id: String, val title: String, val artist: String,
+    val album:String="", val duration:Long=0, val cover:String?=null)
 
 internal class Transport(
     val rows: List<QueueRow>, val index: Int, val mode: PlayMode,
     val playing: Boolean, val previous: (() -> Unit)?, val next: (() -> Unit)?,
     val toggle: () -> Unit, val change: (PlayMode) -> Unit, val show: () -> Unit,
-    val select: (Int) -> Unit, val remove: (Int) -> Unit, val move: (Int, Int) -> Unit
+    val select: (Int) -> Unit, val remove: (Int) -> (() -> Boolean)?, val move: (Int, Int) -> Unit
 )
 
 @Composable
 internal fun rememberTransport(
-    controller: MediaController?, usb: UsbDirectState, metadata: Map<Long, TrackEnrichment>
+    controller: MediaController?, usb: UsbDirectState, metadata: Map<Long, TrackEnrichment>, tracks: List<dev.localaudio.player.data.TrackEntity>
 ): Transport {
     val context = LocalContext.current.applicationContext
     val prefs = remember { context.getSharedPreferences("transport", Context.MODE_PRIVATE) }
@@ -105,11 +108,16 @@ internal fun rememberTransport(
     val rawRows = if (direct) remember(queue.items) {
         queue.items.map { QueueRow(it.id.toString(), it.title, it.artist) }
     } else system
-    val rows = remember(rawRows, metadata) {
+    val library = remember(tracks) { tracks.associateBy { it.id } }
+    val rows = remember(rawRows, metadata, library) {
         rawRows.map { row ->
-            val info = row.id.toLongOrNull()?.let { metadata[it] }
-            if (info == null) row else row.copy(
-                title = info.title.ifBlank { row.title }, artist = info.artist.ifBlank { row.artist })
+            val id = row.id.toLongOrNull()
+            val info = metadata[id]
+            val local = library[id]
+            row.copy(title=info?.title ?: local?.title ?: row.title,
+                artist=dev.localaudio.player.data.MatchRules.artistLabel(info?.artist ?: local?.artist ?: row.artist, local?.albumArtist.orEmpty()),
+                album=info?.album ?: local?.album.orEmpty(),
+                duration=local?.durationMs ?: 0L,cover=info?.coverFile)
         }
     }
     val index = if (direct) remember(queue) { queue.items.indexOf(queue.selected) }
@@ -128,6 +136,37 @@ internal fun rememberTransport(
             else if (forward) c.seekToNextMediaItem() else c.seekToPreviousMediaItem()
         }
     }
+    // Restore only the removed row. Never roll back playback, position or subsequent edits.
+    fun removeRow(i: Int): (() -> Boolean)? {
+        if (direct) {
+            val item = UsbDirectPlayer.queue.value.items.getOrNull(i) ?: return null
+            if (item.id.toString() != rows.getOrNull(i)?.id) return null
+            UsbDirectPlayer.remove(context, i)
+            return {
+                val before = UsbDirectPlayer.queue.value.items
+                if (before.any { it.id == item.id }) false else {
+                    UsbDirectPlayer.append(listOf(item))
+                    UsbDirectPlayer.move(before.size, i.coerceAtMost(before.size))
+                    true
+                }
+            }
+        }
+        val player = c ?: return null
+        if (i !in 0 until player.mediaItemCount) return null
+        val item = player.getMediaItemAt(i)
+        if (item.mediaId != rows.getOrNull(i)?.id) return null
+        player.removeMediaItem(i)
+        return {
+            if (!player.isConnected || (0 until player.mediaItemCount).any { player.getMediaItemAt(it).mediaId == item.mediaId }) false
+            else {
+                val empty = player.mediaItemCount == 0
+                if (empty) player.pause()
+                player.addMediaItem(i.coerceAtMost(player.mediaItemCount), item)
+                if (empty) player.prepare()
+                true
+            }
+        }
+    }
     val transport = Transport(rows, index, mode,
         if (direct) usb.active && !usb.paused else c?.playWhenReady == true && c.playbackState != Player.STATE_ENDED,
         skip(false), skip(true),
@@ -143,10 +182,30 @@ internal fun rememberTransport(
             if (direct) UsbDirectPlayer.select(context, i)
             else { c?.seekToDefaultPosition(i); c?.play() }
         },
-        remove = { i -> if (direct) UsbDirectPlayer.remove(context, i) else c?.removeMediaItem(i) },
+        remove = ::removeRow,
         move = { a, b -> if (direct) UsbDirectPlayer.move(a, b) else c?.moveMediaItem(a, b) }
     )
-    if (visible) QueueSheet(transport) { visible = false }
+    if (visible) {
+        val available = remember(rows,library,metadata) {
+            rows.mapNotNull { row -> row.id.toLongOrNull()?.let { library[it]?.resolved(metadata[it]) } }
+        }
+        fun reorder(ids: List<Long>): Boolean {
+            if (direct) return UsbDirectPlayer.reorder(ids)
+            val player = c ?: return false
+            if (!player.isConnected || player.mediaItemCount != ids.size) return false
+            val old = MutableList(ids.size) { player.getMediaItemAt(it).mediaId.toLongOrNull() }
+            if (old.toSet() != ids.toSet() || ids.distinct().size != ids.size) return false
+            ids.forEachIndexed { to, id ->
+                val from = old.indexOf(id)
+                if (from != to) {
+                    player.moveMediaItem(from,to)
+                    old.add(to,old.removeAt(from))
+                }
+            }
+            return true
+        }
+        QueueSheet(transport,available,::reorder) { visible = false }
+    }
     return transport
 }
 
@@ -200,20 +259,77 @@ internal fun TransportBar(t: Transport, compact: Boolean = false) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun QueueSheet(t: Transport, dismiss: () -> Unit) {
+private fun QueueSheet(t: Transport, tracks:List<TrackEntity>, reorder:(List<Long>)->Boolean, dismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     val state = rememberLazyListState(initialFirstVisibleItemIndex = t.index.coerceAtLeast(0))
     val latest by rememberUpdatedState(t)
     ModalBottomSheet(onDismissRequest = dismiss, containerColor = Surface1,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("播放队列 · " + t.rows.size, Modifier.weight(1f), color = TextPrimary,
-                style = MaterialTheme.typography.titleLarge)
-            TextButton({scope.launch { state.animateScrollToItem(t.index) }},enabled=t.index in t.rows.indices) {
-                Text("定位当前")
+        var undo by remember { mutableStateOf<(() -> Boolean)?>(null) }
+        var undoText by remember { mutableStateOf("") }
+        var sorting by remember { mutableStateOf(false) }
+        var saving by remember { mutableStateOf(false) }
+        val playlists=rememberPrefs("playlists")
+        val ids = remember(t.rows) { t.rows.mapNotNull { it.id.toLongOrNull() } }
+        if (saving) {
+            var name by remember { mutableStateOf("") }
+            val key=name.trim()
+            val exists=key=="收藏" || playlists.contains(key)
+            AlertDialog(onDismissRequest={saving=false},title={Text("将队列保存为歌单")},text={
+                Column {
+                    Text("保存当前显示顺序，重启后可从歌单播放。")
+                    OutlinedTextField(name,{name=it.take(48)},singleLine=true,label={Text("歌单名称")},isError=exists)
+                    if (exists) Text("名称已使用",color=Danger)
+                }
+            },confirmButton={
+                TextButton({
+                    if (!playlists.contains(key)) {
+                        playlists.edit().putString(key,ids.distinct().joinToString(",")).apply()
+                        saving=false
+                    }
+                },enabled=key.isNotEmpty() && !exists && ids.isNotEmpty()) { Text("保存") }
+            },dismissButton={TextButton({saving=false}) { Text("取消") }})
+        }
+        if (sorting) ReorderDialog("队列",ids,tracks,{sorting=false}) { next ->
+            if (next != ids && reorder(next)) {
+                undoText="已按指定顺序排列"
+                undo={ reorder(ids) }
             }
         }
-        Text(if (t.rows.isEmpty()) "从曲库选择歌曲开始播放" else "拖动左侧手柄排序 · 移出队列不会删除文件",
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("队列 · " + t.rows.size, Modifier.weight(1f), color = TextPrimary,
+                style = MaterialTheme.typography.titleMedium)
+            IconButton({saving=true},enabled=ids.isNotEmpty() && ids.size==t.rows.size) {
+                Icon(Icons.Rounded.PlaylistAdd,"将队列保存为歌单",tint=TextPrimary)
+            }
+            IconButton({sorting=true},enabled=ids.size>1 && ids.size==t.rows.size && tracks.size==ids.size) {
+                Icon(Icons.Rounded.Sort,"排列队列",tint=TextPrimary)
+            }
+            IconButton({scope.launch { state.animateScrollToItem(t.index) }},enabled=t.index in t.rows.indices) {
+                Icon(Icons.Rounded.MyLocation,"定位当前",tint=Amber)
+            }
+        }
+
+        fun rememberMove(id: String, origin: Int) {
+            undoText="已调整队列顺序"
+            undo={
+                val now=latest.rows.indexOfFirst { it.id == id }
+                if (now < 0 || origin !in latest.rows.indices) false else {
+                    latest.move(now,origin)
+                    true
+                }
+            }
+        }
+        val toastContext = LocalContext.current
+        val restore = undo
+        if (restore != null) Row(Modifier.fillMaxWidth().padding(horizontal=20.dp),
+            verticalAlignment=Alignment.CenterVertically) {
+            Text(undoText,Modifier.weight(1f),color=TextSecondary)
+            TextButton({
+                if (!restore()) android.widget.Toast.makeText(toastContext,"队列已变化，无法撤销",android.widget.Toast.LENGTH_SHORT).show()
+                undo=null
+            }) { Text("撤销") }
+        } else Text(if (t.rows.isEmpty()) "从曲库选择歌曲开始播放" else "拖动左侧手柄排序 · 移出队列不会删除文件",
             Modifier.padding(horizontal = 20.dp, vertical = 10.dp), color = TextSecondary,
             style = MaterialTheme.typography.bodySmall)
         LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(.68f), state = state) {
@@ -225,8 +341,8 @@ private fun QueueSheet(t: Transport, dismiss: () -> Unit) {
                     Icon(Icons.Rounded.DragHandle, "拖动排序", Modifier.size(48.dp)
                         .semantics {
                             customActions = listOf(
-                                CustomAccessibilityAction("上移") { if (i > 0) t.move(i, i-1); i > 0 },
-                                CustomAccessibilityAction("下移") { if (i < t.rows.lastIndex) t.move(i, i+1); i < t.rows.lastIndex }
+                                CustomAccessibilityAction("上移") { if (i > 0) { rememberMove(row.id,i); t.move(i, i-1) }; i > 0 },
+                                CustomAccessibilityAction("下移") { if (i < t.rows.lastIndex) { rememberMove(row.id,i); t.move(i, i+1) }; i < t.rows.lastIndex }
                             )
                         }
                         .pointerInput(row.id) {
@@ -243,20 +359,26 @@ private fun QueueSheet(t: Transport, dismiss: () -> Unit) {
                                 val to = (origin + (distance / step).roundToInt())
                                     .coerceIn(0, latest.rows.lastIndex.coerceAtLeast(0))
                                 if (from >= 0 && to != from && to in latest.rows.indices) {
+                                    rememberMove(row.id, origin)
                                     latest.move(from, to)
                                     if (to == state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ||
                                         to == state.firstVisibleItemIndex) state.dispatchRawDelta(step * (to - from))
                                 }
                             }
                         }.padding(13.dp), tint = TextTertiary)
+                    row.id.toLongOrNull()?.let { id ->
+                        TrackArtwork(id,dev.localaudio.player.data.LibraryRepository.trackUri(id),44.dp,coverFile=row.cover)
+                        Spacer(Modifier.width(10.dp))
+                    }
                     Column(Modifier.weight(1f).fillMaxHeight().clickable { t.select(i); dismiss() },
                         verticalArrangement = Arrangement.Center) {
                         Text(row.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             color = if (active) Amber else TextPrimary)
-                        Text((if (active) "当前 · " else "") + row.artist, maxLines = 1,
+                        Text((if (active) "当前 · " else "") + listOf(row.artist.ifBlank { "未知歌手" },row.album).filter { it.isNotBlank() }.joinToString(" · "), maxLines = 1,
                             overflow = TextOverflow.Ellipsis, color = TextSecondary, style = MaterialTheme.typography.bodySmall)
                     }
-                    IconButton(onClick = { t.remove(i) }) {
+                    if (row.duration>0) Text(formatMs(row.duration),color=TextSecondary,style=TimeStyle)
+                    IconButton(onClick = { undoText="已移出队列，原文件保留"; undo=t.remove(i) }) {
                         Icon(Icons.Rounded.Close, "移出队列", tint = TextSecondary)
                     }
                 }

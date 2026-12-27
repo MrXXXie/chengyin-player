@@ -23,15 +23,16 @@ import java.io.File
 
 internal val LocalLook = staticCompositionLocalOf { 0 }
 
-internal data class Look(val style:Int=0,val photo:String="",val scope:Int=2,val fit:Boolean=false,val opacity:Float=.55f) {
+internal data class Look(val style:Int=0,val photo:String="",val scope:Int=2,val fit:Boolean=false,val opacity:Float=.55f,val light:Boolean=false) {
     fun save(context:Context) {
-        context.getSharedPreferences("appearance",0).edit().putInt("style",style).putString("photo",photo)
+        lightPalette.value=light
+        context.getSharedPreferences("appearance",0).edit().putBoolean("light",light).putInt("style",style).putString("photo",photo)
             .putInt("scope",scope).putBoolean("fit",fit).putFloat("opacity",opacity).apply()
     }
     companion object {
         fun load(context:Context) = context.getSharedPreferences("appearance",0).let {
             Look(it.getInt("style",0),it.getString("photo","").orEmpty(),it.getInt("scope",2),
-                it.getBoolean("fit",false),it.getFloat("opacity",.55f))
+                it.getBoolean("fit",false),it.getFloat("opacity",.55f),it.getBoolean("light",false))
         }
     }
 }
@@ -94,6 +95,10 @@ internal fun AppearanceDialog(sleep:()->Unit,eq:()->Unit,output:()->Unit,imports
                 listOf("曜石黄铜","纯净极简","沉浸氛围").forEachIndexed { i,label ->
                     TextButton({draft=draft.copy(style=i)}){Text(label,color=if(i==draft.style)Amber else TextSecondary)}
                 }
+            }
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Text("浅色主题",Modifier.weight(1f))
+                Switch(draft.light,{draft=draft.copy(light=it)})
             }
             TextButton({picker.launch(arrayOf("image/*"))}) {Text("选择本地壁纸")}
             if(error.isNotBlank())Text(error)

@@ -518,6 +518,16 @@ fun OutputScreen(
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
                 ) { Text("授权 USB DAC") }
             }
+            androidx.compose.material3.TextButton(onClick = {
+                runCatching {
+                    context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.fromParts("package", context.packageName, null)))
+                }.onFailure { usbMsg="请在系统应用设置中查看后台耗电管理" }
+            }) { Text("熄屏中断？检查系统后台耗电管理") }
+            if (Build.MANUFACTURER.equals("OPPO",true)) {
+                Text("若直连播放在熄屏后暂停，可在应用详情的耗电管理中选择「完全允许后台行为」。这会增加耗电。",
+                    style=MaterialTheme.typography.bodySmall,color=TextSecondary)
+            }
         }
         if (usbMsg.isNotBlank()) {
             Text(

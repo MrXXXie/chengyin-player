@@ -144,6 +144,20 @@ object UsbDirectPlayer {
         playlist.value = after
     }
 
+    fun playNext(track: TrackEntity) {
+        append(listOf(track))
+        val q = queue.value
+        val index = q.items.indexOfFirst { it.id == track.id }
+        if (index >= 0) playlist.value = q.nextUp(q.items[index])
+    }
+
+    fun reorder(ids: List<Long>): Boolean {
+        val before = queue.value
+        val items = before.items.associateBy { it.id }
+        if (ids.size != before.items.size || ids.toSet() != items.keys) return false
+        return playlist.compareAndSet(before, before.copy(items=ids.map(items::getValue)))
+    }
+
     fun move(from: Int, to: Int) { playlist.value = queue.value.move(from, to) }
 
     fun remove(context: Context, index: Int) {
@@ -211,7 +225,13 @@ object UsbDirectPlayer {
                 dacName = dac.productName
             )
         }
-        playback.start()
+        try {
+            dev.localaudio.player.playback.DirectService.start(app)
+            playback.start()
+        } catch (e: Exception) {
+            current = null
+            UsbDirectStore.update { it.copy(active=false,isError=true,message="无法启动后台播放，请回到应用重试") }
+        }
     }
 
     private class Playback(
@@ -523,19 +543,19 @@ object UsbDirectPlayer {
                         Log.i(
                             TAG,
                             "DoP progress t=${now - t0}ms startFrame=$startFrame written=$totalBytesWritten(dsdBytes) " +
-                                "playedByteFrames=${dop.playedFrames} writable=${dop.writableBytes} bp=${dop.bitPerfect.value}"
+                                "playedByteFrames=${dop.playedFrames} writable=${dop.writableBytes} bp=${dop.bitPerfect.value}" + feedback(stream)
                         )
                     }
                 }
                 if (running) {
                     crcHex = "%08X".format(crc.value)
-                    Log.i(TAG, "DoP EOF at t=${System.currentTimeMillis() - t0}ms startFrame=$startFrame written=$totalBytesWritten dsdBytes, draining")
+                    Log.i(TAG, "DoP EOF at t=${System.currentTimeMillis() - t0}ms startFrame=$startFrame written=$totalBytesWritten dsdBytes crc=$crcHex, draining")
                     dop.drain()
                     if (!awaitDrain(dop, 4000L)) return false
                     publish(force = true)
                     if (running) {
                         crcHex = "%08X".format(crc.value)
-                        Log.i(TAG, "DoP done at t=${System.currentTimeMillis() - t0}ms drained=${dop.isDrained} bp=${dop.bitPerfect.value}")
+                        Log.i(TAG, "DoP done at t=${System.currentTimeMillis() - t0}ms drained=${dop.isDrained} bp=${dop.bitPerfect.value}" + feedback(stream))
                         update { it.copy(message = "播放完成", isError = false) }
                         return true
                     }
@@ -547,7 +567,15 @@ object UsbDirectPlayer {
         }
 
 
-        private fun awaitDrain(stream: PcmOutput, timeoutMs: Long): Boolean {
+        private fun feedback(stream: dev.usbdac.DacStream): String = runCatching {
+            with(stream.stats()) {
+                " locked=$feedbackLocked active=$feedbackActive stale=$feedbackStale reports=$feedbackReports" +
+                    " ageMs=$feedbackAgeMs rateHz=$feedbackRateHz rejected=$feedbackRejected empty=$feedbackEmpty" +
+                    " timeouts=$feedbackTimeouts errors=$feedbackErrors bufferMs=$bufferMs underruns=$underruns lost=$lostFrames"
+            }
+        }.getOrDefault(" stats=unavailable")
+
+        private fun awaitDrain(stream: PcmOutput, timeoutMs: Long, meter: SpectrumStore.Meter? = null): Boolean {
             var deadline = android.os.SystemClock.elapsedRealtime() + timeoutMs
             while (running && pendingSeekFrame < 0) {
                 if (paused) {
@@ -555,6 +583,7 @@ object UsbDirectPlayer {
                     deadline = android.os.SystemClock.elapsedRealtime() + timeoutMs
                     continue
                 }
+                meter?.advance(stream.playedFrames)
                 if (stream.isDrained) return true
                 check(android.os.SystemClock.elapsedRealtime() < deadline) { "DAC 排空超时，已停止自动切歌" }
                 Thread.sleep(20)
@@ -581,7 +610,13 @@ object UsbDirectPlayer {
                 ended = false
                 if (!stopRequested) {
                     val msg = if (t is DacException) {
-                        "DAC 错误 ${t.code}: ${t.message}"
+                        Log.w(TAG, "DAC rejected playback code=${t.code}")
+                        val reason = when (t.code.toString()) {
+                            "CLOCK_UNVERIFIED" -> "无法回读设备时钟，已拒绝播放"
+                            "UNSUPPORTED" -> "设备不支持所请求的输出规格，已拒绝播放"
+                            else -> "DAC 错误"
+                        }
+                        "$reason · ${t.code} · ${t.message}"
                     } else {
                         "${t.javaClass.simpleName}: ${t.message}"
                     }
@@ -756,7 +791,7 @@ object UsbDirectPlayer {
                     }
                     val frames = n / srcFrameBytes
                     if (frames <= 0) continue
-                    if (meter.begin(frames)) {
+                    if (meter.begin(frames, totalBytesWritten / wireFrameBytes)) {
                         for (f in 0 until frames) {
                             val offset = f * srcFrameBytes
                             val left = readSampleFloat(raw, offset, src)
@@ -797,6 +832,7 @@ object UsbDirectPlayer {
                         if (pendingSeekFrame >= 0) return false
                         val before = outBuf.position()
                         val accepted = stream.write(outBuf)
+                        if (!paused) meter.advance(stream.playedFrames)
                         if (accepted == 0) {
                             Thread.sleep(2)
                         } else {
@@ -826,20 +862,20 @@ object UsbDirectPlayer {
                         Log.i(
                             TAG,
                             "progress t=${now - t0}ms startFrame=$startFrame written=$totalBytesWritten playedFrames=${stream.playedFrames} " +
-                                "writable=${stream.writableBytes} bp=${stream.bitPerfect.value}" +
+                                "writable=${stream.writableBytes} bp=${stream.bitPerfect.value}" + feedback(stream) +
                                 (if (useDsp) " dsp=${dspLabel} clipped=${dsp?.peakClipped}" else "")
                         )
                     }
                 }
                 if (running) {
                     crcHex = "%08X".format(crc.value)
-                    Log.i(TAG, "EOF at t=${System.currentTimeMillis() - t0}ms startFrame=$startFrame written=$totalBytesWritten, draining")
+                    Log.i(TAG, "EOF at t=${System.currentTimeMillis() - t0}ms startFrame=$startFrame written=$totalBytesWritten crc=$crcHex, draining")
                     stream.drain()
-                    if (!awaitDrain(stream, 3000L)) return false
+                    if (!awaitDrain(stream, 3000L, meter)) return false
                     publish(force = true)
                     if (running) {
                         crcHex = "%08X".format(crc.value)
-                        Log.i(TAG, "done at t=${System.currentTimeMillis() - t0}ms drained=${stream.isDrained} bp=${stream.bitPerfect.value}")
+                        Log.i(TAG, "done at t=${System.currentTimeMillis() - t0}ms drained=${stream.isDrained} bp=${stream.bitPerfect.value}" + feedback(stream))
                         update { it.copy(message = "播放完成", isError = false) }
                         return true
                     }

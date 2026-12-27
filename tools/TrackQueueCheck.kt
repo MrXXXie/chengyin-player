@@ -19,6 +19,12 @@ fun main() {
     check(q.step(false) == null && q.select(8).step(true, automatic = true) == null)
     check(empty.append(listOf(4,4)).selected==4)
     check(q.append(listOf(1,2,9,9)).items == (1..9).toList())
+    for(mode in PlayMode.entries) {
+        val scheduled=q.select(5).changeMode(mode).nextUp(2)
+        check(scheduled.selected==5 && scheduled.step(true,true)?.selected==2)
+        check(scheduled.items.distinct().size==8 && scheduled.items.indexOf(2)==scheduled.items.indexOf(5)+1)
+        check(scheduled.nextUp(5)==scheduled && scheduled.nextUp(999)==scheduled)
+    }
     val loop = q.changeMode(PlayMode.ALL)
     check(loop.step(false)?.selected == 8 && loop.select(8).step(true, true)?.selected == 1)
     val single = q.changeMode(PlayMode.ONE)

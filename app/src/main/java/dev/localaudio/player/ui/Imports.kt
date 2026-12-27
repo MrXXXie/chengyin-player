@@ -110,6 +110,18 @@ internal fun ImportDialog(repository: LibraryRepository, dismiss: () -> Unit) {
                         color=TextTertiary,style=MaterialTheme.typography.bodySmall)
                 }
                 if (job != null) LinearProgressIndicator(Modifier.fillMaxWidth(),color=Amber)
+                val p by AutoMatch.progress.collectAsState()
+                if (p.total>0 && job==null) {
+                    Text("${p.stage}  ${p.done}/${p.total} · 已补 ${p.saved} · 待确认 ${p.review.size} · 失败 ${p.failures.size}")
+                    if (p.running) TextButton({AutoMatch.cancel()}) { Text("取消匹配") }
+                    else if(p.failures.isNotEmpty()) {
+                        Text(p.failures.values.first())
+                        TextButton({scope.launch {
+                            val failed = AppDatabase.get(context).trackDao().snapshot().filter { it.id in p.failures }
+                            AutoMatch.start(context,failed,true)
+                        }}) {Text("重试失败项")}
+                    }
+                }
                 Text(message,Modifier.padding(top=10.dp),color=Amber)
             }
         },

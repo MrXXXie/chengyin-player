@@ -25,7 +25,8 @@ data class LocalAudioTags(
     val bitrateKbps: Int = 0,
     val codec: String = "",
     val lyrics: String = "",
-    val hasEmbeddedArt: Boolean = false
+    val hasEmbeddedArt: Boolean = false,
+    val durationMs: Long = 0L
 )
 
 object LocalTagReader {
@@ -124,6 +125,7 @@ object LocalTagReader {
         var channels = 0
         var bits = 0
         var codec = "WAV"
+        var dataBytes = 0L
         var id3: Id3Data? = null
         var info: Map<String, String> = emptyMap()
         var guard = 0
@@ -131,7 +133,12 @@ object LocalTagReader {
             val hdr = src.read(8) ?: break
             val id = String(hdr, 0, 4, StandardCharsets.US_ASCII)
             val size = le32(hdr, 4)
-            if (id == "data") break
+            if (id == "data") {
+                if (dataBytes == 0L) dataBytes = size.coerceAtLeast(0L)
+                // LIST/INFO and ID3 can follow a multi-gigabyte audio payload.
+                src.skip(size + (size and 1L))
+                continue
+            }
             if (size < 0 || size > 64L * 1024 * 1024) break
             when (id) {
                 "fmt " -> {
@@ -199,7 +206,11 @@ object LocalTagReader {
             channels = channels,
             codec = codec,
             lyrics = id3?.lyrics.orEmpty(),
-            hasEmbeddedArt = id3?.hasArt ?: false
+            hasEmbeddedArt = id3?.hasArt ?: false,
+            durationMs = if (sampleRate > 0 && channels > 0 && bits > 0 && dataBytes > 0L) {
+                val frameBytes = channels * ((bits + 7) / 8).coerceAtLeast(1)
+                dataBytes / frameBytes * 1000L / sampleRate
+            } else 0L
         )
     }
 
@@ -225,7 +236,8 @@ object LocalTagReader {
     private data class StreamInfo(
         val sampleRate: Int,
         val channels: Int,
-        val bitDepth: Int
+        val bitDepth: Int,
+        val totalSamples: Long = 0L
     )
 
     private fun parseStreamInfo(d: ByteArray): StreamInfo? {
@@ -238,7 +250,14 @@ object LocalTagReader {
         val channels = ((b12 ushr 1) and 0x07) + 1
         val bits = (((b12 and 0x01) shl 4) or (b13 ushr 4)) + 1
         if (sampleRate <= 0 || channels <= 0 || bits <= 0) return null
-        return StreamInfo(sampleRate, channels, bits)
+        val totalSamples = if (d.size >= 18) {
+            ((d[13].toLong() and 0x0F) shl 32) or
+                ((d[14].toLong() and 0xFF) shl 24) or
+                ((d[15].toLong() and 0xFF) shl 16) or
+                ((d[16].toLong() and 0xFF) shl 8) or
+                (d[17].toLong() and 0xFF)
+        } else 0L
+        return StreamInfo(sampleRate, channels, bits, totalSamples)
     }
 
     private fun readFlac(channel: FileChannel): LocalAudioTags {
@@ -281,9 +300,9 @@ object LocalTagReader {
         }
         return LocalAudioTags(
             title = tags["TITLE"],
-            artist = tags["ARTIST"] ?: tags["ALBUMARTIST"],
+            artist = tags["ARTIST"],
             album = tags["ALBUM"],
-            albumArtist = tags["ALBUMARTIST"],
+            albumArtist = tags["ALBUMARTIST"] ?: tags["ALBUM ARTIST"],
             trackNumber = parseIntPrefix(tags["TRACKNUMBER"]),
             discNumber = parseIntPrefix(tags["DISCNUMBER"]),
             year = parseIntPrefix(tags["DATE"] ?: tags["YEAR"]),
@@ -293,7 +312,9 @@ object LocalTagReader {
             channels = info?.channels ?: 0,
             codec = "FLAC",
             lyrics = tags["LYRICS"] ?: tags["UNSYNCEDLYRICS"].orEmpty(),
-            hasEmbeddedArt = hasArt
+            hasEmbeddedArt = hasArt,
+            durationMs = if (info != null && info.totalSamples > 0L)
+                info.totalSamples * 1000L / info.sampleRate else 0L
         )
     }
 
@@ -579,7 +600,7 @@ object LocalTagReader {
 
     private fun decodeLegacy(raw: ByteArray): String {
         val end = raw.indexOf(0.toByte()).let { if (it < 0) raw.size else it }
-        val bytes = if (end <= 0) raw.copyOfRange(0, minOf(raw.size, 64)) else raw.copyOfRange(0, end)
+        val bytes = raw.copyOfRange(0, end)
         if (bytes.isEmpty()) return ""
         val asciiOnly = bytes.all { (it.toInt() and 0x80) == 0 }
         if (asciiOnly) return String(bytes, StandardCharsets.US_ASCII).trim()

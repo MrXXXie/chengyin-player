@@ -71,11 +71,16 @@ private fun cacheKey(trackId: Long, coverFile: String?, px: Int, uri: String? = 
     return "$trackId|$px|$stamp|${coverFile.orEmpty()}|${uri.orEmpty()}"
 }
 
+// A validated cover file is shown ahead of embedded artwork, so the embedded URI
+// cannot split the cache for the same displayed image.
+private fun artKey(trackId: Long, coverFile: String?, px: Int, uri: String?): String =
+    cacheKey(trackId, coverFile, px, if (coverFile.isNullOrBlank()) uri else null)
+
 private fun decodeScaledFile(path: String?, maxPx: Int): Bitmap? {
     if (path.isNullOrBlank()) return null
     return try {
         val f = File(path)
-        if (!f.exists() || f.length() <= 0L) return null
+        if (!dev.localaudio.player.data.validCoverFile(path)) return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(f.absolutePath, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
@@ -112,6 +117,8 @@ private suspend fun decodeArtwork(
     coverFile: String?,
     maxPx: Int
 ): Bitmap? = withContext(Dispatchers.IO) {
+    // A validated user/online cover is an explicit choice: show it before embedded tags.
+    decodeScaledFile(coverFile, maxPx)?.let { return@withContext it }
     val local = if (uri != null) {
         try {
             context.contentResolver.loadThumbnail(uri, Size(maxPx, maxPx), null)?.also {
@@ -123,7 +130,19 @@ private suspend fun decodeArtwork(
     } else {
         null
     }
-    local ?: decodeScaledFile(coverFile, maxPx)
+    local ?: uri?.let {
+        runCatching {
+            android.media.MediaMetadataRetriever().use { reader ->
+                reader.setDataSource(context, it)
+                reader.embeddedPicture?.takeIf { bytes -> bytes.size <= 8388608 }?.let { bytes ->
+                    android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes))) { decoder, info, _ ->
+                        decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                        decoder.setTargetSampleSize((max(info.size.width, info.size.height) / maxPx).coerceAtLeast(1))
+                    }
+                }
+            }
+        }.getOrNull()
+    }
 }
 
 private suspend fun loadArtwork(
@@ -133,7 +152,7 @@ private suspend fun loadArtwork(
     coverFile: String?,
     maxPx: Int
 ): Bitmap? {
-    val key = cacheKey(trackId, coverFile, maxPx, uri?.toString())
+    val key = artKey(trackId, coverFile, maxPx, uri?.toString())
     artCache.get(key)?.let { return it }
     val bmp = decodeArtwork(context, uri, coverFile, maxPx)
     if (bmp != null) artCache.put(key, bmp)
@@ -151,10 +170,10 @@ fun TrackArtwork(
 ) {
     val context = LocalContext.current
     val px = if (size <= 64.dp) THUMB_PX else COVER_PX
-    val key = cacheKey(trackId, coverFile, px, uri?.toString())
+    val key = artKey(trackId, coverFile, px, uri?.toString())
     var art by remember(key) {
         val fallback = if (px == COVER_PX) THUMB_PX else COVER_PX
-        mutableStateOf(artCache.get(key) ?: artCache.get(cacheKey(trackId,coverFile,fallback,uri?.toString())))
+        mutableStateOf(artCache.get(key) ?: artCache.get(artKey(trackId,coverFile,fallback,uri?.toString())))
     }
     LaunchedEffect(key, uri) {
         if (uri != null || !coverFile.isNullOrBlank()) {
@@ -226,7 +245,7 @@ fun TrackArtwork(
 fun rememberArtworkBitmap(trackId: Long, uri: Uri?, px: Int = BG_PX, coverFile: String? = null): Bitmap? {
     val context = LocalContext.current
     val target = px.coerceIn(48, BG_PX)
-    val key = cacheKey(trackId, coverFile, target, uri?.toString())
+    val key = artKey(trackId, coverFile, target, uri?.toString())
     var bmp by remember(key) { mutableStateOf(bgCache.get(key)) }
     LaunchedEffect(key, uri) {
         if (uri == null && coverFile.isNullOrBlank()) {
@@ -250,7 +269,7 @@ fun rememberArtworkBitmap(trackId: Long, uri: Uri?, px: Int = BG_PX, coverFile: 
 @Composable
 fun rememberArtworkColor(trackId: Long, uri: Uri? = null, coverFile: String? = null): Color {
     val context = LocalContext.current
-    val key = cacheKey(trackId, coverFile, COLOR_PX, uri?.toString())
+    val key = artKey(trackId, coverFile, COLOR_PX, uri?.toString())
     var color by remember(key) { mutableStateOf(colorCache.get(key) ?: Amber) }
     LaunchedEffect(key, uri) {
         colorCache.get(key)?.let {

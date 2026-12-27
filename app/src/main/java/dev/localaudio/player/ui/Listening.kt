@@ -81,8 +81,7 @@ internal fun ListeningActions(id: Long) {
 }
 
 @Composable
-internal fun RecordHeader(name:String, category:Int, songs:List<TrackEntity>, info:TrackEnrichment?) {
-    val first=songs.first()
+internal fun RecordHeader(name:String, category:Int, songs:List<TrackEntity>, info:TrackEnrichment?,first:TrackEntity) {
     val uri=LibraryRepository.trackUri(first.id)
     val accent=rememberArtworkColor(first.id,uri,info?.coverFile)
     val shape=RoundedCornerShape(20.dp)

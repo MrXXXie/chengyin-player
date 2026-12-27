@@ -12,23 +12,26 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+// A single app-wide preference also drives Canvas draw callbacks outside composition.
+internal val lightPalette = androidx.compose.runtime.mutableStateOf(false)
+
 // 「曜石黄铜 · 静谧声学」 palette: obsidian layers, brushed brass primary, mineral teal only for verified states.
-val Obsidian = Color(0xFF090A0C)
-val Surface1 = Color(0xFF111317)
-val Surface2 = Color(0xFF171A20)
-val Surface3 = Color(0xFF20242D)
-val Amber = Color(0xFFD4A359)
-val AmberDeep = Color(0xFFA9783A)
-val Teal = Color(0xFF6FA89F)
-val Violet = Color(0xFF8B8F99)
-val TextPrimary = Color(0xFFF2EFE9)
-val TextSecondary = Color(0xFFA7ABB5)
-val TextTertiary = Color(0xFF7F8591)
-val OutlineSoft = Color(0xFF232730)
-val Danger = Color(0xFFD96C6C)
-val TealDeep = Color(0xFF3E7F76)
-val Stroke = Color(0x12FFFFFF)
-val SurfaceElevated = Color(0xFF171A20)
+val Obsidian: Color get() = if (lightPalette.value) Color(0xFFF8F7F3) else Color(0xFF090A0C)
+val Surface1: Color get() = if (lightPalette.value) Color(0xFFFFFFFF) else Color(0xFF111317)
+val Surface2: Color get() = if (lightPalette.value) Color(0xFFF1EFE8) else Color(0xFF171A20)
+val Surface3: Color get() = if (lightPalette.value) Color(0xFFE8E5DC) else Color(0xFF20242D)
+val Amber: Color get() = if (lightPalette.value) Color(0xFF875515) else Color(0xFFD4A359)
+val AmberDeep: Color get() = if (lightPalette.value) Color(0xFF714407) else Color(0xFFA9783A)
+val Teal: Color get() = if (lightPalette.value) Color(0xFF16665F) else Color(0xFF6FA89F)
+val Violet: Color get() = if (lightPalette.value) Color(0xFF555869) else Color(0xFF8B8F99)
+val TextPrimary: Color get() = if (lightPalette.value) Color(0xFF1B2026) else Color(0xFFF2EFE9)
+val TextSecondary: Color get() = if (lightPalette.value) Color(0xFF454C55) else Color(0xFFA7ABB5)
+val TextTertiary: Color get() = if (lightPalette.value) Color(0xFF585E65) else Color(0xFF7F8591)
+val OutlineSoft: Color get() = if (lightPalette.value) Color(0xFFD6D3CE) else Color(0xFF232730)
+val Danger: Color get() = if (lightPalette.value) Color(0xFFAB3636) else Color(0xFFD96C6C)
+val TealDeep: Color get() = if (lightPalette.value) Color(0xFF125953) else Color(0xFF3E7F76)
+val Stroke: Color get() = if (lightPalette.value) Color(0x20201F27) else Color(0x12FFFFFF)
+val SurfaceElevated: Color get() = if (lightPalette.value) Color(0xFFFFFFFF) else Color(0xFF171A20)
 
 /** Tabular numerals for durations and positions. */
 val TimeStyle = TextStyle(
@@ -46,7 +49,12 @@ private val AppShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp)
 )
 
-private val AppColors = darkColorScheme(
+private val AppColors get() = if (lightPalette.value) androidx.compose.material3.lightColorScheme(
+    primary=Amber, onPrimary=Color.White, secondary=Teal, background=Obsidian,
+    surface=Surface1, onSurface=TextPrimary, onBackground=TextPrimary, surfaceVariant=Surface2,
+    onSurfaceVariant=TextSecondary, surfaceContainer=Surface2, surfaceContainerHigh=Surface3,
+    outline=TextTertiary, outlineVariant=OutlineSoft, error=Danger
+) else darkColorScheme(
     primary = Amber,
     onPrimary = Color(0xFF1A1205),
     primaryContainer = Color(0xFF2E2414),

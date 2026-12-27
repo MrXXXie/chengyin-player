@@ -27,7 +27,8 @@ data class TrackEntity(
     val titleSource: String = "",
     val location: String = "",
     val folder: String = "",
-    val localLyrics: String = ""
+    val localLyrics: String = "",
+    val hasEmbeddedArt: Boolean = false
 )
 
 /** True for DSD-family files (DSF/DFF) that must go through DoP / native DSD instead of PCM codecs. */
