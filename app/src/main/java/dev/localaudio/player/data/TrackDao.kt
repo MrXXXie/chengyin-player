@@ -18,6 +18,11 @@ interface TrackDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveCorrection(item: TrackEnrichment)
 
+    @Transaction
+    suspend fun saveAlbumArt(rows: List<TrackEnrichment>) {
+        rows.forEach { saveCorrection(it) }
+    }
+
     @Query("SELECT id FROM tracks")
     suspend fun indexedIds(): List<Long>
 

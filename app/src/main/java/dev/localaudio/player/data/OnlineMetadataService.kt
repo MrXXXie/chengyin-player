@@ -197,7 +197,18 @@ class OnlineMetadataService(private val context: Context) {
         }
     }
 
-    internal suspend fun lookupAlbum(local: List<TrackEntity>): AlbumOrder = withContext(Dispatchers.IO) {
+    internal data class Choice(val edition: AlbumEdition, val countries: String,
+        val songs: List<AlbumSong>, val order: AlbumOrder?, val coverUrl: String)
+    internal data class Review(val choices: List<Choice>, val message: String, val complete: Boolean)
+
+    internal suspend fun lookupAlbum(local: List<TrackEntity>): AlbumOrder {
+        val result = reviewAlbum(local)
+        val verified = result.choices.mapNotNull { it.order }
+        check(verified.size == 1) { result.message }
+        return verified.single()
+    }
+
+    internal suspend fun reviewAlbum(local: List<TrackEntity>): Review = withContext(Dispatchers.IO) {
         require(AlbumRules.eligible(local)) { "请先补齐专辑、艺人、歌名和时长" }
         val first = local.first()
         val albumName = AlbumRules.albumName(local).ifBlank { first.album.trim() }
@@ -230,6 +241,9 @@ class OnlineMetadataService(private val context: Context) {
                 o.str("releaseDate").take(4).toIntOrNull() ?: 0, o.optInt("trackCount"))
         }
         val verified = linkedSetOf<AlbumOrder>()
+        val versions = linkedMapOf<Long, AlbumEdition>()
+        val regions = mutableMapOf<Long, MutableSet<String>>()
+        val images = mutableMapOf<Long, String>()
         val tables = mutableMapOf<Long, List<AlbumSong>>()
         var inconsistent = false
         var tooMany = false
@@ -240,8 +254,17 @@ class OnlineMetadataService(private val context: Context) {
             try {
                 val hits = fetch("search?term=" + enc(query) + "&entity=album&limit=50&country=" + country)
                 responses++
-                val candidates = hits.filter { it.optString("collectionType") == "Album" }
-                    .mapNotNull(::edition).filter { AlbumRules.matches(local, it) }.distinctBy { it.id }
+                val albums = hits.filter { it.optString("collectionType") == "Album" }
+                    .mapNotNull(::edition).filter { it.id > 0 && it.count > 0 }
+                val candidates = albums.filter { AlbumRules.matches(local, it) }.distinctBy { it.id }
+                // Keep close search hits for display only. Never use them to assign order.
+                for (item in candidates + albums.take(3)) {
+                    val raw = hits.firstOrNull { it.optLong("collectionId") == item.id }
+                    val image = normalizeCoverUrl(raw?.str("artworkUrl100").orEmpty().replace("100x100bb", "600x600bb"))
+                    if (image.isNotEmpty()) images.putIfAbsent(item.id, image)
+                    if (item in candidates) versions[item.id] = item else versions.putIfAbsent(item.id, item)
+                    regions.getOrPut(item.id) { linkedSetOf() }.add(country)
+                }
                 if (candidates.isEmpty()) continue
                 hadCandidate = true
                 if (candidates.size > 4) {
@@ -278,10 +301,23 @@ class OnlineMetadataService(private val context: Context) {
             }
         }
         ensureActive()
-        check(!inconsistent && verified.size <= 1) { "匹配到多个版本" }
+        check(!inconsistent) { "匹配到多个版本" }
         check(!tooMany) { "同名版本过多" }
         // A fallback can identify a candidate, but partial coverage must never reorder the library.
-        verified.singleOrNull()?.let { return@withContext it.copy(complete = lastError == null) }
+        if (versions.isNotEmpty() && (verified.isNotEmpty() || lastError == null)) {
+            val options = versions.values.map { v ->
+                val matched = verified.singleOrNull { it.edition == v.id }?.copy(complete = lastError == null)
+                Choice(v, regions[v.id].orEmpty().joinToString(" / "), tables[v.id].orEmpty(), matched, images[v.id].orEmpty())
+            }.sortedByDescending { it.order != null }
+            val message = when {
+                lastError != null -> "部分地区查询失败，顺序未变"
+                verified.size > 1 -> "匹配到多个版本"
+                verified.size == 1 -> "整张专辑核验通过"
+                hadCandidate -> "整张曲目表未能一一对应"
+                else -> "未找到专辑信息一致的版本"
+            }
+            return@withContext Review(options, message, lastError == null)
+        }
         val last = lastError
         when {
             last is IllegalArgumentException -> throw IllegalArgumentException(last.message?.takeIf { it.isNotBlank() } ?: "书目信息异常")
@@ -421,6 +457,12 @@ class OnlineMetadataService(private val context: Context) {
     // ---------------------------------------------------------------------------------------
     // Cover download
     // ---------------------------------------------------------------------------------------
+
+    internal suspend fun previewCover(choice: Choice): String = withContext(Dispatchers.IO) {
+        val url = normalizeCoverUrl(choice.coverUrl)
+        if (url.isBlank()) return@withContext ""
+        downloadCover(choice.edition.id, url, "")
+    }
 
     private suspend fun downloadCover(trackId: Long, url: String, previousPath: String): String {
         return try {

@@ -115,7 +115,7 @@ internal fun AppearanceDialog(sleep:()->Unit,eq:()->Unit,output:()->Unit,imports
             TextButton(nav){Text("外观 · 底部导航")}
             TextButton(sleep){Text("播放 · 睡眠定时")}
             TextButton(imports){Text("曲库 · 导入与扫描")}
-            TextButton(auto){Text("曲库 · 自动匹配资料")}
+            TextButton(auto){Text("曲库 · 音乐资料管理")}
             TextButton(output){Text("音频输出 · USB DAC")}
             TextButton(eq){Text("调音台 · EQ 与耳机库")}
             TextButton(diagnostics){Text("诊断 · 信号链")}

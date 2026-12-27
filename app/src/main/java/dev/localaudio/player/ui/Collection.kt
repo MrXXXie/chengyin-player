@@ -267,7 +267,7 @@ internal fun LibraryScreen(
                                 createFile.launch(group.replace('/','_')+".m3u8")
                             },enabled=songs.size==lists[group]?.size)
                         }
-                        DropdownMenuItem({Text("全库在线匹配")},{menu=false;onOnline()})
+                        DropdownMenuItem({Text("音乐资料管理")},{menu=false;onOnline()})
                         DropdownMenuItem({Text("加入播放队列")},{onAppend(batch);menu=false},enabled=batch.isNotEmpty())
                         DropdownMenuItem({Text("加入歌单")},{target=batch.map {it.id};menu=false},enabled=batch.isNotEmpty())
                         DropdownMenuItem({Text(if(choosing)"收藏所选" else "全部收藏")},{

@@ -154,9 +154,46 @@ object EnrichmentStore {
     fun get(trackId: Long): TrackEnrichment? = _items.value[trackId]
 
     // A stale dialog or network response must not overwrite a more recent correction.
+    // Share one immutable file across the album. Keep empty overrides empty so rescans still work.
+    internal suspend fun albumArt(members: List<TrackEntity>, path: String, url: String, edition: Long): Int {
+        awaitReady()
+        require(edition > 0 && validCoverFile(path))
+        return mutex.withLock {
+            val changed = members.mapNotNull { t ->
+                val old = get(t.id) ?: TrackEnrichment(t.id)
+                if (t.hasEmbeddedArt || old.coverFile.isNotBlank() || old.coverUrl.isNotBlank() ||
+                    t.resolved(old) != t) return@mapNotNull null
+                old.copy(coverFile = path, coverUrl = url, source = old.origins(art = "人工确认 iTunes $edition"),
+                    updatedAt = System.currentTimeMillis())
+            }
+            if (changed.isNotEmpty()) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                dao.saveAlbumArt(changed)
+                _items.value = _items.value + changed.associateBy { it.trackId }
+            }
+            changed.size
+        }
+    }
+
+    internal suspend fun removeAlbumArt(members: List<TrackEntity>, edition: Long): Int {
+        awaitReady()
+        return mutex.withLock {
+            val changed = members.mapNotNull { t ->
+                val old = get(t.id) ?: return@mapNotNull null
+                if (old.origin("封面") != "人工确认 iTunes $edition" || t.resolved(old) != t) return@mapNotNull null
+                old.copy(coverFile = "", coverUrl = "", source = old.origins(art = ""),
+                    updatedAt = System.currentTimeMillis())
+            }
+            if (changed.isNotEmpty()) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                dao.saveAlbumArt(changed)
+                _items.value = _items.value + changed.associateBy { it.trackId }
+            }
+            changed.size
+        }
+    }
+
     suspend fun save(expected: TrackEnrichment?, item: TrackEnrichment): Boolean {
         awaitReady()
-        val title = MatchRules.cleanMetadataField(item.title)
+        val title = if (item.title.isEmpty()) "" else MatchRules.cleanMetadataField(item.title)
             ?: throw IllegalArgumentException("标题、歌手、专辑或专辑艺人包含不支持的字符或超长")
         val artist = MatchRules.cleanOptionalField(item.artist)
             ?: throw IllegalArgumentException("标题、歌手、专辑或专辑艺人包含不支持的字符或超长")

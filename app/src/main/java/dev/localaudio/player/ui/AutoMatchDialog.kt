@@ -1,6 +1,7 @@
 package dev.localaudio.player.ui
 
 import androidx.compose.foundation.layout.*
+import kotlinx.coroutines.ensureActive
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -16,19 +17,25 @@ internal fun AutoMatchDialog(tracks:List<TrackEntity>,review:(TrackEntity)->Unit
     val p by AutoMatch.progress.collectAsStateWithLifecycle()
     var endpoint by remember { mutableStateOf(prefs.getString("endpoint","").orEmpty()) }
     var enabled by remember { mutableStateOf(AutoMatch.enabled(app)) }
-    var inspect by remember { mutableStateOf(false) }
+    var inspect by remember { mutableStateOf(true) }
     val corrections by EnrichmentStore.items.collectAsStateWithLifecycle()
     val missing by produceState<List<Pair<TrackEntity,List<String>>>?>(null,inspect,tracks,corrections) {
         value=null
         if (inspect) value=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             EnrichmentStore.awaitReady()
+            val checked=mutableMapOf<String, Boolean>()
             tracks.mapNotNull { t ->
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 val saved=EnrichmentStore.get(t.id)
                 val info=t.resolved(saved)
                 val fields=buildList {
                     if (info.artist.isBlank()) add("歌手")
                     if (info.album.isBlank()) add("专辑")
-                    if (!t.hasEmbeddedArt && !validCoverFile(saved?.coverFile.orEmpty())) add("封面")
+                    if (info.trackNumber <= 0) add("曲号")
+                    val path=saved?.coverFile.orEmpty()
+                    val cached=path.isNotBlank() && checked.getOrPut(path) { validCoverFile(path) }
+                    if (!t.hasEmbeddedArt && !cached) add("封面")
+                    if (path.isNotBlank() && !cached) add("缓存失效")
                 }
                 if (fields.isEmpty()) null else t to fields
             }
@@ -38,21 +45,32 @@ internal fun AutoMatchDialog(tracks:List<TrackEntity>,review:(TrackEntity)->Unit
         val url = java.net.URI(endpoint)
         url.scheme=="https" && url.host!=null && url.userInfo==null && url.query==null && url.fragment==null
     }.getOrDefault(false)
-    AlertDialog(onDismissRequest=close,title={Text("自动匹配资料")},text={
+    AlertDialog(onDismissRequest=close,title={Text("音乐资料管理")},text={
         Column(Modifier.verticalScroll(rememberScrollState())) {
             TextButton({ inspect=!inspect }) { Text(if (inspect) "收起本地检查" else "检查缺失资料 · 不联网") }
+            LibraryTools(tracks,corrections,p.done)
             if (inspect) {
                 val gaps=missing
                 if (gaps==null) LinearProgressIndicator(Modifier.fillMaxWidth())
                 else {
                     Text("曲库 ${tracks.size} 首 · 资料齐全 ${tracks.size-gaps.size} 首")
-                    Text(listOf("歌手","专辑","封面").joinToString(" · ") { key -> "缺$key " + gaps.count { key in it.second } })
-                    Text("按有效字段、内嵌图标记和缓存解码统计，点击曲目可校正。",style=MaterialTheme.typography.bodySmall)
-                    var count by remember { mutableIntStateOf(8) }
-                    gaps.take(count).forEach { (t,fields) ->
-                        TextButton({review(t)}) { Text(t.resolved(corrections[t.id]).title+" · 缺"+fields.joinToString("、")) }
+                    var filter by remember { mutableStateOf("") }
+                    listOf("歌手","专辑","封面","曲号","缓存失效").chunked(2).forEach { pair ->
+                        Row {
+                            pair.forEach { field ->
+                                FilterChip(filter==field,{ filter=if (filter==field) "" else field },{
+                                    Text((if (field=="缓存失效") field else "缺$field")+" "+gaps.count { field in it.second })
+                                })
+                            }
+                        }
                     }
-                    if (gaps.size>count) TextButton({ count+=12 }) { Text("更多缺失曲目") }
+                    val filtered=if (filter.isEmpty()) gaps else gaps.filter { filter in it.second }
+                    Text("按有效字段、内嵌图标记和缓存解码统计，点击曲目可校正。",style=MaterialTheme.typography.bodySmall)
+                    var count by remember(filter) { mutableIntStateOf(4) }
+                    filtered.take(count).forEach { (t,fields) ->
+                        TextButton({review(t)}) { Text(t.resolved(corrections[t.id]).title+" · "+fields.joinToString("、")) }
+                    }
+                    if (filtered.size>count) TextButton({ count+=12 }) { Text("更多缺失曲目") }
                 }
             }
             Text("开启后按队列查询缺失资料。仅发送标题、艺人、专辑和时长。默认使用 iTunes 和 LRCLIB。自建服务仅查询文字候选。不会修改源文件。")

@@ -168,6 +168,13 @@ object AutoMatch {
                         pending=null
                         failure=null
                     }
+                    val outcome = when {
+                        failure != null -> failure
+                        saved -> "已补全"
+                        pending != null -> "待确认"
+                        else -> "无变化"
+                    }
+                    withContext(Dispatchers.IO) { MatchHistory.add(app, t.id, outcome) }
                     val p = state.value
                     state.value = p.copy(done=p.done+1, unfinished=p.unfinished-t.id, saved=p.saved+if(saved) 1 else 0,
                         failures=if(failure!=null) p.failures+(t.id to failure) else p.failures-t.id,

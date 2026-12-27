@@ -39,6 +39,7 @@ internal fun albumErrorMessage(error: Throwable): String {
 internal fun rememberAlbumOrder(members: List<TrackEntity>): AlbumControl {
     val app = LocalContext.current.applicationContext
     val prefs = rememberPrefs("verified_albums")
+    var review by remember(members) { mutableStateOf<OnlineMetadataService.Review?>(null) }
     var order by remember(members) { mutableStateOf<AlbumOrder?>(null) }
     var ready by remember(members) { mutableStateOf(false) }
     var confirm by remember(members) { mutableStateOf(false) }
@@ -92,20 +93,30 @@ internal fun rememberAlbumOrder(members: List<TrackEntity>): AlbumControl {
         loading=true
     }) {Text("查询并核对")}})
 
+    review?.let { report ->
+        AlbumReviewDialog(members, report, { review = null }) { choice ->
+            val result = choice.order ?: return@AlbumReviewDialog
+            if (report.complete && result.complete && choice in report.choices && fingerprint.isNotEmpty()) {
+                prefs.edit().putString(fingerprint, (listOf(result.edition)+result.ids).joinToString(",")).apply()
+                order = result
+                review = null
+                failure = ""
+            }
+        }
+    }
+
     // F5: every request/cancel bumps `request`; a stale coroutine can never write prefs or order.
     if (loading) LaunchedEffect(request) {
         val token = request
         failure = ""
         try {
-            val result = OnlineMetadataService(app).lookupAlbum(members)
+            val result = OnlineMetadataService(app).reviewAlbum(members)
             ensureActive()
             if (token != request) return@LaunchedEffect
-            check(result.complete) { "部分地区查询失败，无法确认唯一版本" }
-            val current = fingerprint
-            if (current.isNotEmpty()) {
-                prefs.edit().putString(current,(listOf(result.edition)+result.ids).joinToString(",")).apply()
+            review = result
+            if (!result.complete || result.choices.none { it.order != null }) {
+                failure = result.message.removeSuffix("，顺序未变") + "，顺序未变"
             }
-            order = result
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
