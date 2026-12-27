@@ -1,10 +1,10 @@
-> 历史 v1.3 验收模板，旧状态仅作参考。当前版本见 [进度](../CHENGYIN_PROGRESS.md)。
+> 历史 v1.3 验收模板，旧状态仅作参考。当前版本见 [进度](../../ROADMAP.md)。
 
 # 澄音 · v1.3.0 发布检查清单
 
 > 状态：**待执行**。本清单基于准备包骨架 `docs骨架/RELEASE_CHECKLIST.md`，按 v1.3.0 工作树实际改动填写；**未执行项保持 `[ ]` / `[待填]`，未执行不得签字**。
 > 更新日期：2026-12-27。当前 v1.3.0 改动**未提交、未构建、未跑门禁/JVM、未安装模拟器/真机**。
-> 关联：[CHENGYIN_PROGRESS.md](../CHENGYIN_PROGRESS.md) · [METADATA_MATCHING.md](METADATA_MATCHING.md) · [DESIGN-v1.3.0.md](DESIGN-v1.3.0.md) · [v1.3.0-TEST-PLAN.md](v1.3.0-TEST-PLAN.md) · [ADR-001](adr/ADR-001-album-local-order.md)
+> 关联：[ROADMAP.md](../../ROADMAP.md) · [METADATA_MATCHING.md](../METADATA_MATCHING.md) · [DESIGN-v1.3.0.md](DESIGN-v1.3.0.md) · [v1.3.0-TEST-PLAN.md](v1.3.0-TEST-PLAN.md) · [ADR-001](../adr/ADR-001-album-local-order.md)
 
 ---
 
@@ -14,7 +14,7 @@
 |---|---|---|
 | 版本名 / versionCode | `1.3.0` / `15`（已改） | `app/build.gradle.kts:38-39` |
 | Git commit / tag | `[待填：尚未提交；HEAD 仍为 aaf8028]` | `git rev-parse HEAD`、`git describe --tags --exact-match` |
-| 分支与工作树状态 | `[待填：应为干净]`；当前有未提交改动（20 M + 1 ??，见 CHENGYIN_PROGRESS §1） | `git status --short` |
+| 分支与工作树状态 | `[待填：应为干净]`；当前有未提交改动（20 M + 1 ??） | `git status --short` |
 | 构建时间 / 构建机 JDK/SDK/NDK/Gradle | `[待填]`（基线环境：JDK 25、SDK 36、NDK 28.2.13676358、Gradle 9.6.0） | 构建日志 |
 | 构建变体与 ABI | `[待填：release]`；预期 `arm64-v8a`、minSdk 34、targetSdk 36 | `aapt2 dump badging` |
 | APK/AAB 路径与字节数 | `[待填]` | `[待填]` |
@@ -22,7 +22,7 @@
 | 签名方案与证书指纹 | `[待填：A1 lineage 或 A2 新密钥断代；新 release 证书 SHA-256 待生成后记录]` | `apksigner verify --print-certs` |
 | 签名模式与决定人/日期 | `[待填：A1 / A2；决定人；日期]` | 见 §9 |
 | 新 release 证书 SHA-256 / alias / 有效期 / keystore 备份位置（**只记元数据，不记口令/私钥**） | `[待填]` | 见 §9 |
-| 与上一发布版本的变更摘要 | v1.3.0 工作树改动：D1–D4/D4-R1、专辑分组、F3–F6、S1–S4、版本号 15/1.3.0、Room 6 / MatchDatabase 2、发布签名门禁；详见 `CHENGYIN_PROGRESS.md` | `git diff --stat`（提交后 `git log aaf8028..HEAD`） |
+| 与上一发布版本的变更摘要 | v1.3.0 工作树改动：D1–D4/D4-R1、专辑分组、F3–F6、S1–S4、版本号 15/1.3.0、Room 6 / MatchDatabase 2、发布签名门禁；详见 `ROADMAP.md` | `git diff --stat`（提交后 `git log aaf8028..HEAD`） |
 
 - **发布阻断条件**：本表任一字段缺失或与证据不一致 → 停止发布。
 
@@ -32,7 +32,7 @@
 - [ ] 主工程与独立测试目录互不污染（独立测试只在自身目录的 `src-copy`/`gate-src` 操作；本轮 docs-release 只改文档）
 - [ ] 新增/修改文件清单已复核（含 `AndroidManifest.xml`、`build.gradle.kts`、Room schema、`.gitignore`）
 - [ ] 未包含密钥/keystore/个人数据/测试音频（`[待填：git ls-files 检查]`；`.gitignore` 已忽略 `keystore.properties`、`rotation-lineage.bin`、`*.keystore`、`*.jks`、`key.properties`、`*.p12`、`*.pfx`、`*.pem`、`*.apk`、`*.aab` 等）
-- [ ] 文档已同步（README / `CHENGYIN_PROGRESS.md` / `docs/METADATA_MATCHING.md` / `docs/DESIGN-v1.3.0.md` / `docs/VERIFICATION.md` / ADR-001；**不覆盖** `docs/DESIGN.md`）
+- [ ] 文档已同步（README / `ROADMAP.md` / `docs/METADATA_MATCHING.md` / `docs/archive/DESIGN-v1.3.0.md` / `docs/archive/VERIFICATION.md` / ADR-001；**不覆盖** `docs/archive/DESIGN.md`）
 
 ## 2. 构建与静态检查
 
@@ -48,7 +48,7 @@
 ## 3. 自动化测试门禁
 
 - [ ] 既有 JVM 检查全部在目标快照上实际重跑：`TrackQueueCheck`、`CandidateCheck`、`SpectrumCheck`、`DsdCheck`、`MeterCheck`、`SortingCheck`、`AlbumCheck`（`[待填：逐项命令/exit code/日志]`；上一轮 G7 未覆盖）
-- [ ] `server/test_metadata.py` 通过（`[待填]`；`server/metadata.py` 本轮新增 `clean_field`/`validate` 清洗与测试）
+- [ ] `../server/test_metadata.py` 通过（`[待填]`；`../server/metadata.py` 本轮新增 `clean_field`/`validate` 清洗与测试）
 - [ ] 独立测试回归门禁 `bash harness/gate/run-gate.sh` 一键脚本 PASS（预期 `TOTAL=5|PASS=5|FAIL=0|OVERALL=PASS`、exit 0；`GATE-D1-T1d`/`D1-T1e`/`D2-T8a2`/`D3-T8f`/`D4-DAO`）：`[待填：日志 evidence/gate-latest.log]`
 - [ ] 刷新 `src-copy` 后重跑 `lookup` / `enrich` / `legacy` / `corrupt` / `rules` / `cover`（封面探针）全部 PASS 或已登记豁免：`[待填]`
 - [ ] SQLite 顺序证据更新（T10 未核验期望 `[304, 302, 303, 301, 305]`；`observeAll` 无 `ORDER BY`）：`[待填]`
@@ -91,7 +91,7 @@
 ## 6. 物理硬件验证
 
 - [ ] 结论：**v1.3.0 未改动音频解码/USB DAC/DoP/seek/DSP 链路**（改动集中在 `data/` 匹配与数据库、`playback/PlaybackService.kt` 的 MediaSession 回调/命令、`ui/` 列表与资料对话框）。本版**未重跑** USB DAC 硬件验证。
-- [ ] 引用上一版证据并注明「未重跑」：`docs/VERIFICATION.md` §1–§3、§7（LINK20 UAC2，PCM/DoP CRC 与 `bp=Verified`；仅驱动回读层，未做 DAC 外部环回）。
+- [ ] 引用上一版证据并注明「未重跑」：`docs/archive/VERIFICATION.md` §1–§3、§7（LINK20 UAC2，PCM/DoP CRC 与 `bp=Verified`；仅驱动回读层，未做 DAC 外部环回）。
 - [ ] 若后续版本涉及音频链路：`[待填：设备型号/固件/连接方式、位深/采样率/DoP 或 PCM 路径实测与 CRC/日志]`
 - [ ] 结论边界：既有硬件结论仅证明应用侧解码/写入数据与 usbdac 驱动回读层，**不宣称端到端 bit-perfect**；本版未做外部环回。
 
@@ -129,7 +129,7 @@
 - [ ] 签名模式决定：`[A1 lineage / A2 新密钥断代]`；决定人/日期：`[待填]`
 - [ ] **推荐**：优先尝试 **A1（v3 lineage 覆盖升级）**——前提是旧 debug keystore 指纹 = `856cabff…7a8e` 且与官方 v1.2.4 APK 一致，并完成离线备份；否则走 **A2（新密钥断代）**，必须在 README/Release notes 写明**卸载重装、应用数据全部丢失**（`allowBackup=false`）。
 - [ ] 新 release 密钥（PKCS12，RSA ≥4096 或 EC P-256，有效期 ≥25 年，alias=`chengyin-release`，强口令只存密码管理器）已生成并离线备份 ≥2 份（与口令分开），恢复演练签名验证通过：`[待填]`
-- [ ] `keystore.properties` 仅存在于构建机仓库根目录；`git status --short` 干净；`git check-ignore -v keystore.properties` 命中（`.gitignore` 已含 `keystore.properties`、`rotation-lineage.bin`、`*.keystore`、`*.jks`、`key.properties`、`*.p12`、`*.pfx`、`*.pem`）；`git ls-files` 无任何密钥/配置文件：`[待填]`
+- [ ] `keystore.properties` 仅存在于构建机的 Android 工程根目录（`android/`）；`git status --short` 干净；`git check-ignore -v keystore.properties` 命中（`.gitignore` 已含 `keystore.properties`、`rotation-lineage.bin`、`*.keystore`、`*.jks`、`key.properties`、`*.p12`、`*.pfx`、`*.pem`）；`git ls-files` 无任何密钥/配置文件：`[待填]`
 - [ ] `app/build.gradle.kts` release 不再引用 `signingConfigs.getByName("debug")`（已改）；U5 负向测试通过：`[待填]`（见 §2）
 
 #### A1 专项（若选 A1）
@@ -177,18 +177,18 @@ keyPassword=
 - [ ] `aapt2 dump badging`：package `dev.localaudio.player`、versionCode `15`、versionName `1.3.0`、无 `application-debuggable`、minSdkVersion 34、targetSdkVersion 36、native-code `arm64-v8a`：`[待填]`
 - [ ] `zipalign -c -P 16 -v 4 <APK>` 通过（16 KB 页对齐）：`[待填]`
 - [ ] 最终 APK 文件名 `澄音-v1.3.0-release.apk`，SHA-256 `[待填]`；`SHA256SUMS.txt`（UTF-8 **无 BOM**，`sha256sum -c` 通过）：`[待填]`
-- [ ] README、`docs/VERIFICATION.md` 已更新版本号、签名方式/证书指纹与升级/重装指引；不再声称 release 使用 Debug 证书：`[待填]`（本轮文档已改版本信息与签名提醒，证书指纹待新密钥生成后填）
+- [ ] README、`docs/archive/VERIFICATION.md` 已更新版本号、签名方式/证书指纹与升级/重装指引；不再声称 release 使用 Debug 证书：`[待填]`（本轮文档已改版本信息与签名提醒，证书指纹待新密钥生成后填）
 - [ ] GitHub Release notes（版本/变更/已知问题/升级注意事项/许可 GPL-3.0-only）：`[待填]`
 - [ ] 附件仅含 APK 与 `SHA256SUMS.txt`，不含私钥/keystore/lineage/`keystore.properties`/本地数据：`[待填]`
 - [ ] 发布后复核：从 Release 重新下载 APK → `sha256sum -c`、`apksigner verify --print-certs`；测试设备 `dumpsys package` 确认 versionCode=15 / versionName=1.3.0：`[待填]`
 
 ## 10. 文档与已知问题处置
 
-- [ ] `CHENGYIN_PROGRESS.md` 已更新（六档证据 + 问题台账）：已建立（已实现档有代码位置；其余档位 `[待填]`）
+- [ ] `ROADMAP.md` 已更新（六档证据 + 问题台账）：已建立（已实现档有代码位置；其余档位 `[待填]`）
 - [ ] `docs/METADATA_MATCHING.md` 已按实现填写：已建立
-- [ ] `docs/DESIGN-v1.3.0.md` 已写明 v1.3.0 架构/数据/安全/管理页规格（**未覆盖 `docs/DESIGN.md`**）：已建立
-- [ ] `docs/DESIGN.md` 保持 v1.0.0–v1.2.3 原内容（未改）：已核对
-- [ ] README / `docs/VERIFICATION.md` 版本信息已更新（v1.3.0 / 15；代码完成待交付测试、真机未验证）：已改；发布后按实测结果补充 `[待填]`
+- [ ] `docs/archive/DESIGN-v1.3.0.md` 已写明 v1.3.0 架构/数据/安全/管理页规格（**未覆盖 `docs/archive/DESIGN.md`**）：已建立
+- [ ] `docs/archive/DESIGN.md` 保持 v1.0.0–v1.2.3 原内容（未改）：已核对
+- [ ] README / `docs/archive/VERIFICATION.md` 版本信息已更新（v1.3.0 / 15；代码完成待交付测试、真机未验证）：已改；发布后按实测结果补充 `[待填]`
 - [ ] 已知问题状态逐项核对：
   - [ ] D1 已修复且 `GATE-D1-T1d` / T1e 回归通过：`[待填]`
   - [ ] D2 已修复且 `GATE-D2-T8a2` 回归通过：`[待填]`

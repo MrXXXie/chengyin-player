@@ -188,7 +188,7 @@ APK SHA-256  6c50aa386b1aaa330ec6bd3338fcf41544eadb5ce837bb8b9b14f1b448348c45
   - 隔离副本（JDK 25 / Gradle 9.6.0 / SDK 36 / NDK 28.2.13676358，`--offline`）`:app:compileDebugKotlin` BUILD SUCCESSFUL、`:app:assembleDebug` BUILD SUCCESSFUL；debug 测试包 `产出/澄音-v1.3.0-debug-test.apk`（82,064,171 B，SHA-256 `b700de4bab87f07c2ad536447a423f9cb8f7fe1373f4c731b78e7a758cdde39c`，debug 签名，仅测试用，非正式发布包）。
   - U5 负向测试：无 `keystore.properties` 时 `:app:assembleRelease` 在任务图阶段失败并给出中文提示，`app/build/outputs/apk/release/` 无产物；`assembleDebug` 正常（`产出/澄音v1.3.0-验证证据/release-nosign-U5.log`）。
   - 独立测试目录门禁 `bash harness/gate/run-gate.sh`：`TOTAL=5 PASS=5 FAIL=0 OVERALL=PASS`（D1-T1d/T1e、D2-T8a2、D3-T8f、D4-DAO；`产出/澄音v1.3.0-验证证据/gate-latest.log`）。
-  - JVM harness（最新源码副本 + 本地 mock）：enrich/legacy/corrupt ALL_PASS；lookup 37 项中仅 T4d 因 F3 修复由“拒绝”翻为命中（预期更新项）；rules 中仅 R2-obs 因指纹加入 discNumber/trackNumber 由相等变为失效（预期更新项）；`server/test_metadata.py` 5 tests OK。日志：`产出/澄音v1.3.0-验证证据/harness-main-all.log`。
+  - JVM harness（最新源码副本 + 本地 mock）：enrich/legacy/corrupt ALL_PASS；lookup 37 项中仅 T4d 因 F3 修复由“拒绝”翻为命中（预期更新项）；rules 中仅 R2-obs 因指纹加入 discNumber/trackNumber 由相等变为失效（预期更新项）；`../server/test_metadata.py` 5 tests OK。日志：`产出/澄音v1.3.0-验证证据/harness-main-all.log`。
   - KSP 已生成并按快照提交 `app/schemas/dev.localaudio.player.data.AppDatabase/6.json` 与 `MatchDatabase/2.json`；迁移 SQL 由 sqlite3 内存库探针验证（正式 Room migration 测试仍待独立测试补充）。
 - **仍未执行**：独立测试全量回归（lookup/enrich/rules/cover/SQLite/baseline + 门禁扩展到 F3/F4/专辑分组/S1-S3/F6）、模拟器/真机测试、真实 iTunes/LRCLIB 实网、真实封面下载、`lintRelease`、正式 release 签名与 U1–U6 升级实测、USB DAC 物理硬件复测。**独立回归时需同步更新 2 条旧期望：T4d（F3 修复后命中）与 R2-obs（指纹已含碟/曲号）。**
 - **历史基线（不是 v1.3.0 结果）**：独立测试在 v1.2.4（`aaf8028`）上复现 D1–D4，门禁 `TOTAL=5|PASS=1|FAIL=4|OVERALL=FAIL`（`evidence/gate-latest.log`）；真实专辑实网、模拟器 UI、真机与签名升级项均为 NOT RUN。
@@ -200,5 +200,24 @@ APK SHA-256  6c50aa386b1aaa330ec6bd3338fcf41544eadb5ce837bb8b9b14f1b448348c45
   - **测试工具**：独立测试目录的 `src-copy` 冻结在 v1.2.4，`sqlite_order_evidence.py` 写死旧 SQL/结论；新门禁（F3/F4/专辑分组/S1/S2/S3/F6）尚未加入 harness，需在独立测试目录更新后重跑。
   - **音频链路**：本版未改动解码/USB DAC/DoP/Seek/DSP；上一版 LINK20 硬件结果**未重跑**，仅作历史引用（见 §1–§3、§7），且仍不构成端到端 bit-perfect 证明。
   - **签名**：v1.3.0 尚未决定 A1（v3 lineage 覆盖升级）或 A2（新密钥、旧版需卸载重装且数据丢失）；旧 debug keystore 指纹核对与 U1 实测未完成（见 [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) §9）。
-- **后续执行清单**：[docs/v1.3.0-TEST-PLAN.md](v1.3.0-TEST-PLAN.md) 列出构建/U5 负向测试/门禁/回归/签名升级/真机用例与命令；结果回填 [CHENGYIN_PROGRESS.md](../CHENGYIN_PROGRESS.md) 与 [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) 后再判定 GO/NO-GO。
-- **关联文档**：[ADR-001](adr/ADR-001-album-local-order.md) · [METADATA_MATCHING.md](METADATA_MATCHING.md) · [DESIGN-v1.3.0.md](DESIGN-v1.3.0.md) · [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) · [CHENGYIN_PROGRESS.md](../CHENGYIN_PROGRESS.md)
+- **后续执行清单**：[docs/archive/v1.3.0-TEST-PLAN.md](v1.3.0-TEST-PLAN.md) 列出构建/U5 负向测试/门禁/回归/签名升级/真机用例与命令；结果回填 [ROADMAP.md](../../ROADMAP.md) 与 [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) 后再判定 GO/NO-GO。
+- **关联文档**：[ADR-001](../adr/ADR-001-album-local-order.md) · [METADATA_MATCHING.md](../METADATA_MATCHING.md) · [DESIGN-v1.3.0.md](DESIGN-v1.3.0.md) · [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) · [ROADMAP.md](../../ROADMAP.md)
+
+## 原 Android README 的设备实测摘要
+在 OPPO Android 16（ColorOS）手机 + LINK20 USB DAC（UAC2，PCM 16/24/32-bit，DoP=true，nativeDSD=false）上实测：
+
+| 项目 | 结果 |
+|---|---|
+| 96 kHz / 24-bit FLAC（dr_flac） | `wire=96000Hz/2ch/24bit subslot=3 enc=PCM`、`rateDiffers=false`、`bp=Verified`；写入 6,912,000 B；PCM CRC32=`0830A3C5`，与 ffmpeg s24le 参考完全一致；真机解码自检（FLAC/WAV）同 CRC |
+| 96 kHz / 24-bit WAV | 直读 24-bit、`wire=24bit subslot=3`、`bp=Verified`；真机自检 CRC=`0830A3C5` |
+| 44.1 kHz MP3 | `wire=44100Hz/2ch/16bit`、`rateDiffers=false`、`bp=Verified`；16-bit 有损解码如实标注“有损源” |
+| DSD64（DSF，2.8224 MHz） | `DoP negotiated: src=DSD 2822400Hz/2ch (176400Hz carrier) → wire=176400Hz/2ch/24bit subslot=3B enc=DOP rateDiffers=false`；`bp=Verified`；EOF 写入 2,826,240 DSD 字节（与源 DSD 字节完全一致）；DSD CRC32=`011E73F3`，与独立参考计算一致 |
+| **DSP（v1.1.0，USB DAC 直连 PCM）** | 96k/24-bit WAV + 耳机库 AutoEq `Sennheiser HD 600` 预设（10 段 PK/LSC/HSC，前级 -6.3 dB）：`wire=96000Hz/2ch/24bit subslot=3B enc=PCM`、`bp=Verified`、`clipped=0`、写入 3,456,000 B；界面/日志 `DSP · Sennheiser HD 600 · Verified`；DSP PCM CRC32=`AF070FF8`，与按 Kotlin Float32 参数精度独立复算逐字节一致（非源码位精确） |
+| UAC Seek（FLAC 24/96） | 拖动到 `startFrame=897696`；重开流后 24bit/Verified；剩余写入 1,525,824 B = (1,152,000−897,696)×2×3，精确；正常 drain 完成 |
+| UAC Seek（WAV / MP3 / DSD64） | WAV `startFrame=779232`；MP3 `startFrame=238757`（44.1k/16）；DSD64 `startFrame=849542` 字节帧，剩余写入 1,127,156 B = (1,413,120−849,542)×2，精确；均 `bp=Verified` |
+| 暂停中 Seek（FLAC） | 保持暂停（`0:06/0:12`、无进度推进），重开流仍 24bit，恢复后继续，停止正常 |
+| 系统播放页 Seek | 44.1k MP3 拖动到 0:06/0:07，进度条正常续播 |
+| 历史在线补全 | v1.1.0 的旧接口结果不作为本版验收依据。 |
+| 本机信息 | 机型、Android/固件/SoC/ABI/内存/屏幕刷新率、混音 48k/192 帧、AAudio 属性、输出设备采样率、引擎版本均成功读出 |
+
+以上数据覆盖应用写入与驱动回读，未做 DAC 外部环回验证。

@@ -20,7 +20,7 @@ THIRD-PARTY COMPONENTS
    License: GNU General Public License, version 3 only (see LICENSE).
    Homepage / source: https://github.com/johnneerdael/usbdac
    The app links against the unmodified usbdac 0.2.6 Android library:
-     local-maven/dev/usbdac/usbdac/0.2.6/usbdac-0.2.6.aar
+     android/local-maven/dev/usbdac/usbdac/0.2.6/usbdac-0.2.6.aar
      SHA-256: 2bbce2fd2053e10df6a673b798245039d3b5f4285d6eaa58a99a50fe860b8fd5
    Corresponding source (upstream tag v0.2.6, commit f80af2701ef7bf253eddd18a77142ff9aad7d90c):
      third_party/usbdac-0.2.6-source.tar.gz
@@ -31,7 +31,7 @@ THIRD-PARTY COMPONENTS
 
 2. dr_flac (dr_libs v0.13.5) — Public Domain (Unlicense) OR MIT-0 (dual-licensed)
    Copyright: David Reid (mackron) — https://github.com/mackron/dr_libs
-   File: app/src/main/cpp/dr_flac.h (unmodified, contains its own license notice)
+   File: android/app/src/main/cpp/dr_flac.h (unmodified, contains its own license notice)
    Chengyin uses it under MIT-0:
      MIT No Attribution
      Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -51,7 +51,7 @@ THIRD-PARTY COMPONENTS
 3. Oboe 1.11.2 — Apache License 2.0
    Copyright: The Android Open Source Project / Google LLC
    https://github.com/google/oboe
-   Files: app/src/main/cpp/oboe/include/** (headers), prebuilt liboboe.so
+   Files: android/app/src/main/cpp/oboe/include/** (headers), prebuilt liboboe.so
    (from com.google.oboe:oboe:1.11.2 AAR)
    License text: licenses/Apache-2.0.txt
 
@@ -67,7 +67,7 @@ THIRD-PARTY COMPONENTS
    Copyright LLVM Project / The Android Open Source Project.
 
 7. Gradle Wrapper — Apache License 2.0
-   Copyright Gradle, Inc.  gradle/wrapper/gradle-wrapper.jar (unmodified).
+   Copyright Gradle, Inc.  android/gradle/wrapper/gradle-wrapper.jar (unmodified).
 
 8. Android platform APIs — Android SDK
    Copyright The Android Open Source Project.
@@ -76,7 +76,7 @@ THIRD-PARTY COMPONENTS
    Source: https://github.com/jaakkopasanen/AutoEq
    Copyright (c) 2018-2022 Jaakko Pasanen
    License text: licenses/AutoEq-LICENSE.txt
-   File: app/src/main/assets/headphones.json
+   File: android/app/src/main/assets/headphones.json
    Contains 736 parametric-EQ presets computed by AutoEq from oratory1990
    headphone measurements (measurement data belongs to its respective authors).
    Fetched 2026-12-25 from results/oratory1990/{over-ear,in-ear,earbud}

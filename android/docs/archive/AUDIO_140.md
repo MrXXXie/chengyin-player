@@ -28,7 +28,7 @@
 
 ## 本地复现
 
-使用项目 JDK 和已解压的 Gradle 9.6.0，在仓库根目录执行以下命令。脚本从本地 AAR 解出驱动类，在临时目录运行，不依赖手机。
+使用项目 JDK 和已解压的 Gradle 9.6.0，在 Android 工程根目录（`android/`）执行以下命令。脚本从本地 AAR 解出驱动类，在临时目录运行，不依赖手机。
 
 ```powershell
 python tools/check_audio.py "路径\gradle-9.6.0"

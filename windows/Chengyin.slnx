@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Chengyin.App/Chengyin.App.csproj" />
+  <Project Path="Chengyin.Platform/Chengyin.Platform.csproj" />
+</Solution>

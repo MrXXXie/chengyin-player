@@ -7,7 +7,7 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
-// 发布签名：keystore.properties 位于仓库根目录，已被 .gitignore 忽略，禁止提交。
+// 发布签名：keystore.properties 位于 Android 工程根目录，已被 .gitignore 忽略，禁止提交。
 // 缺失时 debug 构建正常；任何 release 打包/签名任务会在任务图就绪时失败，绝不回退 debug 签名。
 val keystorePropsFile = rootProject.file("keystore.properties")
 val keystoreProps = Properties().apply {
@@ -150,7 +150,7 @@ gradle.taskGraph.whenReady {
     if (releaseTasks.isEmpty()) return@whenReady
     if (!hasReleaseSigning) {
         throw GradleException(
-            "缺少发布签名配置：请在仓库根目录创建 keystore.properties（已在 .gitignore 中忽略，禁止提交）。" +
+            "缺少发布签名配置：请创建 android/keystore.properties（已在 .gitignore 中忽略，禁止提交）。" +
                 "必填：storeFile / storePassword / keyAlias / keyPassword；可选 signingMode=standard|lineage。" +
                 "debug 构建与 lintRelease 不受影响。"
         )

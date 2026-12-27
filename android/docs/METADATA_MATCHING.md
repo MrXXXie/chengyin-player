@@ -1,14 +1,14 @@
 # 澄音 · 音乐资料匹配与顺序保护设计（v1.3.0）
 
 > 状态：**v1.3.0 文档定稿（对应工作树，未提交、未构建、未跑门禁/真机）**。本文描述设计与当前代码实现；凡标注「待验证 / `[待填]`」的结论尚未执行。
-> 关联：[ADR-001](adr/ADR-001-album-local-order.md) · [DESIGN-v1.3.0](DESIGN-v1.3.0.md) · [RELEASE_CHECKLIST](RELEASE_CHECKLIST.md) · [CHENGYIN_PROGRESS](../CHENGYIN_PROGRESS.md) · [v1.3.0-TEST-PLAN](v1.3.0-TEST-PLAN.md)
+> 关联：[ADR-001](adr/ADR-001-album-local-order.md) · [DESIGN-v1.3.0](archive/DESIGN-v1.3.0.md) · [RELEASE_CHECKLIST](archive/RELEASE_CHECKLIST.md) · [Android 路线图](../ROADMAP.md) · [v1.3.0-TEST-PLAN](archive/v1.3.0-TEST-PLAN.md)
 
 ---
 
 ## 1. 目的与范围
 
 - **覆盖**：专辑在线核验与顺序（`AlbumRules` / `AlbumControl` / `OnlineMetadataService.lookupAlbum`）、专辑分组（`AlbumGrouping`）、单曲资料补全（`AutoMatch` / `enrich`）、人工校正（`MetadataDialog` / `EnrichmentStore`）、封面缓存与下载（`CoverCache` / `downloadCover`）、远端字段清洗（`MatchRules.cleanMetadataField/cleanLyrics`）、顺序保护（ADR-001 / D4-R1）、安全检查（S1/S2/S3），以及音乐资料管理页面中匹配相关部分的规格引用。
-- **不覆盖**：音频解码 / USB DAC 直通 / DSP / 播放队列算法（见 `docs/VERIFICATION.md`）；音乐资料管理页面 UI 实现（**产品规格已定稿，UI 未实现**，见 §6.8）；签名流程（见 `RELEASE_CHECKLIST.md` §9）。
+- **不覆盖**：音频解码 / USB DAC 直通 / DSP / 播放队列算法（见 `docs/archive/VERIFICATION.md`）；音乐资料管理页面 UI 实现（**产品规格已定稿，UI 未实现**，见 §6.8）；签名流程（见 `RELEASE_CHECKLIST.md` §9）。
 - **读者**：主开发、测试、安全、后续维护者。
 - **最后核对快照**：2026-12-27，`v1.3.0` / versionCode 15 工作树（基线 `v1.2.4` / `aaf8028`；v1.3.0 改动未提交）。
 
@@ -149,7 +149,7 @@
 |---|---|---|---|---|---|---|
 | Apple iTunes Search / Lookup（`itunes.apple.com`） | 专辑在线核验与曲序；单曲候选（标题/艺人/专辑/时长）与封面 URL | 专辑名 + 专辑艺人（lookup）；标题/艺人/专辑/时长（enrich）；封面下载只发 URL 请求 | HTTPS；总预算 12s；lookup connect ≤6s/read ≤9s；body ≤4 MiB；封面 ≤8 MiB | 手动逐跳 ≤3；仅 `itunes.apple.com`（元数据）/`mzstatic.com`（封面）及其子域；https + 443；拒 IP/userInfo/ref | `cleanMetadataField` ≤180；`cleanLyrics` ≤65536；拒 `/` `\` `://` 与控制符/双向控制符 | 候选丢弃/异常记入 `lastError`；失败保留原顺序与旧缓存；不写错误顺序 |
 | LRCLIB（`lrclib.net`） | 歌词（同步/纯文本） | 曲名、艺人、专辑、时长 | HTTPS；同一 `fetchBytes` 限长；body ≤4 MiB | 主机白名单 `lrclib.net`（含子域）；手动逐跳 ≤3 | 歌词 `cleanLyrics` ≤65536；字段 `cleanMetadataField` ≤180 | 无歌词时留空；不影响播放与顺序 |
-| 可选自建 HTTPS `/v1/candidates`（`server/`） | 用户填根地址后替代 iTunes 候选（MusicBrainz 代理） | 标题/艺人/专辑/时长 | 仅 https URL，无 query/ref/userInfo；响应 ≤65536 B；服务端 `MAX_FIELD_CHARS=180`，响应 ≤60000 B | 服务端未实现主机白名单/重定向策略（调用方仅允许 https 根地址）；客户端 `fetchBytes` 对自建端点主机不在白名单 → 需核对（**GAP**：`allowedEndpoint` 未包含自建主机，见下） | `server/metadata.py` `clean_field` 去控制符/双向控制符，`/` `\` → 空格，截断 180；`validate` 校验类型/长度/字符并拒 `://` | 不可用/失败计数并中文提示；离线可手动校正 |
+| 可选自建 HTTPS `/v1/candidates`（`server/`） | 用户填根地址后替代 iTunes 候选（MusicBrainz 代理） | 标题/艺人/专辑/时长 | 仅 https URL，无 query/ref/userInfo；响应 ≤65536 B；服务端 `MAX_FIELD_CHARS=180`，响应 ≤60000 B | 服务端未实现主机白名单/重定向策略（调用方仅允许 https 根地址）；客户端 `fetchBytes` 对自建端点主机不在白名单 → 需核对（**GAP**：`allowedEndpoint` 未包含自建主机，见下） | `../server/metadata.py` `clean_field` 去控制符/双向控制符，`/` `\` → 空格，截断 180；`validate` 校验类型/长度/字符并拒 `://` | 不可用/失败计数并中文提示；离线可手动校正 |
 
 > **已知缺口（自建端点）**：`OnlineMetadataService.enrich` 调用 `aggregate(endpoint, …)` 直接 `openConnection()`（`instanceFollowRedirects` 默认值需核对；代码未改为经 `fetchBytes` 白名单校验），且 `allowedEndpoint` 只含内置主机；自建端点的 URL 校验与重定向策略待 S2 后续核对/测试（原安全工单只要求校验 `https && userInfo==null && query==null && ref==null`）。
 
@@ -165,7 +165,7 @@
   - `cleanMetadataField(raw, max=180)`：trim；空或 `length > max` → `null`；含 ISO 控制符或双向控制符（`U+202A..202E`、`U+2066..2069`）→ `null`；含 `/`、`\`、`://` → `null`；返回清洗后字符串。
   - `cleanOptionalField(raw, max=180)`：空白返回 `""`（视为未设置）；非空必须通过 `cleanMetadataField`。
   - `cleanLyrics(raw, max=65536)`：保留 `\n` `\r` `\t`，去掉 ISO 控制符与双向控制符；超过上限截断且不拆代理对；空串返回 `""`。
-  - 应用点：`enrich` 的候选字段/歌词、自建 `aggregate` 候选、`searchItunes`、`lookupAlbum` 的 `edition` 与歌曲 `collectionName`、LRCLIB `parseLrclibRecord`、`TrackEnrichment` 保存（`EnrichmentStore.save`）、`supplement`（候选任一字段非法则整条候选拒绝返回旧 `base`）、legacy `enrichments.json` 读取（非 String 类型丢弃该条）、Room 读取校验（坏行丢弃）、`MetadataDialog` 保存校验、`server/metadata.py` 响应清洗与输入校验。
+  - 应用点：`enrich` 的候选字段/歌词、自建 `aggregate` 候选、`searchItunes`、`lookupAlbum` 的 `edition` 与歌曲 `collectionName`、LRCLIB `parseLrclibRecord`、`TrackEnrichment` 保存（`EnrichmentStore.save`）、`supplement`（候选任一字段非法则整条候选拒绝返回旧 `base`）、legacy `enrichments.json` 读取（非 String 类型丢弃该条）、Room 读取校验（坏行丢弃）、`MetadataDialog` 保存校验、`../server/metadata.py` 响应清洗与输入校验。
   - 状态：**源码确认-未动态验证**（TC-S3-1..7 待执行）。
 - **S5 遗留**：总预算 12s 已加；429/5xx 指数退避 + `Retry-After`、取消后未引用封面清理未实现。
 
@@ -187,7 +187,7 @@
 
 ## 10. 验收与回归映射
 
-> 状态以 `CHENGYIN_PROGRESS.md` 与 `docs/RELEASE_CHECKLIST.md` 为准；本表只做映射。**当前所有动态项均未执行（NOT RUN / 待运行）。**
+> 状态以 `ROADMAP.md` 与 `docs/archive/RELEASE_CHECKLIST.md` 为准；本表只做映射。**当前所有动态项均未执行（NOT RUN / 待运行）。**
 
 | 验收主题 | 用例编号（独立测试目录 / 仓库） | 证据路径 | 当前状态（v1.3.0 工作树） |
 |---|---|---|---|
@@ -221,7 +221,7 @@
 | ADR-001 | 未核验专辑的本地顺序口径（D4） | 已采用（方案 A），待回归 | [ADR-001-album-local-order.md](adr/ADR-001-album-local-order.md) |
 | （规划） | 跨地区容错与错误模型（D1/D2/D3） | 实现于 `OnlineMetadataService.lookupAlbum`，未单独立 ADR | 本文 §4 |
 | （规划） | 外部服务信任边界与字段约束（S2/S3） | 实现于 `MatchRules` / `OnlineMetadataService.fetchBytes`，未单独立 ADR | 本文 §7–§8 |
-| （规划） | 发布签名 A1/A2 | 待维护者核对指纹后决定 | [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) §9 |
+| （规划） | 发布签名 A1/A2 | 待维护者核对指纹后决定 | [RELEASE_CHECKLIST.md](archive/RELEASE_CHECKLIST.md) §9 |
 
 ## 12. 变更记录
 

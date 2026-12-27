@@ -1,9 +1,26 @@
 # Gradle / Android build outputs
 .gradle/
 build/
-app/build/
-**/build/
 local.properties
+
+# Visual Studio / .NET / Windows packaging
+.vs/
+*.user
+*.suo
+/windows/**/bin/
+/windows/**/obj/
+/windows/**/AppPackages/
+/windows/**/BundleArtifacts/
+/windows/**/Generated Files/
+/windows/**/*.msix
+/windows/**/*.msixbundle
+/windows/**/*.appx
+/windows/**/*.appxbundle
+
+# CMake local builds
+/core/out/
+/core/cmake-build-*/
+CMakeUserPresets.json
 
 # IDE
 .idea/
@@ -56,6 +73,9 @@ __pycache__/
 /outputs/
 /_work/
 /work/
+/android/outputs/
+/android/_work/
+/android/work/
 *.bundle
 *.hprof
 *.apks

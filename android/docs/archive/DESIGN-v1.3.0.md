@@ -1,8 +1,8 @@
 # 澄音 · 设计文档（v1.3.0 架构 / 领域 / 数据 / 安全）
 
-> 本文只覆盖 **v1.3.0 架构与领域设计**，不替换、不覆盖既有视觉/交互设计文档 [docs/DESIGN.md](DESIGN.md)（v1.0.0–v1.2.3 色板、图标、逐页改造、调音台等仍以该文档为准）。
+> 本文只覆盖 **v1.3.0 架构与领域设计**，不替换、不覆盖既有视觉/交互设计文档 [docs/archive/DESIGN.md](DESIGN.md)（v1.0.0–v1.2.3 色板、图标、逐页改造、调音台等仍以该文档为准）。
 > 状态：**文档定稿，对应 v1.3.0 工作树（未提交、未构建、未跑门禁/真机）**；凡未执行的验证以 `[待填]` 标注。
-> 关联：[README](../README.md) · [CHENGYIN_PROGRESS.md](../CHENGYIN_PROGRESS.md) · [METADATA_MATCHING.md](METADATA_MATCHING.md) · [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) · [VERIFICATION.md](VERIFICATION.md) · [ADR-001](adr/ADR-001-album-local-order.md) · [v1.3.0-TEST-PLAN.md](v1.3.0-TEST-PLAN.md)
+> 关联：[README](../../README.md) · [ROADMAP.md](../../ROADMAP.md) · [METADATA_MATCHING.md](../METADATA_MATCHING.md) · [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) · [VERIFICATION.md](VERIFICATION.md) · [ADR-001](../adr/ADR-001-album-local-order.md) · [v1.3.0-TEST-PLAN.md](v1.3.0-TEST-PLAN.md)
 
 ---
 
@@ -164,7 +164,7 @@ AlbumGrouping.index(data) ──► AlbumKey(归一化 album, albumArtist) ─�
 
 - **iTunes**：`https://itunes.apple.com/search|lookup`；外发专辑名 + 专辑艺人（lookup）或标题/艺人/专辑/时长（enrich）；HTTPS；总预算 12s，单次 connect ≤6s/read ≤9s；body ≤4 MiB；重定向手动 ≤3 跳；仅 `itunes.apple.com`（元数据）/`mzstatic.com`（封面）及子域，443 端口，拒绝 userInfo/ref/IP 字面量。
 - **LRCLIB**：`https://lrclib.net`；外发曲名/艺人/专辑/时长；主机白名单 `lrclib.net` 及子域；同一 `fetchBytes`。
-- **可选自建端点**：用户配置的 HTTPS 根地址 + `/v1/candidates`；校验 `https && userInfo==null && query==null && ref==null`；响应 ≤65536 B；`server/metadata.py` 输出 `clean_field` 清洗（≤180、去控制符/双向控制符、`/` `\` → 空格）与输入 `validate`（拒 `://`、控制字符、超长）。**该路径未接入 `fetchBytes` 白名单/重定向策略，待核对（GAP）**。
+- **可选自建端点**：用户配置的 HTTPS 根地址 + `/v1/candidates`；校验 `https && userInfo==null && query==null && ref==null`；响应 ≤65536 B；`../server/metadata.py` 输出 `clean_field` 清洗（≤180、去控制符/双向控制符、`/` `\` → 空格）与输入 `validate`（拒 `://`、控制字符、超长）。**该路径未接入 `fetchBytes` 白名单/重定向策略，待核对（GAP）**。
 - **响应清洗/限长**：`cleanMetadataField`（字段 ≤180，拒控制符/双向控制符、`/` `\` `://`）；`cleanLyrics`（≤65536，去控制符/双向控制符，保留换行/制表，截断不拆代理对）；非法远端字段整条候选丢弃；`supplement`/`save` 前同样校验。
 - **取消语义与异常恢复**：`CancellationException` 在所有 `try/catch` 中重抛；`AlbumControl` 代次 token 丢弃陈旧结果；`fetchBytes` 读取循环 `ensureActive()`；`downloadCover` 取消重抛、失败返回空串且不破坏旧封面（取消后可能残留临时/新文件，S5 遗留）。
 - **安全状态**：S1/S2/S3 均已改代码，**源码确认-未动态验证**；S4 部分修复；S5 部分处理；详见 `METADATA_MATCHING.md` §8。
@@ -178,20 +178,20 @@ AlbumGrouping.index(data) ──► AlbumKey(归一化 album, albumArtist) ─�
 
 ## 11. 测试策略与证据六档
 
-- **六档**（与 `CHENGYIN_PROGRESS.md` 一致）：已实现（代码位置，工作树）、已编译（Gradle 产物 + SHA-256）、JVM 测试（`tools/*Check.kt`、harness、`server/test_metadata.py`）、模拟器测试（Android 14+ AVD/探针）、真机测试（OPPO 等实机安装包）、物理硬件验证（LINK20 USB DAC 等）。
-- **当前状态（2026-12-27）**：仅「已实现」有代码位置证据；已编译/JVM/模拟器/真机/物理硬件全部 `—`（未运行）。详见 `CHENGYIN_PROGRESS.md` §2。
+- **六档**（与 `ROADMAP.md` 一致）：已实现（代码位置，工作树）、已编译（Gradle 产物 + SHA-256）、JVM 测试（`tools/*Check.kt`、harness、`../server/test_metadata.py`）、模拟器测试（Android 14+ AVD/探针）、真机测试（OPPO 等实机安装包）、物理硬件验证（LINK20 USB DAC 等）。
+- **当前状态（2026-12-27）**：仅「已实现」有代码位置证据；已编译/JVM/模拟器/真机/物理硬件全部 `—`（未运行）。
 - **回归门禁（D1/D2/D3/D4）**：独立测试目录 `bash harness/gate/run-gate.sh`（5 项：`GATE-D1-T1d`、`GATE-D1-T1e`、`GATE-D2-T8a2`、`GATE-D3-T8f`、`GATE-D4-DAO`）；当前 v1.3.0 上 `[待填]`；harness 需同步更新（`src-copy` 冻结 v1.2.4、`sqlite_order_evidence.py` 写死旧 SQL、S2 白名单与本地 http mock 兼容、F3/F4/专辑分组/S1/S2/S3 新门禁）。
-- **既有 JVM 检查**：`TrackQueueCheck`、`CandidateCheck`、`SpectrumCheck`、`DsdCheck`、`MeterCheck`、`SortingCheck`、`AlbumCheck`、`CoverCheck`；`server/test_metadata.py`；均需在 v1.3.0 快照重跑并记录命令/exit code/日志（G7）。
+- **既有 JVM 检查**：`TrackQueueCheck`、`CandidateCheck`、`SpectrumCheck`、`DsdCheck`、`MeterCheck`、`SortingCheck`、`AlbumCheck`、`CoverCheck`；`../server/test_metadata.py`；均需在 v1.3.0 快照重跑并记录命令/exit code/日志（G7）。
 - **模拟器/真机**：RS-1..RS-6、D4-R1、M-01..M-08（管理页未实现）、TC-S1/S2/S3、U1–U6（签名）。
-- **证据归档**：独立测试目录 `evidence/`（门禁日志、SQLite 证据、harness 输出）；仓库内 `docs/VERIFICATION.md`、`CHENGYIN_PROGRESS.md` 只登记已执行结果；测试计划见 `docs/v1.3.0-TEST-PLAN.md`。
+- **证据归档**：独立测试目录 `evidence/`（门禁日志、SQLite 证据、harness 输出）；仓库内 `docs/archive/VERIFICATION.md`、`ROADMAP.md` 只登记已执行结果；测试计划见 `docs/archive/v1.3.0-TEST-PLAN.md`。
 
 ## 12. ADR 索引
 
 | ADR | 标题 | 状态 | 链接 |
 |---|---|---|---|
-| ADR-001 | 未核验专辑的本地顺序口径（D4） | 已采用（方案 A），待回归 | [adr/ADR-001-album-local-order.md](adr/ADR-001-album-local-order.md) |
-| （规划） | 跨地区容错与错误模型（D1/D2/D3） | 实现于 `OnlineMetadataService.lookupAlbum`，未单独立 ADR | [METADATA_MATCHING.md](METADATA_MATCHING.md) §4 |
-| （规划） | 外部服务信任边界与字段约束（S2/S3） | 实现于 `MatchRules` / `fetchBytes`，未单独立 ADR | [METADATA_MATCHING.md](METADATA_MATCHING.md) §8 |
+| ADR-001 | 未核验专辑的本地顺序口径（D4） | 已采用（方案 A），待回归 | [adr/ADR-001-album-local-order.md](../adr/ADR-001-album-local-order.md) |
+| （规划） | 跨地区容错与错误模型（D1/D2/D3） | 实现于 `OnlineMetadataService.lookupAlbum`，未单独立 ADR | [METADATA_MATCHING.md](../METADATA_MATCHING.md) §4 |
+| （规划） | 外部服务信任边界与字段约束（S2/S3） | 实现于 `MatchRules` / `fetchBytes`，未单独立 ADR | [METADATA_MATCHING.md](../METADATA_MATCHING.md) §8 |
 | （规划） | 发布签名 A1/A2 | 待维护者核对指纹后决定 | [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) §9 |
 
 ## 13. 未决问题
