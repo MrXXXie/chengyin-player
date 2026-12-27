@@ -17,7 +17,7 @@ object SpectrumStore {
     private val _bands = MutableStateFlow(List(BAND_COUNT) { 0f })
     val bands: StateFlow<List<Float>> = _bands.asStateFlow()
 
-    data class Levels(val peak: Float, val rms: Float, val frames: Int)
+    data class Levels(val peak: Float, val rms: Float, val frames: Int, val centerFrame: Long, val lagMs: Long)
     private val _levels = MutableStateFlow<Levels?>(null)
     val levels = _levels.asStateFlow()
     private val generation = java.util.concurrent.atomic.AtomicLong()
@@ -37,12 +37,28 @@ object SpectrumStore {
         private var count = 0
         private var last = -rate.toLong()
         private val busy = java.util.concurrent.atomic.AtomicBoolean()
-        private val analyzer = SpectrumAnalyzer(rate)
+        private var analyzer = SpectrumAnalyzer(rate)
+        private var analyzerEpoch = generation.get()
+        private var ringEpoch = analyzerEpoch
+        private var center = 0L
+        @Volatile private var latestPlayed = 0L
+        private var scheduledNs = 0L
+
+        private fun invalidateOldBlocks() {
+            val current = generation.get()
+            if (ringEpoch == current) return
+            ringEpoch = current
+            head = 0
+            count = 0
+            last = -rate.toLong()
+        }
         private val data = FloatArray(2048)
         private var frames = 0
         private var epoch = 0L
 
         fun begin(n:Int, start:Long): Boolean {
+            invalidateOldBlocks()
+            if (n !in 1..1024 || start < 0) return false
             if (_bands.subscriptionCount.value==0 && _levels.subscriptionCount.value==0) return false
             if (start-last < rate/40) return false
             last=start
@@ -62,6 +78,9 @@ object SpectrumStore {
         }
 
         fun advance(played:Long) {
+            invalidateOldBlocks()
+            latestPlayed = played
+            if (busy.get()) return
             var due: Block? = null
             while (count>0) {
                 val block=ring[(head+ring.size-count)%ring.size]
@@ -70,7 +89,9 @@ object SpectrumStore {
                 count--
             }
             if (due==null || played-due.center>rate/10 || !busy.compareAndSet(false,true)) return
-            epoch=generation.get()
+            epoch=ringEpoch
+            scheduledNs=System.nanoTime()
+            center=due.center
             frames=due.count
             due.data.copyInto(data,endIndex=frames*2)
             executor.execute(this)
@@ -78,6 +99,11 @@ object SpectrumStore {
 
         override fun run() {
             try {
+                if (generation.get() != epoch) return
+                if (analyzerEpoch != epoch) {
+                    analyzer = SpectrumAnalyzer(rate)
+                    analyzerEpoch = epoch
+                }
                 var peak=0f
                 var sum=0.0
                 for(i in 0 until frames) {
@@ -88,7 +114,9 @@ object SpectrumStore {
                     sum+=l*l+r*r
                 }
                 val result=analyzer.compute()
-                val levels=Levels(peak,kotlin.math.sqrt(sum/(2*frames)).toFloat(),frames)
+                val behind = latestPlayed - center
+                if (behind !in 0L..(rate/10L) || System.nanoTime()-scheduledNs > 100_000_000L) return
+                val levels=Levels(peak,kotlin.math.sqrt(sum/(2*frames)).toFloat(),frames,center,behind*1000L/rate)
                 synchronized(generation) {
                     if(generation.get()==epoch) {
                         _levels.value=levels

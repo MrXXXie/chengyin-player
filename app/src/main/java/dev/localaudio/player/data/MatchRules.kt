@@ -11,6 +11,11 @@ object MatchRules {
     )
     private fun clean(s:String) = Normalizer.normalize(s, Normalizer.Form.NFKC).lowercase()
     private fun words(s:String) = clean(s).replace(Regex("""[^\p{L}\p{N}]"""),"")
+    /**
+     * 标点/空格不敏感的比较键（只保留 Unicode 字母与数字）。
+     * 仅作为严格键的补充并列比较；不用于替换 title/album 的展示值，也不抹掉 Live/Remaster 等词。
+     */
+    fun compact(s: String): String = words(s)
     private fun variants(s:String) = variant.findAll(clean(s)).map { it.value }.toSet()
     // Treat filename-derived names as search hints only, never as authoritative tags.
     fun filenameHint(title: String): Pair<String, String>? {

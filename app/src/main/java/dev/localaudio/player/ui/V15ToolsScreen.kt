@@ -1382,6 +1382,9 @@ private fun BackupRestoreSection(
             val outcome = withContext(Dispatchers.IO) {
                 try {
                     val localPlaylists = PlaylistStore.readAll(prefs)
+                    if (localPlaylists != target.localPlaylists || EnrichmentStore.items.value != target.localCorrections) {
+                        return@withContext RestoreOutcome(false, "预览后本地资料已变化，请重新选择备份")
+                    }
                     val snapshotDoc = BackupDocument(
                         createdAt = System.currentTimeMillis(),
                         playlists = localPlaylists.map { (name, ids) -> PlaylistBackup(name, ids) },
@@ -1398,7 +1401,7 @@ private fun BackupRestoreSection(
                         RestoreOutcome(false, "恢复已中止：无法保存恢复前快照，请检查可用存储空间")
                     } else {
                         val appliedPlaylists = applyMergedPlaylists(prefs, localPlaylists, merged.playlists, mode)
-                        val applyResult = runCatching { EnrichmentStore.applyBackup(merged.corrections) }
+                        val applyResult = runCatching { EnrichmentStore.applyBackup(merged.corrections, target.localCorrections) }
                         applyResult.fold(
                             onSuccess = { count ->
                                 val modeText = if (mode == RestoreMode.REPLACE_PLAYLISTS) "替换歌单" else "合并歌单"
@@ -1448,10 +1451,10 @@ private fun BackupRestoreSection(
                                 prefs, localPlaylists, snapPlaylists, RestoreMode.REPLACE_PLAYLISTS
                             )
                             val snapCorrections = snap.corrections.associate { it.trackId to it.toEnrichment() }
-                            val applyResult = runCatching { EnrichmentStore.applyBackup(snapCorrections) }
+                            val applyResult = runCatching { EnrichmentStore.applyBackup(snapCorrections, enrichments) }
                             applyResult.fold(
                                 onSuccess = { count ->
-                                    RestoreOutcome(true, "已撤销上次恢复：写回歌单 ${appliedPlaylists.written} 个 · 人工校正 $count 条")
+                                    RestoreOutcome(true, "已写回快照（保留新增校正与本地封面）：歌单 ${appliedPlaylists.written} 个 · 人工校正 $count 条")
                                 },
                                 onFailure = {
                                     RestoreOutcome(false, "歌单已还原，但人工校正还原失败，请重试或手动核对")
@@ -1648,7 +1651,7 @@ private fun BackupRestoreSection(
         if (confirmUndo) {
             ToolsConfirmDialog(
                 title = "撤销上次恢复",
-                text = "将把歌单（按“替换歌单”方式）与人工校正恢复为上次恢复前的快照。不会影响任何音频文件。是否继续？",
+                text = "将替换歌单并写回快照中的校正。同一首歌在快照之后的文字修改可能被覆盖，新增校正及本机封面保留。是否继续？",
                 confirmLabel = "撤销恢复",
                 danger = true,
                 onDismiss = { confirmUndo = false },

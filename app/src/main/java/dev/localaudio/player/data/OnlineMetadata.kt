@@ -158,14 +158,26 @@ object EnrichmentStore {
     // A stale dialog or network response must not overwrite a more recent correction.
     // Share one immutable file across the album. Keep empty overrides empty so rescans still work.
     internal suspend fun albumArt(members: List<TrackEntity>, path: String, url: String, edition: Long): Int {
+        require(edition > 0)
+        return applyArt(members, path, url, "人工确认 iTunes $edition")
+    }
+
+    /** Cover found in a local folder (no network). Origin is recorded separately so it can be undone alone. */
+    internal suspend fun localAlbumArt(members: List<TrackEntity>, path: String): Int =
+        applyArt(members, path, "", LOCAL_COVER_ORIGIN)
+
+    /**
+     * Only tracks without embedded artwork and without any existing cover choice receive the shared file.
+     * Other corrected fields (title/artist/album/albumArtist) are preserved; empty overrides stay empty.
+     */
+    private suspend fun applyArt(members: List<TrackEntity>, path: String, url: String, originLabel: String): Int {
         awaitReady()
-        require(edition > 0 && validCoverFile(path))
+        require(originLabel.isNotBlank() && validCoverFile(path))
         return mutex.withLock {
             val changed = members.mapNotNull { t ->
                 val old = get(t.id) ?: TrackEnrichment(t.id)
-                if (t.hasEmbeddedArt || old.coverFile.isNotBlank() || old.coverUrl.isNotBlank() ||
-                    t.resolved(old) != t) return@mapNotNull null
-                old.copy(coverFile = path, coverUrl = url, source = old.origins(art = "人工确认 iTunes $edition"),
+                if (t.hasEmbeddedArt || old.coverFile.isNotBlank() || old.coverUrl.isNotBlank()) return@mapNotNull null
+                old.copy(coverFile = path, coverUrl = url, source = old.origins(art = originLabel),
                     updatedAt = System.currentTimeMillis())
             }
             if (changed.isNotEmpty()) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
@@ -176,14 +188,82 @@ object EnrichmentStore {
         }
     }
 
-    internal suspend fun removeAlbumArt(members: List<TrackEntity>, edition: Long): Int {
+    internal suspend fun removeAlbumArt(members: List<TrackEntity>, edition: Long): Int =
+        removeAlbumArtByOrigin(members, "人工确认 iTunes $edition")
+
+    internal suspend fun removeLocalAlbumArt(members: List<TrackEntity>): Int =
+        removeAlbumArtByOrigin(members, LOCAL_COVER_ORIGIN)
+
+    /** Undo only the cover association written by [originLabel]; other corrections and newer choices are kept. */
+    internal suspend fun removeAlbumArtByOrigin(members: List<TrackEntity>, originLabel: String): Int {
         awaitReady()
+        if (originLabel.isBlank()) return 0
         return mutex.withLock {
             val changed = members.mapNotNull { t ->
                 val old = get(t.id) ?: return@mapNotNull null
-                if (old.origin("封面") != "人工确认 iTunes $edition" || t.resolved(old) != t) return@mapNotNull null
+                if (old.origin("封面") != originLabel) return@mapNotNull null
                 old.copy(coverFile = "", coverUrl = "", source = old.origins(art = ""),
                     updatedAt = System.currentTimeMillis())
+            }
+            if (changed.isNotEmpty()) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                dao.saveAlbumArt(changed)
+                _items.value = _items.value + changed.associateBy { it.trackId }
+            }
+            changed.size
+        }
+    }
+
+    /** Bulk manual fill: blank song artist <- album artist (including corrected albumArtist), only for missing values. */
+    internal suspend fun fillArtistsFromAlbumArtist(tracks: List<TrackEntity>): Int {
+        awaitReady()
+        return mutex.withLock {
+            val now = System.currentTimeMillis()
+            val changed = tracks.mapNotNull { t ->
+                val old = get(t.id) ?: TrackEnrichment(t.id)
+                val info = t.resolved(old)
+                if (info.artist.isNotBlank()) return@mapNotNull null
+                val candidate = info.albumArtist.trim()
+                if (candidate.isEmpty() || candidate.startsWith("未知") || candidate.equals("<unknown>", true)) return@mapNotNull null
+                val clean = MatchRules.cleanMetadataField(candidate) ?: return@mapNotNull null
+                old.copy(artist = clean, source = old.origins(artist = "人工确认"), updatedAt = now)
+            }
+            if (changed.isNotEmpty()) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                dao.saveAlbumArt(changed)
+                _items.value = _items.value + changed.associateBy { it.trackId }
+            }
+            changed.size
+        }
+    }
+
+    /** Bulk manual fill: blank album <- folder leaf (Disc/CD folders and generic folder names are skipped). */
+    internal suspend fun fillAlbumsFromFolder(tracks: List<TrackEntity>): Int {
+        awaitReady()
+        return mutex.withLock {
+            val now = System.currentTimeMillis()
+            val changed = tracks.mapNotNull { t ->
+                val old = get(t.id) ?: TrackEnrichment(t.id)
+                if (t.resolved(old).album.isNotBlank()) return@mapNotNull null
+                val album = LocalFallbacks.albumFromFolder(t) ?: return@mapNotNull null
+                old.copy(album = album, source = old.origins(album = "人工确认"), updatedAt = now)
+            }
+            if (changed.isNotEmpty()) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                dao.saveAlbumArt(changed)
+                _items.value = _items.value + changed.associateBy { it.trackId }
+            }
+            changed.size
+        }
+    }
+
+    /** Clear only invalid cached cover references so the track becomes "missing cover" and can be repaired. */
+    internal suspend fun clearInvalidCoverRefs(tracks: List<TrackEntity>): Int {
+        awaitReady()
+        return mutex.withLock {
+            val now = System.currentTimeMillis()
+            val changed = tracks.mapNotNull { t ->
+                val old = get(t.id) ?: return@mapNotNull null
+                val path = old.coverFile
+                if (path.isBlank() || validCoverFile(path)) return@mapNotNull null
+                old.copy(coverFile = "", coverUrl = "", source = old.origins(art = ""), updatedAt = now)
             }
             if (changed.isNotEmpty()) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                 dao.saveAlbumArt(changed)
@@ -226,7 +306,7 @@ object EnrichmentStore {
      * 空值代表“回落原标签”，因此这里不强制标题非空；非法字段条目跳过，不拖垮其余资料。
      * 封面绝对路径只接受本地已有且有效的路径（备份本身不携带 coverFile），不接受外部绝对路径。
      */
-    suspend fun applyBackup(items: Map<Long, TrackEnrichment>): Int {
+    suspend fun applyBackup(items: Map<Long, TrackEnrichment>, expected: Map<Long, TrackEnrichment>): Int {
         awaitReady()
         val clean = items.values.mapNotNull { raw ->
             if (raw.trackId <= 0L) return@mapNotNull null
@@ -234,26 +314,29 @@ object EnrichmentStore {
             val artist = MatchRules.cleanOptionalField(raw.artist) ?: return@mapNotNull null
             val album = MatchRules.cleanOptionalField(raw.album) ?: return@mapNotNull null
             val albumArtist = MatchRules.cleanOptionalField(raw.albumArtist) ?: return@mapNotNull null
-            val coverFile = raw.coverFile.takeIf { it.isNotBlank() && validCoverFile(it) }.orEmpty()
+            // Portable backups do not contain images. Keep the local association on undo.
+            val local = expected[raw.trackId]
+            val coverFile = local?.coverFile.orEmpty()
             raw.copy(
                 title = title,
                 artist = artist,
                 album = album,
                 albumArtist = albumArtist,
                 coverFile = coverFile,
-                coverUrl = raw.coverUrl.takeIf { it.startsWith("https://") && it.length <= 2048 && !it.contains(' ') }.orEmpty(),
+                coverUrl = if (coverFile.isNotBlank()) local?.coverUrl.orEmpty() else raw.coverUrl.takeIf { it.startsWith("https://") && it.length <= 2048 && !it.contains(' ') }.orEmpty(),
                 lyricsPlain = MatchRules.cleanLyrics(raw.lyricsPlain),
                 lyricsSynced = MatchRules.cleanLyrics(raw.lyricsSynced),
                 lyricsSource = raw.lyricsSource.take(512),
-                source = raw.source.take(512),
+                source = if (coverFile.isNotBlank()) raw.origins(art = local?.origin("封面").orEmpty()) else raw.source.take(512),
                 confidence = raw.confidence.coerceIn(0, 100),
                 updatedAt = raw.updatedAt.coerceAtLeast(0L)
             )
         }
         return mutex.withLock {
+            check(_items.value == expected) { "本地资料已更新，请重新预览" }
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-                clean.chunked(200).forEach { dao.saveAlbumArt(it) }
-                _items.value = clean.associateBy { it.trackId }
+                dao.saveAlbumArt(clean)
+                _items.value = expected + clean.associateBy { it.trackId }
             }
             clean.size
         }
@@ -282,8 +365,10 @@ object EnrichmentStore {
                         oldItem.source.contains("人工") && !newItem.source.contains("人工") -> oldItem.copy(trackId = new)
                         else -> null
                     }
-                    if (moved != null) writes += moved
-                    deletes += old
+                    if (moved != null) {
+                        writes += moved
+                        deletes += old
+                    }
                 }
                 if (deletes.isNotEmpty()) {
                     if (writes.isNotEmpty()) dao.saveAlbumArt(writes)
@@ -296,6 +381,8 @@ object EnrichmentStore {
         }
     }
 }
+
+internal const val LOCAL_COVER_ORIGIN = "本地目录封面"
 
 fun TrackEntity.resolved(e: TrackEnrichment?) = if (e == null) this else copy(
     title = e.title.ifBlank { title }, artist = e.artist.ifBlank { artist },

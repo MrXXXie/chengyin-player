@@ -51,3 +51,16 @@ captures/
 !.env.example
 __pycache__/
 *.py[cod]
+
+# Local QA and handoff material
+/outputs/
+/_work/
+/work/
+*.bundle
+*.hprof
+*.apks
+*.idsig
+*.wav
+*.flac
+*.dsf
+*.dff

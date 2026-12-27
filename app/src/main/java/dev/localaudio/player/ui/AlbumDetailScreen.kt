@@ -125,7 +125,7 @@ internal fun AlbumDetailScreen(
     onShuffle: (List<TrackEntity>) -> Unit,
     onOpenArtist: (String) -> Unit,
     onTrackMore: (TrackEntity) -> Unit,
-    onTrackClick: (TrackEntity) -> Unit,
+    onTrackClick: ((TrackEntity) -> Unit)? = null,
     albumAction: (@Composable () -> Unit)?
 ) {
     BackHandler(onBack = onBack)
@@ -137,16 +137,8 @@ internal fun AlbumDetailScreen(
         }
     }
 
-    // 按 albumOrder 的相对顺序重排；albumOrder 里没有的曲目排在后面并保持原相对顺序（稳定排序）。
     val ordered = remember(tracks, albumOrder) {
-        val order = albumOrder
-        if (order == null) {
-            tracks
-        } else {
-            val rank = HashMap<Long, Int>()
-            order.forEachIndexed { index, id -> if (!rank.containsKey(id)) rank[id] = index }
-            tracks.sortedWith(compareBy<TrackEntity> { rank[it.id] ?: Int.MAX_VALUE })
-        }
+        dev.localaudio.player.data.AlbumRules.orderedMembers(tracks, albumOrder)
     }
     val entries = remember(ordered) { buildAlbumEntries(ordered) }
 
@@ -282,7 +274,12 @@ internal fun AlbumDetailScreen(
                                     number = entry.number,
                                     isCurrent = isCurrent,
                                     isPlaying = isCurrent && isPlaying,
-                                    onClick = { onTrackClick(track) },
+                                    onClick = {
+                                        if (playable) {
+                                            if (onTrackClick != null) onTrackClick(track)
+                                            else onPlay(ordered, ordered.indexOfFirst { it.id == track.id })
+                                        }
+                                    },
                                     onMore = { onTrackMore(track) }
                                 )
                             }

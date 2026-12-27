@@ -48,7 +48,8 @@ class OnlineMetadataService(private val context: Context) {
         val existing = EnrichmentStore.get(track.id)
         val baseTitle = track.title.trim()
         require(baseTitle.isNotEmpty() && baseTitle != "未知曲目") { "曲目信息不足，无法在线匹配" }
-        val artistHint = MatchRules.artistQuery(track.artist.trim())
+        // A tag with only ALBUMARTIST has no song artist; use the album artist as the per-track query artist.
+        val artistHint = MatchRules.artistQuery(track.artist.trim().ifBlank { track.albumArtist.trim() })
         val hint = if (artistHint.isBlank() && track.titleSource in setOf("mediastore", "filename") &&
             baseTitle == track.displayName.substringBeforeLast('.')) MatchRules.filenameHint(baseTitle) else null
         val searchTitle = hint?.second ?: baseTitle
@@ -303,8 +304,10 @@ class OnlineMetadataService(private val context: Context) {
         ensureActive()
         check(!inconsistent) { "匹配到多个版本" }
         check(!tooMany) { "同名版本过多" }
-        // A fallback can identify a candidate, but partial coverage must never reorder the library.
-        if (versions.isNotEmpty() && (verified.isNotEmpty() || lastError == null)) {
+        // A fallback can identify candidates, but partial coverage (complete=false) must never reorder
+        // the library. Even when a region failed after others returned near versions, surface them for
+        // comparison instead of losing the candidates to a thrown error.
+        if (versions.isNotEmpty()) {
             val options = versions.values.map { v ->
                 val matched = verified.singleOrNull { it.edition == v.id }?.copy(complete = lastError == null)
                 Choice(v, regions[v.id].orEmpty().joinToString(" / "), tables[v.id].orEmpty(), matched, images[v.id].orEmpty())
@@ -461,6 +464,11 @@ class OnlineMetadataService(private val context: Context) {
     internal suspend fun previewCover(choice: Choice): String = withContext(Dispatchers.IO) {
         val url = normalizeCoverUrl(choice.coverUrl)
         if (url.isBlank()) return@withContext ""
+        // Reuse an already cached valid preview for this edition instead of re-downloading every time.
+        val dir = File(app.filesDir, "covers")
+        dir.listFiles().orEmpty()
+            .firstOrNull { it.isFile && it.name.startsWith("${choice.edition.id}_") && validCoverFile(it.path) }
+            ?.let { return@withContext it.path }
         downloadCover(choice.edition.id, url, "")
     }
 

@@ -166,7 +166,7 @@ internal fun SettingsScreen(
                         )
                     }
                     Text(
-                        text = "设置",
+                        text = "设置 · v1.5.0-alpha.1",
                         style = MaterialTheme.typography.titleLarge,
                         color = TextPrimary,
                         fontWeight = FontWeight.Bold,

@@ -22,5 +22,9 @@ fun main() {
     check(AlbumRules.fingerprint(local)==AlbumRules.fingerprint(local.reversed()))
     check(AlbumRules.fingerprint(local)!=AlbumRules.fingerprint(listOf(second,first.copy(artist="B"))))
     check(!AlbumRules.eligible(emptyList()))
+    check(AlbumRules.orderedMembers(local, listOf(34L,22L)) == listOf(first,second))
+    for (bad in listOf(null, listOf(22L), listOf(34L,34L), listOf(34L,91L))) {
+        check(AlbumRules.orderedMembers(local, bad) === local)
+    }
     println("Album PASS: full multidisc + conflicting tags, mismatch, ambiguity, missing, invalidation")
 }

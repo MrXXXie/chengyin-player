@@ -8,8 +8,14 @@
 
 澄音（Chengyin）是一款面向本地曲库与 USB DAC 直连播放的 Android 高保真播放器。它的核心目标不是“能放”，而是：**在 USB DAC 直连档，把无损文件按源采样率与位深逐位送到外置 DAC；DSD 不转 PCM，直接以 DoP 封装送给 DAC；做不到无损的路径直接拒绝，而不是悄悄重采样/降位深。** 同时保留一个兼容性良好的系统混音档（Media3/ExoPlayer），并在界面上把二者清楚分开。
 
-> 当前开发版本 `v1.3.0`（versionCode 15）：代码改动已在工作树完成，**尚未提交、未做 Gradle 构建、未跑门禁/JVM、未做模拟器与真机验证**（见 [CHENGYIN_PROGRESS.md](CHENGYIN_PROGRESS.md)）；已公开发布的最新版为 `v1.2.4`（versionCode 14）。包名 `dev.localaudio.player`，Android 14+ / arm64-v8a。
+> 当前整合版 **v1.5.0-alpha.1**（versionCode 17）仅供本地验收。独立包 dev.localaudio.player.qa.integration，Android 14+ / arm64-v8a。公开稳定版仍为 v1.2.4。见 [资源与验收清单](docs/INTEGRATION_150.md)。
 > 官方 APK 见 [GitHub Releases](https://github.com/MrXXXie/chengyin-player/releases/latest)；仓库只含源码，不含 APK、签名密钥或任何个人数据。
+
+## 开发进度
+
+[版本路线图](ROADMAP.md) · [v1.5 逐项开发计划](docs/PLAN_150.md) · [整合验收](docs/INTEGRATION_150.md)
+
+下一版优先完善自定义歌单。开发分支使用独立验收包，构建命令为 `./gradlew -Pqa=true assembleDebug`。正式下载见下方稳定版。
 
 ## 下载安装
 
@@ -19,28 +25,28 @@
 
 ---
 
-## v1.5.0 界面与曲库管理基础框架（feature/ui-150，开发中）
+## v1.5.0-alpha.1 界面与曲库管理
 
-> 状态：基础框架代码已落盘并通过 `:app:compileDebugKotlin`、JVM 自检（备份 223 断言、播放记忆 197、M3U 229、曲库维护）与隔离目录 debug 构建；**未提交、未真机/模拟器验收、版本号仍为 1.4.0-dev/16**。详见 [CHENGYIN_PROGRESS.md](CHENGYIN_PROGRESS.md) 的 `v1.5.0 基础框架` 一节。
+> 整合资料、音频和界面三条分支。已完成 Debug 构建和部分设备验证，详见 [验证记录](docs/INTEGRATION_150.md)。
 
 - 界面：专辑封面网格（`Adaptive(140dp)`、大字单列卡片）、沉浸式专辑详情、歌手详情与关联专辑、全屏简化设置页、当前播放/迷你条更多入口、队列行大字自适应、歌词行清洗与浅色修复、动态取色算法与 320px 封面解码档、深浅色 themeMode（跟随系统/深色/浅色）。
-- 音乐管理：系统混音播放队列/进度/模式/随机历史持久化并冷启动恢复到暂停态（不自动出声）；M3U/M3U8 导入预览与歌单导出；重复音乐元数据检查；文件移动后唯一元数据重关联；失效引用修复与撤销；歌单与人工校正版本化 JSON 备份/恢复（人工字段保护、可预览、恢复前快照）。
+- 音乐管理：系统队列冷启动恢复到暂停态（精确随机历史待补，USB 只记录状态）；M3U/M3U8 导入预览与歌单导出；重复音乐元数据检查；文件移动后唯一元数据重关联；失效引用修复与撤销；歌单与人工校正版本化 JSON 备份/恢复（人工字段保护、可预览、恢复前快照）。
 - 工具入口：设置 → 曲库与备份工具（M3U、曲库检查、备份恢复、播放记忆）；曲库头部 → 专辑/歌手 → 详情页；播放页/迷你条队列入口。
-- 数据安全：未改 `audio/`、`playback/`、USB 核心；未升级 Room v7；仅兼容读写现有 `playlists` prefs；不自动播放、不删除/移动原始音频文件、不联网。
+- 曲库备份工具仅处理本地数据，不删除或移动原始音频。在线核对需单独触发。
 
 ---
 
-## v1.3.0 真实专辑核验与音乐资料管理（开发中）
+## v1.3.0 引入的真实专辑核验与音乐资料管理
 
-> 状态：`v1.3.0`（versionCode 15）代码改动已在工作树完成，**尚未提交、未做 Gradle 构建、未运行门禁/JVM、未做模拟器与真机验证**；六档证据（已实现/已编译/JVM/模拟器/真机/物理硬件）见 [CHENGYIN_PROGRESS.md](CHENGYIN_PROGRESS.md)。已公开发布的最新版仍是 v1.2.4。
+> 以下功能已纳入整合版，最新进度见 [CHENGYIN_PROGRESS.md](CHENGYIN_PROGRESS.md)。
 
 - 专辑在线核验：单地区核验失败或网络失败后继续后续地区，全部地区失败才报中文业务错误；只有整张专辑唯一完整匹配才应用在线曲序；错误提示统一中文，不再出现英文模板异常。
-- 顺序保护：未核验/失败/取消/离线专辑按本地曲序显示（碟号 → 曲号 → 文件名自然序 → id），数据库不再用标题序隐式排序；已核验专辑缓存恢复完成前显示「正在恢复已核对顺序…」并禁止播放/建队。决策见 [ADR-001](docs/adr/ADR-001-album-local-order.md)。
+- 顺序保护。未核验时保留首次入库顺序，旧库缺少此字段时以 ID 建立一次性迁移基线。仅在全专核验成功后使用在线曲序。详情在曲序恢复期间限制建队。
 - 专辑分组：同一专辑不再因 `albumArtist` 为空而被按歌曲歌手拆成多张卡片；多碟同名曲用本地碟号/曲号消歧；`albumArtist` 可在「校正资料」中人工填写（Room 5→6、match-recovery 1→2）。
 - 安全加固：导出播放服务按调用方白名单与命令收口；HTTP 请求改为 HTTPS 主机白名单 + 手动逐跳重定向（最多 3 跳）；远端元数据/歌词清洗限长。设计见 [docs/METADATA_MATCHING.md](docs/METADATA_MATCHING.md)。
-- 音乐资料管理页面（统计、专辑版本核对、补全缺失资料、检查错误封面、待人工确认、查看匹配记录、管理封面缓存、开始检查曲库）：**产品规格已定稿，UI 本轮未实现，列为后续**，规格与架构说明见 [docs/DESIGN-v1.3.0.md](docs/DESIGN-v1.3.0.md)。
+- 音乐资料管理已支持本地统计、专辑核对、匹配记录和封面缓存。封面内容正确性仍需人工核对。
 - 发布签名：缺 `keystore.properties` 时 `assembleDebug` 正常、`assembleRelease` 直接失败（不产出 debug 签名的 release 包）；签名 A1/A2 与升级注意事项见 [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md)。
-- 测试计划（待独立测试执行）：[docs/v1.3.0-TEST-PLAN.md](docs/v1.3.0-TEST-PLAN.md)。
+- 历史回归测试计划：[docs/v1.3.0-TEST-PLAN.md](docs/v1.3.0-TEST-PLAN.md)。
 
 ## v1.2.4 在线曲序与歌单管理
 

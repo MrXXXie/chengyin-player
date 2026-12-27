@@ -8,8 +8,8 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 AUDIO = ROOT / "app/src/main/java/dev/localaudio/player/audio"
-CHECKS = ("DirectPcm", "DirectHealth", "Dsd", "Spectrum", "Meter")
-SOURCES = ("DirectSeek", "WavLayout", "LeftAlignedPcm", "DirectHealth", "DsdFiles", "SpectrumAnalyzer")
+CHECKS = ("DirectControl", "TrackQueue", "DirectPcm", "DirectHealth", "Dsd", "Spectrum", "Meter")
+SOURCES = ("DirectControl", "UsbDirectModels", "../playback/TrackQueue", "../data/ImportPolicy", "DirectSeek", "WavLayout", "LeftAlignedPcm", "DirectHealth", "DsdFiles", "SpectrumAnalyzer")
 
 
 def unique(directory, pattern):

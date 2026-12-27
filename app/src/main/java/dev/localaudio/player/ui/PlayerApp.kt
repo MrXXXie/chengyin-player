@@ -135,6 +135,10 @@ import dev.localaudio.player.audio.OutputStateStore
 import dev.localaudio.player.audio.SpectrumStore
 import dev.localaudio.player.audio.UsbDirectPlayer
 import dev.localaudio.player.audio.UsbDirectState
+import dev.localaudio.player.audio.streamReady
+import dev.localaudio.player.audio.focusLabel
+import dev.localaudio.player.audio.processingLabel
+import dev.localaudio.player.audio.driverVerified
 import dev.localaudio.player.audio.UsbDirectStore
 import dev.localaudio.player.data.LibraryRepository
 import dev.localaudio.player.data.EnrichmentStore
@@ -624,10 +628,6 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                         onShuffle = shuffleList,
                                         onOpenArtist = { artist -> detail = "artist:$artist" },
                                         onTrackMore = { track -> matching = track },
-                                        onTrackClick = { track ->
-                                            val idx = members.indexOfFirst { it.id == track.id }
-                                            if (idx >= 0 && !albumPending) playList(members, idx)
-                                        },
                                         albumAction = { verified.action() }
                                     )
                                 } else {
@@ -1176,7 +1176,7 @@ private fun AppBottomBar(
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxHeight()
+                        .heightIn(min = 64.dp)
                         .clickable { onSelect(tab) },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
@@ -1612,7 +1612,7 @@ private fun UsbDirectPlayerScreen(
         label = "uacDotAlpha"
     )
     val artworkUri = if (state.trackId >= 0) LibraryRepository.trackUri(state.trackId) else null
-    val bpVerified = !state.isError && state.bitPerfect.startsWith("Verified")
+    val bpVerified = state.driverVerified
     val bpText = when {
         state.bitPerfect.isBlank() -> "流状态待回读"
         bpVerified -> "流状态 Verified"
@@ -1700,8 +1700,11 @@ private fun UsbDirectPlayerScreen(
                 Spacer(Modifier.width(5.dp))
                 Text(
                     text = when {
+                        state.reselect -> "待重连"
                         !state.active -> "已停止"
+                        state.focusRequest != 0L -> "等待焦点"
                         state.paused -> "已暂停"
+                        !state.streamReady -> "协商中"
                         else -> "直连中"
                     },
                     style = MaterialTheme.typography.labelSmall,
@@ -1724,13 +1727,14 @@ private fun UsbDirectPlayerScreen(
                 state.isError && "CLOCK_UNVERIFIED" in state.message -> "时钟未验证 · 已拒播"
                 state.isError && "UNSUPPORTED" in state.message -> "设备不支持 · 已拒播"
                 state.isError -> "直连失败 · 查看下方详情"
-                state.sourceInfo.isBlank() -> if (state.active) "正在协商" else "等待播放"
+                !state.active -> "等待播放"
+                state.focusRequest != 0L -> "等待焦点"
+                !state.streamReady -> if (state.paused) "已暂停" else "正在协商"
                 state.dsd && bpVerified -> "DSD DoP · Verified"
                 state.dsd -> "DSD DoP"
                 state.trackId < 0 -> bpText
-                state.dsp && bpVerified -> "DSP · 非源码位精确"
                 state.dsp -> "DSP · 非源码位精确"
-                state.lossless && bpVerified -> "无损 · Verified"
+                state.lossless && bpVerified -> "位深保持 · 驱动已验证"
                 state.lossless -> "位深保持 · $bpText"
                 else -> "PCM 转换 · $bpText"
             }
@@ -1844,7 +1848,7 @@ private fun UsbDirectPlayerScreen(
                     }
                     Spacer(Modifier.width(9.dp))
                     Text(
-                        "直连技术详情",
+                        "音频信号路径",
                         style = MaterialTheme.typography.titleSmall,
                         color = TextPrimary,
                         modifier = Modifier.weight(1f)
@@ -1866,9 +1870,12 @@ private fun UsbDirectPlayerScreen(
                 }
                 if (detailsOpen) {
                     Spacer(Modifier.height(10.dp))
+                    EvidenceLine("焦点", state.focusLabel, TextSecondary)
+                    EvidenceLine("处理", state.processingLabel, if (state.dsp) Amber else TextSecondary)
                     if (!state.dsd && !LocalCovered.current) {
                         val levels by SpectrumStore.levels.collectAsStateWithLifecycle()
                         levels?.let { level ->
+                            EvidenceLine("频谱", "窗口中心第 ${level.centerFrame} 帧 · 采样时落后播放时钟 ${level.lagMs} ms", TextSecondary)
                             val db = 20 * kotlin.math.log10(level.peak.coerceAtLeast(1e-6f))
                             val rms = 20 * kotlin.math.log10(level.rms.coerceAtLeast(1e-6f))
                             EvidenceLine("表", "源 PCM · ${level.frames} 帧 · 处理前\n".plus(
@@ -1945,7 +1952,7 @@ private fun EvidenceLine(label: String, value: String, color: Color) {
             text = label,
             style = MaterialTheme.typography.labelSmall,
             color = TextTertiary,
-            modifier = Modifier.width(28.dp)
+            modifier = Modifier.width(46.dp)
         )
         Text(
             text = value,

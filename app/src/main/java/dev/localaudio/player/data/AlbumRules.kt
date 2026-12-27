@@ -8,10 +8,25 @@ internal data class AlbumSong(val title: String, val artist: String, val ms: Lon
 internal data class AlbumOrder(val edition: Long, val ids: List<Long>, val complete: Boolean = true)
 
 internal object AlbumRules {
+    /** The display and the playback queue must use the same complete permutation. */
+    fun orderedMembers(local: List<TrackEntity>, verifiedIds: List<Long>?): List<TrackEntity> {
+        if (verifiedIds == null || verifiedIds.size != local.size) return local
+        val byId = local.associateBy { it.id }
+        if (byId.size != local.size || byId.keys != verifiedIds.toSet()) return local
+        return verifiedIds.map { byId.getValue(it) }
+    }
+
     private val COMPILATION_KEYS = setOf("various artists", "various", "va", "群星", "群星合集", "合辑").map(::key)
 
     private fun key(s: String) = Normalizer.normalize(s.trim(), Normalizer.Form.NFKC)
         .lowercase().replace(Regex("""\s+"""), " ")
+
+    /** 严格 key 相同，或仅标点/空格不同（compact 非空）。版本的 Live/Remaster/Deluxe 等词仍保留比较。 */
+    private fun sameText(a: String, b: String): Boolean {
+        if (key(a) == key(b)) return true
+        val ca = MatchRules.compact(a)
+        return ca.isNotEmpty() && ca == MatchRules.compact(b)
+    }
 
     private fun known(s: String): Boolean {
         val t = s.trim()
@@ -70,7 +85,7 @@ internal object AlbumRules {
 
     fun matches(local: List<TrackEntity>, edition: AlbumEdition) =
         edition.id > 0 && local.size == edition.count && eligible(local) &&
-            local.all { key(it.album) == key(edition.album) && (it.year <= 0 || it.year == edition.year) } &&
+            local.all { sameText(it.album, edition.album) && (it.year <= 0 || it.year == edition.year) } &&
             albumArtistMatches(local, edition.artist)
 
     /** 整张专辑的专辑名（首个有效 album）；用于查询串与校验提示。 */
@@ -157,13 +172,16 @@ internal object AlbumRules {
         }
         val n = slots.size
         val tTitle = Array(n) { key(local[it].title) }
+        val tCompact = Array(n) { MatchRules.compact(local[it].title) }
         val tArtist = Array(n) { artistKey(performer(local[it])) }
         val sTitle = Array(n) { key(slots[it].title) }
+        val sCompact = Array(n) { MatchRules.compact(slots[it].title) }
         val sArtist = Array(n) { artistKey(slots[it].artist) }
         fun edges(pred: (AlbumSong, TrackEntity) -> Boolean): Array<IntArray> = Array(n) { i ->
             val s = slots[i]
             (0 until n).filter { j ->
-                abs(local[j].durationMs - s.ms) <= 2000 && tTitle[j] == sTitle[i] &&
+                abs(local[j].durationMs - s.ms) <= 2000 &&
+                    (tTitle[j] == sTitle[i] || (tCompact[j].isNotEmpty() && tCompact[j] == sCompact[i])) &&
                     tArtist[j] == sArtist[i] && pred(s, local[j])
             }.toIntArray()
         }

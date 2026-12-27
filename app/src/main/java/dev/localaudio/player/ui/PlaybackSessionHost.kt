@@ -120,10 +120,12 @@ internal fun PlaybackSessionHost(
         if (memo.source != PlaybackSource.SYSTEM || sourceState == PlaybackSource.USB) return@LaunchedEffect
         val plan = PlaybackRestorePlanner.plan(memo, latestAvailable) ?: return@LaunchedEffect
         val items = plan.items.mapNotNull { it.toMediaItem() }
-        if (items.isEmpty()) return@LaunchedEffect
+        if (items.isEmpty() || !c.isConnected || c.mediaItemCount != 0 || c.playWhenReady ||
+            sourceState != PlaybackSource.SYSTEM) return@LaunchedEffect
         val start = plan.index.coerceIn(0, items.lastIndex)
         val at = plan.positionMs.coerceAtLeast(0L)
         runCatching {
+            c.pause()
             c.setMediaItems(items, start, at)
             c.prepare()
             c.seekTo(start, at)

@@ -35,8 +35,8 @@ android {
         applicationId = "dev.localaudio.player"
         minSdk = 34
         targetSdk = 36
-        versionCode = 16
-        versionName = "1.4.0-dev"
+        versionCode = 17
+        versionName = "1.5.0-alpha.1"
         manifestPlaceholders["appLabel"] = "澄音"
         ndk {
             abiFilters += "arm64-v8a"
@@ -75,10 +75,10 @@ android {
     buildTypes {
         debug {
             isMinifyEnabled = false
-            // QA 验收包：-Pqa=true 时使用独立包名 dev.localaudio.player.qa.audio，与资料验收隔离。
+            // QA 验收包：-Pqa=true 时使用独立包名 dev.localaudio.player.qa.integration，与资料验收隔离。
             if (providers.gradleProperty("qa").orNull == "true") {
-                applicationIdSuffix = ".qa.audio"
-                manifestPlaceholders["appLabel"] = "澄音 音频 QA"
+                applicationIdSuffix = ".qa.integration"
+                manifestPlaceholders["appLabel"] = "澄音 1.5 验收"
             }
         }
         release {

@@ -8,7 +8,7 @@ import kotlin.math.sin
 fun main() = runBlocking {
     val observer = launch(start=CoroutineStart.UNDISPATCHED) { SpectrumStore.bands.collect {} }
     try {
-        for (rate in listOf(44100,48000,96000,192000)) {
+        for (rate in listOf(44100,48000,96000,192000,384000,768000)) {
             SpectrumStore.reset()
             val meter = SpectrumStore.Meter(rate)
             val frames = 1024
@@ -41,7 +41,18 @@ fun main() = runBlocking {
             meter.advance(3L*step+512+rate/10+1)
             delay(25)
             check(SpectrumStore.levels.value == null)
-            println("$rate Hz: center gate, 440 -> 1760 Hz, silence, stale block rejection passed")
+            enqueue(step*4,440)
+            SpectrumStore.reset()
+            meter.advance(4L*step+512)
+            delay(30)
+            check(SpectrumStore.levels.value == null)
+            enqueue(0,1760)
+            meter.advance(512L+rate/20)
+            val level = withTimeout(2000) { SpectrumStore.levels.first { it != null } }!!
+            check(level.centerFrame == 512L && level.lagMs == 50L)
+            check(!meter.begin(1025, 0))
+            check(!meter.begin(0, 0))
+            println("$rate Hz: epoch reset and 50 ms delay,  center gate, 440 -> 1760 Hz, silence, stale block rejection passed")
         }
     } finally { observer.cancelAndJoin() }
 }

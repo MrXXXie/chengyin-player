@@ -236,3 +236,13 @@
 点击版本会下载其封面预览。确认使用此封面后，只有没有内嵌图、封面文件和既有封面地址的曲目会关联这张图。保留原始标签与人工字段。批量写入 Room 后统一更新播放器订阅的校正数据。撤销入口在音乐资料管理的同一张专辑下，按发行编号和字段来源撤销，不移除之后单独替换的图片。预览文件也计入缓存占用，撤销关联不删除文件。
 
 检查缺图时按内嵌图标记和缓存解码结果统计，不判断图片内容。自动补全历史只在本机记录曲目 ID、时间和结果，读取或新增时保留近 90 天最多 500 条。清空记录不影响校正资料。
+
+## 14. metadata-130 增量（2026-12-27，`feature/metadata-130`，基线 `3215424`）
+
+- **本地目录封面（任务 1/4）**：`LocalFallbacks.kt` + `LocalArtworkPlan.kt` + `LocalArtwork.kt`。用户点击“从本地目录补封面”并授予 `READ_MEDIA_IMAGES` 后，仅从 MediaStore 图片中挑选封面类文件名（`cover/folder/front/albumArt/albumArtSmall/albumArtLarge/thumb`，扩展名 jpg/jpeg/png/webp/bmp），匹配曲目所在目录；仅当曲目目录末级是 `Disc N/CD N/Disk N` 时回退到上级目录。仅处理 `!hasEmbeddedArt && coverFile.isBlank() && coverUrl.isBlank()` 的曲目；缓存文件共享，来源记录为 **`本地目录封面`**（可单独撤销）。流程纯本地，不上传。
+- **本地回退补全（任务 1）**：`EnrichmentStore.fillArtistsFromAlbumArtist` 用有效 `albumArtist`（含校正值）补空 `artist`（来源“人工确认”，保留其他字段）；`fillAlbumsFromFolder` 用目录末级补空 `album`（跳过通用目录名与 Disc/CD 目录）；`clearInvalidCoverRefs` 清除失效缓存引用使曲目回到“缺封面”可重新补齐。
+- **封面撤销与缓存（任务 4）**：`removeAlbumArtByOrigin(members, origin)` 精确按来源撤销（`人工确认 iTunes <edition>` 或 `本地目录封面`），只清封面字段并恢复字段级来源，不再因其他字段已校正而跳过；`removeAlbumArt(edition)` 保留兼容。`CachePolicy.kt`：`coverReferencePaths/unusedCoverFiles/cleanupUnusedCovers` 仅清理未被任何 correction 引用的 `*.img` 与超过 60 秒的 `cover_*.tmp`，仍被引用、人工封面、60 秒内新文件（可能正在预览/写入）一律保留。`previewCover` 优先复用该 edition 已缓存的有效文件；`MetadataDialog` 对 `hasEmbeddedArt` 曲目不下载候选封面（`allowCover=false`）。
+- **联网匹配与归一化（任务 2）**：`AlbumRules` 对专辑名/曲目名的相等判定在严格 `key` 之外增加 `MatchRules.compact` 补集（仅保留 Unicode 字母/数字，忽略标点与空格；Live/Remaster/Deluxe 等词仍参与比较）。`reviewAlbum` 在部分地区失败但已有近似候选时返回 `Review(complete=false)` 供比较，UI 仍禁止在 `complete=false` 时应用曲序。`enrich` 本地 `artist` 为空时使用 `albumArtist` 作为查询/置信度艺人；`supplement` 仍不写 `albumArtist`、只补空白。
+- **扫描顺序保持（任务 3）**：`LibraryRepository.scan` 预读已有 `addedOrder`；SAF 文档归一化为 MediaStore ID 时继承原 `addedOrder`，保存时优先保留已有/继承序号，保证未核验专辑顺序在重扫/ID 归一化后不变。
+- **管理页（任务 5）**：`AutoMatchDialog` 在“本地检查”区增加“从本地目录补封面”（含权限请求）、“用专辑艺人补歌手 N”、“按文件夹名补专辑 N”、“清除失效封面引用 N”及结果提示；`LibraryTools` 专辑面板按实际封面来源列出撤销项，“封面缓存”面板显示引用/可清理/总占用并支持二次确认清理。
+- **验证口径**：交接包 harness（lookup41/rules24/enrich23/legacy1/corrupt1/gate4）94/94 PASS；`LocalMetadataCheck.kt` 与 `check_migration_6_7.py` PASS；arm64 QA `assembleDebug` + `lintDebug`（0 errors / 61 warnings / 2 hints）；`Android 模拟器`（Android 14 x86_64）实测管理页本地封面/艺术家/专辑补全、撤销、缓存清理、冷启动与重扫持久化。整合版验证范围见 [验收记录](INTEGRATION_150.md)。

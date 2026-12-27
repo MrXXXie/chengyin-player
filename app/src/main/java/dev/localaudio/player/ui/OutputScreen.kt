@@ -69,6 +69,10 @@ import dev.localaudio.player.audio.OutputState
 import dev.localaudio.player.audio.UsbDacManager
 import dev.localaudio.player.audio.UsbDirectPlayer
 import dev.localaudio.player.audio.UsbDirectState
+import dev.localaudio.player.audio.streamReady
+import dev.localaudio.player.audio.focusLabel
+import dev.localaudio.player.audio.processingLabel
+import dev.localaudio.player.audio.driverVerified
 import dev.localaudio.player.playback.PlaybackService
 import dev.localaudio.player.ui.theme.Amber
 import dev.localaudio.player.ui.theme.Danger
@@ -297,12 +301,9 @@ fun OutputScreen(
                 UsbDacManager.listDacs(context.applicationContext)
             }
             dacs = found
-            val cur = selectedDac
-            if (cur == null || found.none { it.deviceName == cur.deviceName }) {
-                val next = found.firstOrNull()
-                selectedDac = next
-                if (next != null) UsbDirectPlayer.setDevice(context.applicationContext, next)
-            }
+            val selected = UsbDirectPlayer.selectedDeviceName()
+            selectedDac = found.firstOrNull { it.deviceName == selected }
+                ?: found.singleOrNull()?.takeIf { !UsbDirectPlayer.isEnabled() && selected.isBlank() }
             delay(2500)
         }
     }
@@ -315,7 +316,7 @@ fun OutputScreen(
     val deviceInfoLines = remember(devices, usbdacVersion) {
         outDeviceInfo(context, devices, usbdacVersion)
     }
-    val dac = dacs.firstOrNull { it.deviceName == selectedDac?.deviceName } ?: dacs.firstOrNull()
+    val dac = dacs.firstOrNull { it.deviceName == selectedDac?.deviceName }
 
     Column(
         modifier = Modifier
@@ -359,16 +360,16 @@ fun OutputScreen(
             selected = usbState.enabled,
             onClick = {
                 if (!usbState.enabled) {
-                    val target = selectedDac ?: dacs.firstOrNull()
+                    val target = selectedDac ?: dacs.singleOrNull()
                     if (target == null) {
-                        usbMsg = "未检测到 USB DAC，请用 OTG 连接 DAC 后再启用"
+                        usbMsg = if (dacs.isEmpty()) "未检测到 USB DAC，请连接后再启用" else "请先在下方选择一台 USB DAC"
                     } else {
                         selectedDac = target
                         UsbDirectPlayer.setDevice(context.applicationContext, target)
                         if (!UsbDac.hasPermission(context.applicationContext, target)) {
                             usbMsg = "等待 USB 权限弹窗…"
                             UsbDac.requestPermission(context.applicationContext, target) { granted ->
-                                if (granted) {
+                                if (granted && UsbDirectPlayer.selectedDeviceName() == target.deviceName) {
                                     usbMsg = ""
                                     controller?.pause()
                                     UsbDirectPlayer.setEnabled(context.applicationContext, true)
@@ -385,7 +386,7 @@ fun OutputScreen(
                 }
             }
         )
-        val wireRate = Regex("wire=(\\d+)Hz").find(usbState.wireInfo)?.groupValues?.getOrNull(1)
+        val ready = usbState.streamReady
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = Surface2,
@@ -396,14 +397,14 @@ fun OutputScreen(
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("活跃输出", style = MaterialTheme.typography.labelSmall, color = TextTertiary, letterSpacing = 1.2.sp)
+                        Text("音频信号路径", style = MaterialTheme.typography.labelSmall, color = TextTertiary, letterSpacing = 1.2.sp)
                         Spacer(Modifier.height(2.dp))
                         Text(
                             when {
                                 usbState.enabled && usbState.dacName.isNotBlank() -> "USB DAC · ${usbState.dacName}"
                                 usbState.enabled -> "USB DAC 直连"
                                 outputState.mode == OutputMode.EXCLUSIVE -> "AAudio EXCLUSIVE（系统混音请求）"
-                                else -> "系统混音 · 48 kHz"
+                                else -> "系统混音"
                             },
                             style = MaterialTheme.typography.titleSmall,
                             color = TextPrimary,
@@ -415,18 +416,30 @@ fun OutputScreen(
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(modifier = Modifier.fillMaxWidth()) {
-                    OutMetric("采样率", if (usbState.enabled && wireRate != null) "$wireRate Hz" else "跟随源", Modifier.weight(1f))
+                    OutMetric("采样率", if (ready) "${usbState.outputRate} Hz" else "待回读", Modifier.weight(1f))
                     OutMetric(
                         "格式",
                         when {
-                            usbState.dsd -> "DSD DoP"
-                            usbState.dsp -> "PCM · DSP"
-                            usbState.enabled -> "PCM 直写"
-                            else -> "16-bit 解码"
+                            !ready -> "待回读"
+                            usbState.dsd -> "DoP"
+                            else -> "${usbState.outputBits} bit PCM"
                         },
                         Modifier.weight(1f)
                     )
-                    OutMetric("独占", if (usbState.enabled) "绕过混音" else "系统混音", Modifier.weight(1f))
+                    OutMetric("通道", if (ready) "${usbState.outputChannels} ch" else "待回读", Modifier.weight(1f))
+                }
+                if (usbState.enabled) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(usbState.focusLabel + " · " + usbState.processingLabel,
+                        style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    if (ready) {
+                        Text("USB 直连 · " + (if (usbState.paused) "暂停前 · " else "") +
+                            (usbState.health?.clockLabel ?: "暂无反馈数据"),
+                            style = MaterialTheme.typography.bodySmall, color = if (usbState.driverVerified) Teal else Amber)
+                    }
+                } else {
+                    Text(outputState.activeEvidence.ifBlank { "系统输出参数尚未回读" },
+                        style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(
@@ -455,9 +468,10 @@ fun OutputScreen(
         if (usbState.enabled || usbState.isError) {
             val status = when {
                 usbState.isError && usbState.message.isNotBlank() -> usbState.message
+                usbState.active && !usbState.paused && !ready -> "正在协商 USB 格式"
                 usbState.active && !usbState.paused ->
                     "直连播放中" + if (usbState.dacName.isNotBlank()) " · ${usbState.dacName}" else ""
-                usbState.paused -> "已暂停 · USB 直连"
+                usbState.paused -> usbState.message.ifBlank { "已暂停 · USB 直连" }
                 else -> usbState.message.ifBlank { "USB DAC 直连已启用" }
             }
             if (status.isNotBlank()) {
@@ -495,13 +509,16 @@ fun OutputScreen(
                 }
             }
         } else {
+            if (usbState.enabled && (dac == null || usbState.reselect)) {
+                Text("请选择设备并确认 USB 授权。连接后不会自动播放。", color = Amber)
+            }
             dacs.forEach { item ->
                 val sel = item.deviceName == dac?.deviceName
                 OutChoiceCard(
                     icon = Icons.Rounded.Usb,
                     iconTint = Teal,
                     title = item.productName.ifBlank { "USB DAC" },
-                    subtitle = if (sel && usbState.enabled) "当前直连设备" else "点击选择",
+                    subtitle = if (sel && usbState.enabled) "已选择 · 切换设备将停止当前直连" else "点击选择",
                     selected = sel,
                     onClick = {
                         selectedDac = item
@@ -511,7 +528,7 @@ fun OutputScreen(
                     }
                 )
             }
-            if (dac != null && !UsbDac.hasPermission(context.applicationContext, dac)) {
+            if (dac != null && !runCatching { UsbDac.hasPermission(context.applicationContext, dac) }.getOrDefault(false)) {
                 OutlinedButton(
                     onClick = {
                         UsbDac.requestPermission(context.applicationContext, dac) { granted ->

@@ -46,25 +46,40 @@ class DirectService : Service() {
 
     private lateinit var session: MediaSession
     private val audio by lazy { getSystemService(AudioManager::class.java) }
-    private var hasFocus = false
-    private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-        .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
-        .setWillPauseWhenDucked(true)
-        .setOnAudioFocusChangeListener { change ->
-            // Never attenuate direct PCM/DoP or resume unexpectedly after an interruption.
-            if (change < 0) pauseDirect()
-        }.build()
+    private var focus: AudioFocusRequest? = null
+    private val hasFocus get() = focus != null
 
-    private fun pauseDirect() {
-        val state=UsbDirectStore.snapshot()
-        if (state.active && !state.paused) UsbDirectPlayer.pauseOrResume()
+    private fun requestFocus(): Boolean {
+        if (hasFocus) return true
+        lateinit var request: AudioFocusRequest
+        request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+            .setWillPauseWhenDucked(true)
+            .setOnAudioFocusChangeListener { change ->
+                if (focus === request && change < 0) {
+                    // Pause even for ducking. A later gain never starts USB playback.
+                    releaseFocus()
+                    endLease()
+                    UsbDirectPlayer.pause("音频焦点被占用，已暂停，请手动继续")
+                }
+            }.build()
+        val granted = try {
+            audio.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        } catch (e: RuntimeException) {
+            Log.w("DirectService", "Focus request failed", e)
+            false
+        }
+        if (granted) focus = request
+        return granted
     }
 
+    private fun pauseDirect() = UsbDirectPlayer.pause()
+
     private fun releaseFocus() {
-        if (!hasFocus) return
-        hasFocus = false
-        try { audio.abandonAudioFocusRequest(focus) }
+        val request = focus ?: return
+        focus = null
+        try { audio.abandonAudioFocusRequest(request) }
         catch (e: RuntimeException) { Log.w("DirectService", "Focus release failed", e) }
     }
 
@@ -105,25 +120,25 @@ class DirectService : Service() {
             }
         }
         scope.launch {
-            UsbDirectStore.state.distinctUntilChangedBy { listOf(it.active,it.paused,it.trackId,it.title) }
+            UsbDirectStore.state.distinctUntilChangedBy { listOf(it.active,it.paused,it.trackId,it.title,it.focusRequest,it.isError) }
                 .collectLatest { state ->
                     val active=state.active
                     val paused=state.paused
                     val title=state.title
-                    if (active && !paused) {
-                        if (!hasFocus) hasFocus = try {
-                            audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-                        } catch (e: RuntimeException) {
-                            Log.w("DirectService", "Focus request failed", e)
-                            false
-                        }
-                        if (!hasFocus) {
+                    if (active && state.focusRequest != 0L) {
+                        if (!requestFocus()) {
                             endLease()
-                            pauseDirect()
-                            return@collectLatest
+                            UsbDirectPlayer.pause("未获音频焦点，请稍后手动重试")
+                        } else if (maintainLease()) {
+                            UsbDirectPlayer.grant(state.focusRequest)
                         }
-                        if (!maintainLease()) return@collectLatest
-                    } else if (paused || state.isError) {
+                        return@collectLatest
+                    }
+                    if (active && !paused && !hasFocus) {
+                        UsbDirectPlayer.pause("音频焦点已失效，请手动继续")
+                        return@collectLatest
+                    }
+                    if (paused || state.isError) {
                         endLease()
                         releaseFocus()
                     }
@@ -163,6 +178,7 @@ class DirectService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
+        if (UsbDirectStore.snapshot().active) UsbDirectPlayer.interrupt("直连服务已结束，请手动继续")
         try {
             endLease()
             releaseFocus()

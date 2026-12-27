@@ -35,6 +35,8 @@ class LibraryRepository(private val context: Context) {
     suspend fun scan(media: Boolean, sources: Set<String>, excluded: Set<String>, recursive: Boolean,
         policy: ImportPolicy, progress: (String) -> Unit): String = withContext(Dispatchers.IO) {
         val found = linkedMapOf<Long, TrackEntity>()
+        // Orders already persisted; used when a SAF document is reconciled to its MediaStore id mid-scan.
+        val previousOrders = runCatching { dao.snapshot().associate { it.id to it.addedOrder } }.getOrDefault(emptyMap())
         val mediaIds = hashSetOf<Long>()
         val timedIds = hashSetOf<Long>()
         var unknownSize = 0
@@ -185,7 +187,12 @@ class LibraryRepository(private val context: Context) {
                     val previousId = pendingDocuments.remove(physical)
                     if (previousId != null && previousId != id && previousId in found && id !in found) {
                         val document = found.remove(previousId)!!
-                        found[id] = document.copy(id=id, durationMs=document.durationMs.takeIf { it>0 } ?: c.getLong(5))
+                        val inherited = previousOrders[previousId] ?: previousOrders[id] ?: 0L
+                        found[id] = document.copy(
+                            id = id,
+                            durationMs = document.durationMs.takeIf { it > 0 } ?: c.getLong(5),
+                            addedOrder = document.addedOrder.takeIf { it > 0 } ?: inherited
+                        )
                     }
                     if (blocked("$disk:$path")) skipped++ else take(Entry(
                         ContentUris.withAppendedId(collection,id),c.getString(1).orEmpty(),c.getString(2).orEmpty(),
@@ -201,7 +208,12 @@ class LibraryRepository(private val context: Context) {
         var nextOrder = (existing.values.maxOfOrNull { it.addedOrder } ?: 0L) + 1L
         val ordered = found.values.map { t ->
             val old = existing[t.id]
-            if (old != null) t.copy(addedOrder = old.addedOrder) else t.copy(addedOrder = nextOrder++)
+            val keep = when {
+                old != null && old.addedOrder > 0 -> old.addedOrder
+                t.addedOrder > 0 -> t.addedOrder
+                else -> 0L
+            }
+            if (keep > 0L) t.copy(addedOrder = keep) else t.copy(addedOrder = nextOrder++)
         }
         val preserve = failed > 0 || found.isEmpty() && policy == ImportPolicy()
         if (preserve) {

@@ -102,7 +102,10 @@ internal fun MetadataDialog(track: TrackEntity, close: () -> Unit) {
                 busy=true
                 scope.launch {
                     try {
-                        val result=OnlineMetadataService(app).enrich(track.copy(title=item.title,artist=item.artist,album=item.album,albumArtist=item.albumArtist))
+                        val result=OnlineMetadataService(app).enrich(
+                            track.copy(title=item.title,artist=item.artist,album=item.album,albumArtist=item.albumArtist),
+                            allowCover=!track.hasEmbeddedArt
+                        )
                         found=result.takeIf { it.confidence>0 || it.hasLyrics || it.hasCover && !valid }
                         note=if(found==null) "无匹配结果" else "请核对候选"
                     } catch(e:CancellationException){ throw e }
