@@ -4,6 +4,9 @@ import android.app.*
 import android.content.Context
 import android.content.Intent
 import android.os.PowerManager
+import android.os.SystemClock
+import android.util.Log
+import dev.localaudio.player.audio.DirectLease
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -24,6 +27,23 @@ class DirectService : Service() {
             .apply { setReferenceCounted(false) }
     }
 
+    private val lease = DirectLease({ lock.isHeld }, { lock.acquire(it) }, { lock.release() })
+
+    private fun maintainLease(): Boolean = try {
+        lease.maintain(SystemClock.elapsedRealtime())
+        true
+    } catch (e: RuntimeException) {
+        Log.e("DirectService", "Unable to maintain USB wake lock", e)
+        pauseDirect()
+        UsbDirectStore.update { it.copy(isError = true, message = "后台唤醒锁不可用，已请求暂停") }
+        false
+    }
+
+    private fun endLease() {
+        try { lease.end() }
+        catch (e: RuntimeException) { Log.e("DirectService", "USB wake lock release failed", e) }
+    }
+
     private lateinit var session: MediaSession
     private val audio by lazy { getSystemService(AudioManager::class.java) }
     private var hasFocus = false
@@ -42,8 +62,10 @@ class DirectService : Service() {
     }
 
     private fun releaseFocus() {
-        if (hasFocus) audio.abandonAudioFocusRequest(focus)
-        hasFocus=false
+        if (!hasFocus) return
+        hasFocus = false
+        try { audio.abandonAudioFocusRequest(focus) }
+        catch (e: RuntimeException) { Log.w("DirectService", "Focus release failed", e) }
     }
 
     override fun onBind(intent: Intent?) = null
@@ -76,20 +98,33 @@ class DirectService : Service() {
             .addAction(Notification.Action.Builder(null,"停止",stop).build())
         startForeground(203,builder.setContentTitle("USB DAC 直连").build())
         scope.launch {
+            while (isActive) {
+                delay(DirectLease.CHECK_MS)
+                val state = UsbDirectStore.snapshot()
+                if (hasFocus && state.active && !state.paused) maintainLease()
+            }
+        }
+        scope.launch {
             UsbDirectStore.state.distinctUntilChangedBy { listOf(it.active,it.paused,it.trackId,it.title) }
                 .collectLatest { state ->
                     val active=state.active
                     val paused=state.paused
                     val title=state.title
                     if (active && !paused) {
-                        if (!hasFocus) hasFocus = audio.requestAudioFocus(focus)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+                        if (!hasFocus) hasFocus = try {
+                            audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+                        } catch (e: RuntimeException) {
+                            Log.w("DirectService", "Focus request failed", e)
+                            false
+                        }
                         if (!hasFocus) {
+                            endLease()
                             pauseDirect()
                             return@collectLatest
                         }
-                        if (!lock.isHeld) lock.acquire()
-                    } else {
-                        if (lock.isHeld) lock.release()
+                        if (!maintainLease()) return@collectLatest
+                    } else if (paused || state.isError) {
+                        endLease()
                         releaseFocus()
                     }
                     session.setMetadata(MediaMetadata.Builder()
@@ -107,8 +142,14 @@ class DirectService : Service() {
                         },state.positionMs,if(active && !paused) 1f else 0f).build())
                     session.isActive=active
                     if (!active) {
-                        delay(800) // allow gap between adjacent tracks
-                        if (!UsbDirectStore.snapshot().active) stopSelf()
+                        // Keep an existing lease through the queue handoff. collectLatest cancels
+                        // this block when the next track opens. Never acquire for an idle service.
+                        delay(DirectLease.GAP_MS)
+                        if (!UsbDirectStore.snapshot().active) {
+                            endLease()
+                            releaseFocus()
+                            stopSelf()
+                        }
                     } else notifications.notify(203,builder.setContentTitle(title)
                         .setContentText(if (paused) "USB DAC · 已暂停" else "USB DAC · 直连播放").build())
                 }
@@ -122,10 +163,13 @@ class DirectService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
-        session.release()
-        releaseFocus()
-        if (lock.isHeld) lock.release()
-        super.onDestroy()
+        try {
+            endLease()
+            releaseFocus()
+            session.release()
+        } finally {
+            super.onDestroy()
+        }
     }
 
     companion object {

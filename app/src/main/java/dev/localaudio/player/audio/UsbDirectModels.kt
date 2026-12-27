@@ -17,6 +17,7 @@ data class UsbDirectState(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val bitPerfect: String = "",
+    val health: DirectHealth? = null,
     val pcmCrc32: String = "",
     val lossless: Boolean = false,
     val dsd: Boolean = false,

@@ -264,6 +264,18 @@ object UsbDirectPlayer {
         private var wire: StreamFormat? = null
 
         private var lastUiUpdate = 0L
+        private var driver: dev.usbdac.DacStream? = null
+
+        private fun health(): DirectHealth? {
+            val stream = driver ?: return null
+            return try {
+                with(stream.stats()) {
+                    DirectHealth(feedbackActive, feedbackLocked, feedbackStale, feedbackReports,
+                        feedbackAgeMs, feedbackRateHz, feedbackRejected, feedbackEmpty, feedbackTimeouts,
+                        feedbackErrors, bufferMs, underruns, lostFrames)
+                }
+            } catch (_: Exception) { null }
+        }
         private val crc = CRC32()
         @Volatile
         private var crcHex = ""
@@ -312,7 +324,7 @@ object UsbDirectPlayer {
             update {
                 it.copy(
                     paused = paused,
-                    message = if (paused) "已暂停（DAC 保持锁定）" else "正在以 UAC 直连播放"
+                    message = if (paused) "已暂停" else "正在以 UAC 直连播放"
                 )
             }
             lock.withLock { cond.signalAll() }
@@ -340,6 +352,7 @@ object UsbDirectPlayer {
                     positionMs = clamped,
                     pcmCrc32 = "",
                     bitPerfect = "",
+                    health = null,
                     wireInfo = "",
                     sourceInfo = "",
                     lossless = false,
@@ -368,7 +381,7 @@ object UsbDirectPlayer {
         }
 
         private fun publish(force: Boolean = false) {
-            val now = System.currentTimeMillis()
+            val now = android.os.SystemClock.elapsedRealtime()
             if (!force && now - lastUiUpdate < 200) return
             lastUiUpdate = now
             val fmt = wire
@@ -394,13 +407,15 @@ object UsbDirectPlayer {
             } else {
                 ""
             }
+            val sample = health()
             update { st ->
+                if (!running || pendingSeekFrame >= 0) return@update st
                 st.copy(
-                    active = running || st.active,
+                    health = sample,
                     paused = paused,
                     positionMs = if (fmt != null) posMs.coerceIn(0L, if (track.durationMs > 0) track.durationMs else posMs) else st.positionMs,
                     wireInfo = wireInfo.ifBlank { st.wireInfo },
-                    bitPerfect = bp ?: st.bitPerfect,
+                    bitPerfect = bp.orEmpty(),
                     pcmCrc32 = crcHex.ifBlank { st.pcmCrc32 },
                     lossless = losslessChain,
                     dsd = dsdChain,
@@ -467,6 +482,7 @@ object UsbDirectPlayer {
                 }
                 val stream = s.openStream(fmt)
                 val dop = DsdDopOutput(stream, ch, fmt.subslotBytes, true)
+                driver = stream
                 output = dop
                 wire = fmt
                 dsdChain = true
@@ -489,7 +505,7 @@ object UsbDirectPlayer {
                 update { it.copy(pcmCrc32 = "", durationMs = durMs) }
                 publish(force = true)
                 update {
-                    it.copy(message = if (paused) "已暂停（DAC 保持锁定）" else "正在以 USB DAC 直连播放")
+                    it.copy(message = if (paused) "已暂停" else "正在以 USB DAC 直连播放")
                 }
 
                 val frameChunk = 4096
@@ -722,6 +738,7 @@ object UsbDirectPlayer {
                     )
                 }
                 val stream = s.openStream(fmt)
+                driver = stream
                 output = stream
                 wire = fmt
                 if (paused) {
@@ -761,7 +778,7 @@ object UsbDirectPlayer {
                 update { it.copy(pcmCrc32 = "") }
                 publish(force = true)
                 update {
-                    it.copy(message = if (paused) "已暂停（DAC 保持锁定）" else "正在以 UAC 直连播放")
+                    it.copy(message = if (paused) "已暂停" else "正在以 UAC 直连播放")
                 }
 
                 val rawFrames = 1024
@@ -882,6 +899,7 @@ object UsbDirectPlayer {
                 }
                 return false
             } finally {
+                driver = null
                 runCatching { source?.close() }
                 runCatching { session?.close() }
                 session = null

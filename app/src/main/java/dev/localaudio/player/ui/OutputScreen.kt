@@ -457,7 +457,7 @@ fun OutputScreen(
                 usbState.isError && usbState.message.isNotBlank() -> usbState.message
                 usbState.active && !usbState.paused ->
                     "直连播放中" + if (usbState.dacName.isNotBlank()) " · ${usbState.dacName}" else ""
-                usbState.paused -> "已暂停 · DAC 保持锁定"
+                usbState.paused -> "已暂停 · USB 直连"
                 else -> usbState.message.ifBlank { "USB DAC 直连已启用" }
             }
             if (status.isNotBlank()) {

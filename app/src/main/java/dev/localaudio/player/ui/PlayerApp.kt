@@ -1653,6 +1653,18 @@ private fun UsbDirectPlayerScreen(
                     if (state.wireInfo.isNotBlank()) {
                         EvidenceLine("线", state.wireInfo, Teal)
                     }
+                    val health = state.health
+                    if (health == null) {
+                        EvidenceLine("反馈", "暂无驱动统计", TextSecondary)
+                    } else {
+                        EvidenceLine("反馈", (if (state.paused || !state.active) "末次采样 · " else "") + health.clockDetails,
+                            if (health.lockConfirmed) Teal else Amber)
+                        EvidenceLine("报告", "收到 ${health.reports} · 拒绝 ${health.rejected} · 空包 ${health.empty}", TextSecondary)
+                        EvidenceLine("异常", "超时 ${health.timeouts} · 错误 ${health.errors}", TextSecondary)
+                        EvidenceLine("传输", "缓冲 ${health.bufferMs} ms · 欠载 ${health.underruns} · 丢帧 ${health.lostFrames}",
+                            if (health.transportClean) Teal else Amber)
+                    }
+                    EvidenceLine("输出", "物理输出未测量", TextSecondary)
                     if (state.bitPerfect.isNotBlank()) {
                         EvidenceLine("流", state.bitPerfect, if (bpVerified) Teal else Amber)
                     }
