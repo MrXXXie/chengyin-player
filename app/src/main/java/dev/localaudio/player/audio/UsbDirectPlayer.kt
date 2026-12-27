@@ -282,8 +282,7 @@ object UsbDirectPlayer {
         @Volatile
         private var losslessChain = false
 
-        @Volatile
-        private var pendingSeekFrame: Long = -1L
+        private val seeks = DirectSeek()
 
         @Volatile
         private var playRate: Int = 0
@@ -345,7 +344,7 @@ object UsbDirectPlayer {
             val dur = track.durationMs.coerceAtLeast(0L)
             val clamped = if (dur > 0) positionMs.coerceIn(0L, dur) else positionMs.coerceAtLeast(0L)
             val target = ((clamped.toDouble() * rate) / 1000.0).toLong().coerceAtLeast(0L)
-            pendingSeekFrame = target
+            if (!seeks.offer(target)) return
             SpectrumStore.reset()
             update {
                 it.copy(
@@ -366,9 +365,9 @@ object UsbDirectPlayer {
         }
 
         private fun waitWhilePaused() {
-            while (running && paused && pendingSeekFrame < 0) {
+            while (running && paused && !seeks.pending) {
                 lock.withLock {
-                    if (running && paused && pendingSeekFrame < 0) {
+                    if (running && paused && !seeks.pending) {
                         try {
                             cond.await(50, TimeUnit.MILLISECONDS)
                         } catch (_: InterruptedException) {
@@ -409,7 +408,7 @@ object UsbDirectPlayer {
             }
             val sample = health()
             update { st ->
-                if (!running || pendingSeekFrame >= 0) return@update st
+                if (!running || seeks.pending) return@update st
                 st.copy(
                     health = sample,
                     paused = paused,
@@ -480,6 +479,7 @@ object UsbDirectPlayer {
                         "DoP 线格式异常：channels=${fmt.channels} validBits=${fmt.validBits} subslot=${fmt.subslotBytes}"
                     )
                 }
+                if (!running || seeks.pending) return false
                 val stream = s.openStream(fmt)
                 val dop = DsdDopOutput(stream, ch, fmt.subslotBytes, true)
                 driver = stream
@@ -512,10 +512,10 @@ object UsbDirectPlayer {
                 val raw = ByteBuffer.allocateDirect(frameChunk * ch)
                 val crcScratch = ByteArray(16 * 1024)
                 while (running) {
-                    if (pendingSeekFrame >= 0) return false
+                    if (seeks.pending) return false
                     waitWhilePaused()
                     if (!running) return false
-                    if (pendingSeekFrame >= 0) return false
+                    if (seeks.pending) return false
                     raw.clear()
                     val n = src.read(raw, frameChunk)
                     if (n < 0) break
@@ -527,7 +527,7 @@ object UsbDirectPlayer {
                     while (raw.hasRemaining() && running) {
                         waitWhilePaused()
                         if (!running) return false
-                        if (pendingSeekFrame >= 0) return false
+                        if (seeks.pending) return false
                         val before = raw.position()
                         val accepted = dop.write(raw)
                         if (accepted == 0) {
@@ -593,7 +593,7 @@ object UsbDirectPlayer {
 
         private fun awaitDrain(stream: PcmOutput, timeoutMs: Long, meter: SpectrumStore.Meter? = null): Boolean {
             var deadline = android.os.SystemClock.elapsedRealtime() + timeoutMs
-            while (running && pendingSeekFrame < 0) {
+            while (running && !seeks.pending) {
                 if (paused) {
                     waitWhilePaused()
                     deadline = android.os.SystemClock.elapsedRealtime() + timeoutMs
@@ -613,14 +613,10 @@ object UsbDirectPlayer {
             try {
                 var startFrame = 0L
                 while (running) {
-                    val pending = pendingSeekFrame
-                    if (pending >= 0) {
-                        pendingSeekFrame = -1L
-                        startFrame = pending
-                    }
                     ended = playSegment(startFrame)
-                    if (ended || !running) break
-                    if (pendingSeekFrame < 0) break
+                    if (!running) break
+                    startFrame = seeks.nextOrClose() ?: break
+                    ended = false
                 }
             } catch (t: Throwable) {
                 ended = false
@@ -685,6 +681,7 @@ object UsbDirectPlayer {
             var totalBytesWritten = 0L
             var lastLog = 0L
             try {
+                if (!running || seeks.pending) return false
                 val s = UsbDac.open(context, dac, DacConfig(requireHardwareVolume = false))
                 session = s
                 Log.i(TAG, "DAC opened in ${System.currentTimeMillis() - t0}ms: ${dac.productName} startFrame=$startFrame")
@@ -737,6 +734,7 @@ object UsbDirectPlayer {
                         "DAC 不支持 ${src.sampleRate}Hz（协商为 ${fmt.sampleRate}Hz），已拒绝重采样"
                     )
                 }
+                if (!running || seeks.pending) return false
                 val stream = s.openStream(fmt)
                 driver = stream
                 output = stream
@@ -795,10 +793,10 @@ object UsbDirectPlayer {
                     raw
                 }
                 while (running) {
-                    if (pendingSeekFrame >= 0) return false
+                    if (seeks.pending) return false
                     waitWhilePaused()
                     if (!running) return false
-                    if (pendingSeekFrame >= 0) return false
+                    if (seeks.pending) return false
                     raw.clear()
                     val n = src.read(raw, rawFrames * srcFrameBytes)
                     if (n < 0) break
@@ -846,7 +844,7 @@ object UsbDirectPlayer {
                     while (outBuf.hasRemaining() && running) {
                         waitWhilePaused()
                         if (!running) return false
-                        if (pendingSeekFrame >= 0) return false
+                        if (seeks.pending) return false
                         val before = outBuf.position()
                         val accepted = stream.write(outBuf)
                         if (!paused) meter.advance(stream.playedFrames)
@@ -920,23 +918,7 @@ object UsbDirectPlayer {
             // The pump clears the raw buffer before read(); data always starts at offset 0.
             val base = 0
             if (source.rawLeftJustified32) {
-                // dr_flac s32 output is left-justified (e.g. 24-bit samples occupy bits 31..8).
-                // Shift right to the exact target bit depth, then place it in the wire slot.
-                val bits = source.bits
-                val shift = 32 - bits
-                val srcBytes = (bits + 7) / 8
-                val wireBytes = wireSubslotBytes
-                val pad = wireBytes - srcBytes
-                if (pad < 0) throw IllegalStateException("DAC 槽位 ${wireBytes}B < 目标 $srcBytes B")
-                for (f in 0 until frames) {
-                    for (c in 0 until channels) {
-                        val off = base + (f * channels + c) * 4
-                        val v = raw.getInt(off) shr shift
-                        for (i in 0 until pad) out.put(0)
-                        for (i in 0 until srcBytes) out.put(((v shr (8 * i)) and 0xFF).toByte())
-                    }
-                }
-                raw.position(base + frames * channels * 4)
+                packLeftAlignedPcm(raw, frames * channels, source.bits, wireSubslotBytes, out)
                 return
             }
             if (source.rawIsFloat) {
@@ -1108,7 +1090,7 @@ object UsbDirectPlayer {
         val uri = LibraryRepository.trackUri(track.id)
         Log.i(
             TAG,
-            "openSource: name=${track.displayName} mime=${track.mimeType} bits=${track.bitDepth} " +
+            "openSource: mime=${track.mimeType} bits=${track.bitDepth} " +
                 "sr=${track.sampleRate} codec=${track.codec}"
         )
         val losslessSource = mime.contains("wav") || mime.contains("wave") ||
@@ -1146,15 +1128,17 @@ object UsbDirectPlayer {
     private class WavPcmSource(
         private val channel: FileChannel,
         private val closeables: List<Closeable>,
-        override val sampleRate: Int,
-        override val channels: Int,
-        override val bits: Int,
-        override val rawIsFloat: Boolean,
+        private val layout: WavLayout,
         private val dataBytes: Long,
-        private val frameBytes: Int,
         private val baseOffset: Long
     ) : PcmSource {
-        override val rawSampleBytes: Int = if (rawIsFloat) 4 else ((bits + 7) / 8)
+        override val sampleRate = layout.rate
+        override val channels = layout.channels
+        override val bits = layout.bits
+        override val rawIsFloat = layout.floating
+        override val rawLeftJustified32 = layout.leftAligned32
+        override val rawSampleBytes = layout.containerBits / 8
+        private val frameBytes = layout.frameBytes
         override val description: String =
             if (rawIsFloat) "WAV 32bit float（float → 32bit 整数）" else "WAV 直读（无解码、无重采样）"
         private var framesRead = 0L
@@ -1191,10 +1175,10 @@ object UsbDirectPlayer {
                 }
                 return -1
             }
-            val aligned = (total / frameBytes) * frameBytes
-            framesRead += aligned / frameBytes
-            into.position(start + aligned)
-            return aligned
+            if (total % frameBytes != 0) throw EOFException("WAV 数据截断在帧内")
+            layout.checkPadding(into, start, total)
+            framesRead += total / frameBytes
+            return total
         }
 
         override fun seekToFrame(frame: Long): Boolean {
@@ -1217,7 +1201,6 @@ object UsbDirectPlayer {
     }
 
     private fun openWavSource(context: Context, uri: Uri): PcmSource {
-        fun le16(b: ByteArray, o: Int): Int = (b[o].toInt() and 0xFF) or ((b[o + 1].toInt() and 0xFF) shl 8)
         fun le32(b: ByteArray, o: Int): Long =
             (b[o].toLong() and 0xFF) or ((b[o + 1].toLong() and 0xFF) shl 8) or
                 ((b[o + 2].toLong() and 0xFF) shl 16) or ((b[o + 3].toLong() and 0xFF) shl 24)
@@ -1225,11 +1208,7 @@ object UsbDirectPlayer {
         val headerInput = context.contentResolver.openInputStream(uri)
             ?: throw IllegalStateException("无法打开文件")
         var dataOffset = -1L
-        var fmtTag = 0
-        var channels = 0
-        var sampleRate = 0
-        var bits = 0
-        var blockAlign = 0
+        var layout: WavLayout? = null
         var dataBytes = -1L
         try {
             var counted = 0L
@@ -1256,17 +1235,12 @@ object UsbDirectPlayer {
                 val size = le32(hdr, 4)
                 when (id) {
                     "fmt " -> {
-                        val fmt = readFully(size.toInt())
-                        fmtTag = le16(fmt, 0)
-                        channels = le16(fmt, 2)
-                        sampleRate = le32(fmt, 4).toInt()
-                        blockAlign = le16(fmt, 12)
-                        bits = le16(fmt, 14)
-                        if (fmtTag == 0xFFFE && fmt.size >= 26) fmtTag = le16(fmt, 24)
+                        require(layout == null && size in 16L..65553L) { "WAV 格式块长度异常或重复" }
+                        layout = WavLayout.parse(readFully(size.toInt()))
                         if (size % 2 == 1L) readFully(1)
                     }
                     "data" -> {
-                        dataBytes = if (size <= 0 || size >= 0xFFFFFFFFL) -1L else size
+                        dataBytes = size
                         dataOffset = counted
                         break
                     }
@@ -1289,23 +1263,7 @@ object UsbDirectPlayer {
         } finally {
             runCatching { headerInput.close() }
         }
-        val isFloat = fmtTag == 3
-        if (fmtTag != 1 && fmtTag != 3) {
-            throw IllegalStateException("WAV 编码格式 $fmtTag 暂不支持（仅支持 PCM / IEEE float）")
-        }
-        if (bits != 16 && bits != 24 && bits != 32) {
-            throw IllegalStateException("WAV 位深 $bits 暂不支持（支持 16/24/32）")
-        }
-        if (isFloat && bits != 32) throw IllegalStateException("WAV 浮点仅支持 32-bit")
-        if (channels <= 0 || sampleRate <= 0) throw IllegalStateException("WAV 参数非法")
-        val sampleBytes = if (isFloat) 4 else ((bits + 7) / 8)
-        val expectedAlign = channels * sampleBytes
-        val frameBytes = blockAlign.takeIf { it > 0 } ?: expectedAlign
-        if (frameBytes != expectedAlign) {
-            throw IllegalStateException("WAV 块对齐 $frameBytes 与声道×采样字节 $expectedAlign 不一致，暂不支持")
-        }
-        val targetBits = if (isFloat) 32 else bits
-        if (dataOffset < 0) throw IllegalStateException("WAV 缺少 data 块")
+        val format = requireNotNull(layout) { "WAV 缺少格式块" }
         val afd = context.contentResolver.openAssetFileDescriptor(uri, "r")
             ?: throw IllegalStateException("无法重新打开 WAV 文件")
         val fis = FileInputStream(afd.parcelFileDescriptor.fileDescriptor)
@@ -1314,17 +1272,13 @@ object UsbDirectPlayer {
         return try {
             val fileEnd = if (afd.length > 0) afd.startOffset + afd.length else channel.size()
             val available = (fileEnd - baseOffset).coerceAtLeast(0L)
-            val declared = if (dataBytes > 0) dataBytes else available
+            val declared = format.audioLength(dataBytes, available)
             channel.position(baseOffset)
             WavPcmSource(
                 channel = channel,
                 closeables = listOf(channel, fis, afd),
-                sampleRate = sampleRate,
-                channels = channels,
-                bits = targetBits,
-                rawIsFloat = isFloat,
+                layout = format,
                 dataBytes = declared,
-                frameBytes = frameBytes,
                 baseOffset = baseOffset
             )
         } catch (t: Throwable) {
