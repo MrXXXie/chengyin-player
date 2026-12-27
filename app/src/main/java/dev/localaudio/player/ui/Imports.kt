@@ -3,6 +3,7 @@ package dev.localaudio.player.ui
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -127,7 +128,7 @@ internal fun ImportDialog(repository: LibraryRepository, dismiss: () -> Unit) {
         },
         confirmButton = { TextButton({
             if (job != null) job?.cancel()
-            else if (media && context.checkSelfPermission(Manifest.permission.READ_MEDIA_AUDIO) != 0)
+            else if (media && context.checkSelfPermission(Manifest.permission.READ_MEDIA_AUDIO) != PackageManager.PERMISSION_GRANTED)
                 permission.launch(Manifest.permission.READ_MEDIA_AUDIO)
             else scan()
         }) { Text(if (job == null) "开始扫描" else "取消扫描") } },
