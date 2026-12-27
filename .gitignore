@@ -36,3 +36,16 @@ Thumbs.db
 captures/
 .externalNativeBuild/
 .cxx/
+
+# Local databases, keys and environment overrides
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.pem
+.env
+.env.*
+!.env.example
+__pycache__/
+*.py[cod]

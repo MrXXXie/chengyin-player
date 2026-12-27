@@ -37,7 +37,7 @@ def search(key):
                          for field, value in zip(fields, key) if value)
     url = "https://musicbrainz.org/ws/2/recording/?" + urlencode(
         {"query": query, "fmt": "json", "limit": 8})
-    req = Request(url, headers={"User-Agent": f"Chengyin/1.2.3 ({contact})"})
+    req = Request(url, headers={"User-Agent": f"Chengyin/1.2.4 ({contact})"})
     with urlopen(req, timeout=4) as response:
         return json.loads(response.read(1024 * 1024))["recordings"]
 
