@@ -8,17 +8,23 @@
 
 澄音（Chengyin）是一款面向本地曲库与 USB DAC 直连播放的 Android 高保真播放器。它的核心目标不是“能放”，而是：**在 USB DAC 直连档，把无损文件按源采样率与位深逐位送到外置 DAC；DSD 不转 PCM，直接以 DoP 封装送给 DAC；做不到无损的路径直接拒绝，而不是悄悄重采样/降位深。** 同时保留一个兼容性良好的系统混音档（Media3/ExoPlayer），并在界面上把二者清楚分开。
 
-> 本地候选版本：`1.2.3`（versionCode 13，尚未公开发布），包名 `dev.localaudio.player`，minSdk 34 / targetSdk 36 / arm64-v8a。
+> 当前版本 `v1.2.4`（versionCode 14），包名 `dev.localaudio.player`，Android 14+ / arm64-v8a。
 > 官方 APK 见 [GitHub Releases](https://github.com/MrXXXie/chengyin-player/releases/latest)；仓库只含源码，不含 APK、签名密钥或任何个人数据。
 
 ## 下载安装
 
-- **上一公开版**：[下载 `澄音-v1.1.0-release.apk`](https://github.com/MrXXXie/chengyin-player/releases/tag/v1.1.0)（Release 资产名 `chengyin-v1.1.0-release.apk`；Android 14+，arm64-v8a，62,195,833 B）
-- SHA-256：`62263829590620E61AA9BDD0E444969360A804A01F884F231125A732876B10BA`
+- **[下载澄音 v1.2.4 APK](https://github.com/MrXXXie/chengyin-player/releases/download/v1.2.4/chengyin-v1.2.4-release.apk)** · [校验文件](https://github.com/MrXXXie/chengyin-player/releases/download/v1.2.4/SHA256SUMS.txt) · [历史版本](https://github.com/MrXXXie/chengyin-player/releases)
 - 构建类型：`release`（非 debuggable，无调试探针）；签名证书：Android Debug 自签名证书（SHA-256 指纹 `856cabff98744b5c72d138f079ca098c39d9fc0588989fef6a5fc752c5817a8e`）。可自行重新签名后分发；后续若更换私有发布密钥，旧版本需卸载重装。
 - 全库扫描需要「音乐和音频」权限，单独授权文件或目录可不授予全库权限；连接 USB DAC 后在「输出」页选择 **USB DAC 直连** 并允许 USB 权限。
 
 ---
+
+## v1.2.4 在线曲序与歌单管理
+
+- 在「曲库 → 专辑 → 在线曲序」核对整张专辑。确认后向 Apple iTunes 查询专辑名和艺人。只有唯一版本的曲目能逐一对应时才应用在线顺序。缺曲、版本冲突或查询失败时保留原顺序。
+- 改进中文和数字排序、搜索、封面缓存和资料校正。全库在线补全默认关闭，支持取消和继续未完成任务。校正内容留在应用内，不改写原始音频。
+- 支持队列存歌单、批量编辑、重排与撤销、M3U8 导出。导出的引用适用于本机。
+- 更新播放页、歌词、睡眠定时、USB 前台播放服务与频谱时间处理。
 
 ## v1.2.3 曲库和播放交互
 
@@ -138,6 +144,10 @@
 # 2. 构建 debug APK
 ./gradlew assembleDebug
 # 输出：app/build/outputs/apk/debug/app-debug.apk
+
+# 3. 构建发布包并运行 Release Lint
+./gradlew assembleRelease lintRelease
+# 输出：app/build/outputs/apk/release/app-release.apk
 ```
 本仓库 `settings.gradle.kts` 通过 `maven { url = uri("local-maven") }` 解析 `dev.usbdac:usbdac:0.2.6`（GPL-3.0-only，见 NOTICE），无需额外私有仓库。发布 release 版请自行配置签名（不要把 keystore / `key.properties` 提交到仓库）。
 
@@ -182,7 +192,7 @@ LocalAudioPlayer/
 - 仅当你主动点击「查询在线候选」或开启自动匹配时，应用才通过 HTTPS 向下列服务发送**文字元数据**（标题、艺术家、专辑、时长；**绝不发送音频文件**）：
   - iTunes Search API（Apple）— 元数据与封面；
 
-  - LRCLIB（lrclib.net）— 同步/纯文本歌词，User-Agent 标识为 `Chengyin/1.2.3 (Android; dev.localaudio.player)`。
+  - LRCLIB（lrclib.net）— 同步/纯文本歌词，User-Agent 标识为 `Chengyin/1.2.4 (Android; dev.localaudio.player)`。
 - 校正结果存入 Room，封面存放在应用私有目录。兼容旧版 enrichments.json，不写回音乐文件。壁纸仅在本机采样和显示。
 - 公开仓库不包含调试探针、设备标识、签名密钥或私人数据；诊断信息仅在应用内显示，不上传。
 

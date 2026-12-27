@@ -166,3 +166,15 @@ v1.1.0 标签 ff35f86，后续文档 e105f5d。v1.2.0 标签 c31b35b。v1.2.1 �
 - 手机阶段构建实测系统混音和随机切歌。最终包实测启动及重扫。当前 USB 主机设备列表为空，历史 LINK20 记录不计作本次连接。未复测 DAC、DSP 或 DoP，未解决 v1.2.1 中部分 WAV 的反馈未锁定问题。
 - Android 14 x86_64 调试构建隔离了仅支持 arm64 的 Oboe 链接。默认 440 dpi 与 540 dpi / 1.25 倍字号检查播放页。阶段构建验证两首多选播放、收藏、最近、定位当前及一分钟暂停。复现目录扫描期间系统添加媒体导致首次双 ID 问题，改由实时游标核对。修复后两次扫描均为 5 项、合并 2 项，已验证同名 LRC 专注显示，样本清理后重扫 0 项。
 - 本版未做后台进程被终止后的定时、原生桌面组件、翻译与罗马音解析、新的性能对照或实网资料匹配验收。
+
+## v1.2.4（14）发布检查
+
+- [x] 基于 Git 导出目录构建。JDK 25、SDK 36、NDK 28.2.13676358、Gradle 9.6.0。修复导入页权限常量后，assembleDebug、assembleRelease 和 lintRelease 共 93 项任务通过。除 README 和 docs 外，112 个受控文件与构建目录逐一核对一致（忽略文本换行差异）。
+- [x] 全量 Release Lint 为 0 错误、56 警告、2 提示。警告包括 USB 服务唤醒锁异常路径与超时、Media3 导出服务、反射兼容性和 KTX 建议，未通过禁用规则消除告警。
+- [x] TrackQueueCheck、CandidateCheck、SpectrumCheck、DsdCheck、MeterCheck、SortingCheck、AlbumCheck 七组 JVM 检查通过。server 的两项 Python 测试通过。随后只修正了导入界面的权限常量和文档。
+- [x] Release 非 debuggable，包名 dev.localaudio.player，arm64-v8a，minSdk 34，targetSdk 36。APK v2 签名校验通过，证书指纹与公开 v1.1.0 一致，沿用 Android Debug 自签名证书。
+- [x] 开发阶段 Android 14 模拟器使用静音样本核对在线专辑。5 首反向本地曲号经核验按在线顺序播放，重开后保持。加入多余曲目后，缓存失效且拒绝应用错误版本。歌单及队列重排、撤销、导出读回通过。
+- [x] 开发阶段 LINK20 验收包连续熄屏 613 秒。45 条排空记录均反馈锁定、零丢帧和零欠载。8 份 PCM 测试样本的解码 CRC 与应用写入记录一致。
+- [ ] 59 次熄屏采样有 1 次未观测到 USB 唤醒锁。仍需检查异常路径、复测最终 APK 的安装升级及长时播放、真实音乐资料匹配、物理 DAC 输出与声画延迟。
+
+APK SHA-256  6c50aa386b1aaa330ec6bd3338fcf41544eadb5ce837bb8b9b14f1b448348c45
