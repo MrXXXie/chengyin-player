@@ -33,6 +33,22 @@ val TealDeep: Color get() = if (lightPalette.value) Color(0xFF125953) else Color
 val Stroke: Color get() = if (lightPalette.value) Color(0x20201F27) else Color(0x12FFFFFF)
 val SurfaceElevated: Color get() = if (lightPalette.value) Color(0xFFFFFFFF) else Color(0xFF171A20)
 
+// Derived UI tokens for v1.5 surfaces (hairlines, selected/current row tints, badge containers).
+/** Subtle 1dp divider / card hairline. */
+internal val Hairline: Color get() = if (lightPalette.value) Color(0x24201F27) else Color(0x1AFFFFFF)
+/** Background tint for a selected chip, segment or list item. */
+internal val SelectedTint: Color get() = Amber.copy(alpha = if (lightPalette.value) 0.12f else 0.18f)
+/** Background tint for the currently playing queue row. */
+internal val RowCurrentTint: Color get() = Amber.copy(alpha = if (lightPalette.value) 0.10f else 0.12f)
+/** Container tint for verified / lossless / local-first badges. */
+internal val VerifiedTint: Color get() = Teal.copy(alpha = if (lightPalette.value) 0.12f else 0.16f)
+/** Container tint for destructive or error-adjacent actions. */
+internal val DangerTint: Color get() = Danger.copy(alpha = if (lightPalette.value) 0.10f else 0.14f)
+/** Neutral container tint for secondary rows, placeholders and empty states. */
+internal val NeutralTint: Color get() = TextSecondary.copy(alpha = if (lightPalette.value) 0.08f else 0.12f)
+/** Foreground color drawn on top of Amber / accent-filled controls. */
+internal val OnAccent: Color get() = if (lightPalette.value) Color(0xFFFFFFFF) else Color(0xFF1A1205)
+
 /** Tabular numerals for durations and positions. */
 val TimeStyle = TextStyle(
     fontSize = 11.sp,
@@ -50,10 +66,29 @@ private val AppShapes = Shapes(
 )
 
 private val AppColors get() = if (lightPalette.value) androidx.compose.material3.lightColorScheme(
-    primary=Amber, onPrimary=Color.White, secondary=Teal, background=Obsidian,
-    surface=Surface1, onSurface=TextPrimary, onBackground=TextPrimary, surfaceVariant=Surface2,
-    onSurfaceVariant=TextSecondary, surfaceContainer=Surface2, surfaceContainerHigh=Surface3,
-    outline=TextTertiary, outlineVariant=OutlineSoft, error=Danger
+    primary = Amber,
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFF3E4C8),
+    onPrimaryContainer = Color(0xFF3B2607),
+    secondary = Teal,
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFD7EAE6),
+    onSecondaryContainer = Color(0xFF0B3B36),
+    tertiary = Violet,
+    onTertiary = Color(0xFFFFFFFF),
+    background = Obsidian,
+    onBackground = TextPrimary,
+    surface = Surface1,
+    onSurface = TextPrimary,
+    surfaceVariant = Surface2,
+    onSurfaceVariant = TextSecondary,
+    surfaceContainer = Surface2,
+    surfaceContainerHigh = Surface3,
+    surfaceContainerHighest = Surface3,
+    outline = TextTertiary,
+    outlineVariant = OutlineSoft,
+    error = Danger,
+    onError = Color(0xFFFFFFFF)
 ) else darkColorScheme(
     primary = Amber,
     onPrimary = Color(0xFF1A1205),
@@ -74,13 +109,14 @@ private val AppColors get() = if (lightPalette.value) androidx.compose.material3
     surfaceContainer = Surface2,
     surfaceContainerHigh = Surface3,
     surfaceContainerHighest = Color(0xFF262B35),
-    outline = OutlineSoft,
-    outlineVariant = Color(0xFF1D2128),
+    outline = TextTertiary,
+    outlineVariant = OutlineSoft,
     error = Danger,
     onError = Color(0xFF2B0000)
 )
 
 private val AppTypography = Typography(
+    headlineMedium = TextStyle(fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp),
     headlineSmall = TextStyle(fontSize = 25.sp, lineHeight = 31.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp),
     titleLarge = TextStyle(fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold),
     titleMedium = TextStyle(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold),

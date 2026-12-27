@@ -53,6 +53,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -125,6 +126,9 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.session.MediaController
 import androidx.compose.material.icons.rounded.Tune
 import dev.localaudio.player.R
+import dev.localaudio.player.data.AlbumGrouping
+import dev.localaudio.player.data.AlbumKey
+import dev.localaudio.player.data.ArtistIndex
 import dev.localaudio.player.audio.OutputMode
 import dev.localaudio.player.audio.OutputState
 import dev.localaudio.player.audio.OutputStateStore
@@ -138,6 +142,9 @@ import dev.localaudio.player.data.LocalTagReader
 import dev.localaudio.player.data.TrackEntity
 import dev.localaudio.player.data.TrackEnrichment
 import dev.localaudio.player.data.looksLikeDsd
+import dev.localaudio.player.data.playbackstate.PlaybackMemo
+import dev.localaudio.player.data.playbackstate.PlaybackSource
+import androidx.compose.foundation.isSystemInDarkTheme
 import dev.localaudio.player.ui.theme.Amber
 import dev.localaudio.player.ui.theme.AmberDeep
 import dev.localaudio.player.ui.theme.AppTheme
@@ -164,6 +171,21 @@ private enum class MainTab(val label: String) {
     LIBRARY("曲库"), PLAYER("播放"), OUTPUT("输出"), DIAG("诊断")
 }
 
+/* v1.5 详情路由：专辑 / 歌手二级页留在 Scaffold 内，返回时保留曲库滚动位置与迷你条。 */
+private sealed interface DetailRoute {
+    data class Album(val key: String) : DetailRoute
+    data class Artist(val name: String) : DetailRoute
+}
+
+private fun initSystemTheme(look: Look, systemDark: Boolean) {
+    val light = when (look.themeMode) {
+        "light" -> true
+        "dark" -> false
+        else -> !systemDark
+    }
+    dev.localaudio.player.ui.theme.lightPalette.value = light
+}
+
 private const val UI_PREFS = "ui_prefs"
 private const val KEY_BOTTOM_TABS = "bottom_tabs"
 private val DEFAULT_BOTTOM_TABS = listOf(MainTab.LIBRARY, MainTab.PLAYER)
@@ -180,6 +202,19 @@ private fun loadBottomTabs(context: Context): List<MainTab> {
 private fun saveBottomTabs(context: Context, tabs: List<MainTab>) {
     context.getSharedPreferences(UI_PREFS, Context.MODE_PRIVATE)
         .edit().putString(KEY_BOTTOM_TABS, tabs.joinToString(",") { it.name }).apply()
+}
+
+@Composable
+private fun FullScreenOverlay(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Box(Modifier.fillMaxSize()) { content() }
+    }
 }
 
 private fun iconForTab(tab: MainTab): ImageVector = when (tab) {
@@ -257,14 +292,23 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
         val context = LocalContext.current
         var look by remember { mutableStateOf(Look.load(context)) }
         var showAuto by remember { mutableStateOf(false) }
-        var appearance by remember { mutableStateOf(false) }
+        var showTools by rememberSaveable { mutableStateOf(false) }
+        var legacyAppearance by rememberSaveable { mutableStateOf(false) }
+        var detail by rememberSaveable { mutableStateOf<String?>(null) }
+        val systemDark = isSystemInDarkTheme()
         val scope = rememberCoroutineScope()
         val initialTabs = remember { loadBottomTabs(context) }
-        var bottomTabs by remember { mutableStateOf(initialTabs) }
-        var showSettings by remember { mutableStateOf(false) }
-        var tab by remember {
-            mutableStateOf(if (MainTab.LIBRARY in initialTabs) MainTab.LIBRARY else initialTabs.first())
+        var bottomTabs by rememberSaveable { mutableStateOf(initialTabs.map { it.name }) }
+        val tabs = remember(bottomTabs) {
+            bottomTabs.mapNotNull { name -> MainTab.entries.firstOrNull { it.name == name } }
+                .ifEmpty { initialTabs }
         }
+        var showBottomNav by rememberSaveable { mutableStateOf(false) }
+        var tabName by rememberSaveable {
+            mutableStateOf((if (MainTab.LIBRARY in tabs) MainTab.LIBRARY else tabs.first()).name)
+        }
+        val tab = MainTab.entries.firstOrNull { it.name == tabName } ?: MainTab.LIBRARY
+        fun selectTab(next: MainTab) { tabName = next.name }
         val tracks by repository.tracks.collectAsStateWithLifecycle(initialValue = emptyList())
         LaunchedEffect(tracks) { dev.localaudio.player.data.AutoMatch.restore(context, tracks) }
         val outputState by OutputStateStore.state.collectAsStateWithLifecycle()
@@ -284,6 +328,31 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
             }
         }
         val transport = rememberTransport(controller, usbState, enrichments, tracks)
+        val resolvedData = remember(tracks, enrichments) {
+            tracks.map { t ->
+                val e = enrichments[t.id]
+                if (e == null) t else t.copy(title = e.title.ifBlank { t.title }, artist = e.artist.ifBlank { t.artist },
+                    album = e.album.ifBlank { t.album }, albumArtist = e.albumArtist.ifBlank { t.albumArtist })
+            }
+        }
+        val resolvedAlbumIndex = remember(resolvedData) { AlbumGrouping.index(resolvedData) }
+        val snackbar = remember { SnackbarHostState() }
+        val playbackSource = if (usbState.enabled) PlaybackSource.USB else PlaybackSource.SYSTEM
+        val playbackPosition = if (usbState.enabled) usbState.positionMs else snapshot.positionMs
+        val playbackDuration = if (usbState.enabled) usbState.durationMs else snapshot.durationMs
+        val playbackWasPlaying = if (usbState.enabled) usbState.active && !usbState.paused
+            else snapshot.isPlaying
+        PlaybackSessionHost(
+            controller = controller,
+            tracks = tracks,
+            enrichments = enrichments,
+            transport = transport,
+            positionMs = playbackPosition,
+            durationMs = playbackDuration,
+            wasPlaying = playbackWasPlaying,
+            source = playbackSource,
+            onMessage = { message -> scope.launch { snackbar.showSnackbar(message) } }
+        )
         val systemTrackId = snapshot.mediaId.toLongOrNull() ?: -1L
         val uacTrackId = if (usbState.enabled) usbState.trackId else -1L
         val uacTrack = tracks.firstOrNull { it.id == uacTrackId }
@@ -320,6 +389,11 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
         val libraryState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
         var sleepMenu by remember { mutableStateOf(false) }
         if (sleepMenu) SleepDialog { sleepMenu=false }
+        var playbackMemo by remember { mutableStateOf<PlaybackMemo?>(null) }
+        var settingsOpen by rememberSaveable { mutableStateOf(false) }
+        LaunchedEffect(settingsOpen, showTools) {
+            if (settingsOpen || showTools) playbackMemo = loadPlaybackMemo(context)
+        }
         val activeEnrichment = if (useUacTrack) uacEnrichment else systemEnrichment
         val activeCover = activeEnrichment?.coverFile?.takeIf { it.isNotBlank() }
         val activeUri = if (useUacTrack) {
@@ -334,14 +408,13 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
             rememberArtworkBitmap(activeId, activeUri, coverFile = activeCover) else null
         val uacActive = usbState.enabled && usbState.active
         var libraryQuery by rememberSaveable { mutableStateOf("") }
-
-        val snackbar = remember { SnackbarHostState() }
+        val systemDarkNow = isSystemInDarkTheme()
 
         var importing by remember { mutableStateOf(false) }
         val scanNow = { importing = true }
         if (importing) ImportDialog(repository) { importing = false }
-        var lyricsTrackId by remember { mutableStateOf<Long?>(null) }
-        var showEq by remember { mutableStateOf(false) }
+        var lyricsTrackId by rememberSaveable { mutableStateOf<Long?>(null) }
+        var showEq by rememberSaveable { mutableStateOf(false) }
         var matching by remember { mutableStateOf<TrackEntity?>(null) }
         val enrichTrack: (TrackEntity) -> Unit = { matching = it }
         if (showAuto) AutoMatchDialog(tracks, { matching=it }, {showAuto=false})
@@ -353,7 +426,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
             }
         }
         BackHandler(enabled = tab != MainTab.LIBRARY) {
-            tab = if (MainTab.LIBRARY in bottomTabs) MainTab.LIBRARY else bottomTabs.first()
+            selectTab(if (MainTab.LIBRARY in tabs) MainTab.LIBRARY else tabs.first())
         }
 
         Box(
@@ -406,7 +479,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                         )
                     )
             )
-            androidx.compose.runtime.CompositionLocalProvider(LocalLook provides look.style, LocalCovered provides (showEq || lyricsTrackId != null || appearance || importing || matching != null || showAuto)) {
+            androidx.compose.runtime.CompositionLocalProvider(LocalLook provides look.style, LocalCovered provides (showEq || lyricsTrackId != null || showBottomNav || showTools || importing || matching != null || showAuto)) {
             SharedTransitionLayout {
                 val shared = this
                 androidx.compose.material3.Scaffold(
@@ -415,17 +488,17 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
                     snackbarHost = { SnackbarHost(snackbar) },
                     topBar = {
-                        if (tab != MainTab.PLAYER) {
+                        if (tab != MainTab.PLAYER && detail == null) {
                             AppTopBar(
                                 accent = accent,
                                 usbActive = uacActive,
-                                onSettings = { appearance = true }
+                                onSettings = { settingsOpen = true }
                             )
                         }
                     },
                     bottomBar = {
                         Column {
-                            AnimatedVisibility(visible = tab != MainTab.PLAYER && transport.rows.isNotEmpty(),
+                            AnimatedVisibility(visible = tab != MainTab.PLAYER && detail == null && transport.rows.isNotEmpty(),
                                 enter = fadeIn(), exit = fadeOut()) {
                                 val visibility = this
                                 val miniCover = with(shared) {
@@ -450,7 +523,8 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                             },
                                             enabled = transport.rows.isNotEmpty(),
                                             onToggle = transport.toggle,
-                                            onOpen = { tab = MainTab.PLAYER }
+                                            onOpen = { selectTab(MainTab.PLAYER) },
+                                            onQueue = { transport.show() }
                                         )
                                     }
                                 } else {
@@ -468,18 +542,19 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                             statusLabel = if (outputState.mode == OutputMode.EXCLUSIVE) "AAudio 独占请求" else "系统混音",
                                             enabled = true,
                                             onToggle = transport.toggle,
-                                            onOpen = { tab = MainTab.PLAYER }
+                                            onOpen = { selectTab(MainTab.PLAYER) },
+                                            onQueue = { transport.show() }
                                         )
                                     }
                                 }
                             }
-                            if (tab != MainTab.PLAYER) {
-                                AppBottomBar(tab, bottomTabs) { tab = it }
+                            if (tab != MainTab.PLAYER && detail == null) {
+                                AppBottomBar(tab, tabs) { selectTab(it) }
                             }
                         }
                     }
                 ) { padding ->
-                    AnimatedContent(targetState = tab, label = "mainTab") { current ->
+                    AnimatedContent(targetState = tab to detail, label = "mainTab") { (current, route) ->
                         val visibility = this
                         val fullCover = with(shared) {
                             Modifier.sharedElement(rememberSharedContentState("cover:$activeId"), visibility)
@@ -489,6 +564,99 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                 .padding(padding)
                                 .fillMaxSize()
                         ) {
+                            if (route != null) {
+                                val currentMediaId = if (usbState.enabled) {
+                                    usbState.trackId.takeIf { it >= 0 }?.toString()
+                                } else {
+                                    snapshot.mediaId.takeIf { it.isNotBlank() }
+                                }
+                                val playingNow = if (usbState.enabled) {
+                                    usbState.active && !usbState.paused
+                                } else {
+                                    snapshot.isPlaying
+                                }
+                                val playList: (List<TrackEntity>, Int) -> Unit = { list, idx ->
+                                    val chosen = list.getOrNull(idx)
+                                    if (chosen != null && chosen.looksLikeDsd() && !UsbDirectStore.snapshot().enabled) {
+                                        scope.launch {
+                                            snackbar.showSnackbar("DSD 需通过 USB DAC 直连（DoP）播放，请先在「输出」页启用 USB DAC 直连")
+                                        }
+                                    } else if (UsbDirectStore.snapshot().enabled) {
+                                        controller?.pause()
+                                        UsbDirectPlayer.play(context, list, idx)
+                                    } else {
+                                        playFrom(list, idx, controller)
+                                    }
+                                }
+                                val shuffleList: (List<TrackEntity>) -> Unit = { list ->
+                                    val pool = if (UsbDirectStore.snapshot().enabled) list
+                                        else list.filterNot { it.looksLikeDsd() }
+                                    if (pool.isNotEmpty()) {
+                                        transport.change(dev.localaudio.player.playback.PlayMode.SHUFFLE)
+                                        playList(pool, pool.indices.random())
+                                    }
+                                }
+                                val key = if (route.startsWith("album:")) AlbumKey.decode(route.removePrefix("album:")) else null
+                                if (key != null) {
+                                    val members = remember(resolvedAlbumIndex, key, resolvedData) {
+                                        val ids = resolvedAlbumIndex.members(key).map { it.id }.toSet()
+                                        resolvedData.filter { it.id in ids }
+                                    }
+                                    val verified = rememberAlbumOrder(members)
+                                    val albumPending = verified.ready != true
+                                    LaunchedEffect(members.isEmpty(), route) {
+                                        if (members.isEmpty()) detail = null
+                                    }
+                                    val verifiedOrder = verified.order
+                                    AlbumDetailScreen(
+                                        albumKey = key,
+                                        tracks = members,
+                                        enrichments = enrichments,
+                                        albumOrder = verifiedOrder?.ids,
+                                        albumPending = albumPending,
+                                        albumMessage = verified.message,
+                                        albumActionLabel = null,
+                                        onAlbumAction = null,
+                                        currentMediaId = currentMediaId,
+                                        isPlaying = playingNow,
+                                        onBack = { detail = null },
+                                        onPlay = playList,
+                                        onShuffle = shuffleList,
+                                        onOpenArtist = { artist -> detail = "artist:$artist" },
+                                        onTrackMore = { track -> matching = track },
+                                        onTrackClick = { track ->
+                                            val idx = members.indexOfFirst { it.id == track.id }
+                                            if (idx >= 0 && !albumPending) playList(members, idx)
+                                        },
+                                        albumAction = { verified.action() }
+                                    )
+                                } else {
+                                    val artistName = route.removePrefix("artist:")
+                                    val artists = remember(resolvedData, resolvedAlbumIndex) {
+                                        ArtistIndex.build(resolvedData, resolvedAlbumIndex)
+                                    }
+                                    val summary = artists.firstOrNull { AlbumGrouping.fold(it.name) == AlbumGrouping.fold(artistName) }
+                                    if (summary != null) {
+                                        ArtistDetailScreen(
+                                            artist = summary,
+                                            tracks = resolvedData,
+                                            albumIndex = resolvedAlbumIndex,
+                                            enrichments = enrichments,
+                                            currentMediaId = currentMediaId,
+                                            isPlaying = playingNow,
+                                            onBack = { detail = null },
+                                            onPlay = playList,
+                                            onShuffle = shuffleList,
+                                            onOpenAlbum = { albumKey ->
+                                                detail = "album:" + albumKey.encode()
+                                            },
+                                            onTrackMore = { track -> matching = track }
+                                        )
+                                    } else {
+                                        LaunchedEffect(route) { detail = null }
+                                    }
+                                }
+                            } else
                             when (current) {
                                 MainTab.LIBRARY -> libraryState.SaveableStateProvider("library") { LibraryScreen(
                                     tracks = tracks,
@@ -558,7 +726,9 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                         } else {
                                             playFrom(list, index, controller)
                                         }
-                                    }
+                                    },
+                                    onOpenAlbum = { albumKey -> detail = "album:" + albumKey.encode() },
+                                    onOpenArtist = { name -> detail = "artist:$name" }
                                 ) }
 
                                 MainTab.PLAYER -> {
@@ -568,7 +738,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                             transport = transport, coverModifier = fullCover,
                                             state = usbState,
                                             accent = accent,
-                                            onBack = { tab = MainTab.LIBRARY },
+                                            onBack = { selectTab(MainTab.LIBRARY) },
                                             enrichment = uacEnrichment,
                                             onShowLyrics = {
                                                 if (usbState.trackId >= 0) lyricsTrackId = usbState.trackId
@@ -584,7 +754,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                             sourceRate = systemTrack?.sampleRate ?: 0,
                                             outputState = outputState,
                                             accent = accent,
-                                            onBack = { tab = MainTab.LIBRARY },
+                                            onBack = { selectTab(MainTab.LIBRARY) },
                                             enrichment = systemEnrichment,
                                             onShowLyrics = {
                                                 if (systemTrackId >= 0) lyricsTrackId = systemTrackId
@@ -600,7 +770,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                     outputState = outputState,
                                     usbState = usbState,
                                     controller = controller,
-                                    onOpenDiagnostics = { tab = MainTab.DIAG },
+                                    onOpenDiagnostics = { selectTab(MainTab.DIAG) },
                                     onOpenEq = { showEq = true }
                                 )
 
@@ -614,11 +784,62 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                 }
             }
             }
-            if (appearance) AppearanceDialog(
-                sleep = {appearance=false;sleepMenu=true}, eq={appearance=false;showEq=true},
-                output={appearance=false;tab=MainTab.OUTPUT}, imports={appearance=false;importing=true},
-                auto = {appearance=false;showAuto=true},original=look,apply= {look=it;appearance=false},
-                nav={appearance=false;showSettings=true},diagnostics={appearance=false;tab=MainTab.DIAG},close={appearance=false})
+            val applyLook: (Look) -> Unit = { next ->
+                val clean = next.copy(themeMode = next.themeMode.takeIf { it == "light" || it == "dark" || it == "system" } ?: "system")
+                val resolved = when (clean.themeMode) {
+                    "light" -> true
+                    "dark" -> false
+                    else -> !systemDarkNow
+                }
+                val stored = clean.copy(light = resolved)
+                stored.save(context)
+                dev.localaudio.player.ui.theme.lightPalette.value = resolved
+                look = stored
+            }
+            if (settingsOpen) {
+                val queueSummary = playbackMemoSummary(playbackMemo, tracks)
+                FullScreenOverlay(onDismiss = { settingsOpen = false }) {
+                    SettingsScreen(
+                        look = look,
+                        onApplyLook = applyLook,
+                        queueSummary = queueSummary.ifBlank { "暂无播放记忆" },
+                        onOpenQueue = {
+                            settingsOpen = false
+                            selectTab(MainTab.PLAYER)
+                            scope.launch { transport.show() }
+                        },
+                        onOpenTools = { settingsOpen = false; showTools = true },
+                        onOpenAppearance = { settingsOpen = false; legacyAppearance = true },
+                        onOpenBottomNav = { settingsOpen = false; showBottomNav = true },
+                        onSleep = { settingsOpen = false; sleepMenu = true },
+                        onEq = { settingsOpen = false; showEq = true },
+                        onOutput = { settingsOpen = false; selectTab(MainTab.OUTPUT) },
+                        onImport = { settingsOpen = false; importing = true },
+                        onOnline = { settingsOpen = false; showAuto = true },
+                        onDiagnostics = { settingsOpen = false; selectTab(MainTab.DIAG) },
+                        onBack = { settingsOpen = false }
+                    )
+                }
+            }
+            if (showTools) {
+                FullScreenOverlay(onDismiss = { showTools = false }) {
+                    V15ToolsScreen(
+                        tracks = tracks,
+                        enrichments = corrections,
+                        onBack = { showTools = false; playbackMemo = null },
+                        onScan = { showTools = false; importing = true },
+                        onOpenPlaylist = { _ ->
+                            showTools = false
+                            selectTab(MainTab.LIBRARY)
+                        }
+                    )
+                }
+            }
+            if (legacyAppearance) AppearanceDialog(
+                sleep = {legacyAppearance=false;sleepMenu=true}, eq={legacyAppearance=false;showEq=true},
+                output={legacyAppearance=false;selectTab(MainTab.OUTPUT)}, imports={legacyAppearance=false;importing=true},
+                auto = {legacyAppearance=false;showAuto=true},original=look,apply= {applyLook(it);legacyAppearance=false},
+                nav={legacyAppearance=false;showBottomNav=true},diagnostics={legacyAppearance=false;selectTab(MainTab.DIAG)},close={legacyAppearance=false})
             if (showEq) {
                 EqScreen(onDismiss = { showEq = false })
             }
@@ -653,17 +874,17 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                     )
                 }
             }
-            if (showSettings) {
+            if (showBottomNav) {
                 BottomBarSettingsDialog(
-                    enabled = bottomTabs,
+                    enabled = tabs,
                     onChange = { next ->
                         if (next.isNotEmpty()) {
-                            bottomTabs = next
+                            bottomTabs = next.map { it.name }
                             saveBottomTabs(context, next)
-                            if (tab !in next) tab = next.first()
+                            if (tab !in next) selectTab(next.first())
                         }
                     },
-                    onDismiss = { showSettings = false }
+                    onDismiss = { showBottomNav = false }
                 )
             }
         }
@@ -826,7 +1047,8 @@ private fun NowPlayingBar(
     statusLabel: String,
     enabled: Boolean,
     onToggle: () -> Unit,
-    onOpen: () -> Unit
+    onOpen: () -> Unit,
+    onQueue: (() -> Unit)? = null
 ) {
     val animatedProgress by animateFloatAsState(
         targetValue = progress.coerceIn(0f, 1f),
@@ -873,7 +1095,7 @@ private fun NowPlayingBar(
                     coverFile = coverFile
                 )
                 Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f).clickable { onOpen() }) {
                     Text(
                         text = title.ifBlank { "未知曲目" },
                         style = MaterialTheme.typography.titleSmall,
@@ -914,6 +1136,15 @@ private fun NowPlayingBar(
                     }
                 }
                 Skip(transport, true)
+                if (onQueue != null) {
+                    IconButton(onClick = onQueue) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                            contentDescription = "播放队列",
+                            tint = TextPrimary
+                        )
+                    }
+                }
             }
 
         }
@@ -931,12 +1162,12 @@ private fun AppBottomBar(
             .fillMaxWidth()
             .background(Surface1.copy(alpha = 0.95f))
     ) {
-        HorizontalDivider(color = Color.White.copy(alpha = 0.06f), thickness = 0.5.dp)
+        HorizontalDivider(color = dev.localaudio.player.ui.theme.Hairline, thickness = 0.5.dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .height(64.dp),
+                .heightIn(min = 64.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             tabs.forEach { tab ->

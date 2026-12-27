@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -29,7 +30,9 @@ internal fun LibraryScreen(
     onNext: (TrackEntity) -> Unit, onOnline: () -> Unit,
     onAppend: (List<TrackEntity>) -> Unit,
     onScan: () -> Unit, onMatch: (TrackEntity) -> Unit, transport: Transport,
-    onPlay: (List<TrackEntity>, Int) -> Unit
+    onPlay: (List<TrackEntity>, Int) -> Unit,
+    onOpenAlbum: ((AlbumKey) -> Unit)? = null,
+    onOpenArtist: ((String) -> Unit)? = null
 ) {
     val prefs = rememberPrefs("playlists")
     var lists by remember { mutableStateOf(prefs.all.mapValues { (_, v) ->
@@ -304,12 +307,14 @@ internal fun LibraryScreen(
             if (tab == 3 && group.isEmpty()) {
                 val grid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
                 LaunchedEffect(query) { if (query.isNotBlank()) grid.scrollToItem(0) }
+                val denseFont = LocalDensity.current.fontScale >= 1.5f
                 androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
-                    columns = androidx.compose.foundation.lazy.grid.GridCells.Adaptive(132.dp),
+                    columns = if (denseFont) androidx.compose.foundation.lazy.grid.GridCells.Fixed(1)
+                        else androidx.compose.foundation.lazy.grid.GridCells.Adaptive(140.dp),
                     state = grid, modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal=16.dp, vertical=12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(20.dp)
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp)
                 ) {
                     items(groups.size, key={ groups[it].first }) { index ->
                         val (encoded, groupMembers) = groups[index]
@@ -318,14 +323,39 @@ internal fun LibraryScreen(
                         val artist = AlbumGrouping.artistLabel(groupMembers, key)
                         val cover = groupMembers.firstOrNull { !enrichments[it.id]?.coverFile.isNullOrBlank() }
                             ?: groupMembers.firstOrNull { it.hasEmbeddedArt } ?: groupMembers.first()
-                        Column(Modifier.clickable { group=encoded }) {
-                            TrackArtwork(cover.id, LibraryRepository.trackUri(cover.id), 160.dp, 16.dp,
-                                Modifier.fillMaxWidth().aspectRatio(1f), enrichments[cover.id]?.coverFile)
-                            Spacer(Modifier.height(8.dp))
-                            Text(title, color=TextPrimary, maxLines=2,
-                                overflow=TextOverflow.Ellipsis, style=MaterialTheme.typography.titleSmall)
-                            Text("$artist · ${groupMembers.size} 首", color=TextSecondary, maxLines=1,
-                                overflow=TextOverflow.Ellipsis, style=MaterialTheme.typography.bodySmall)
+                        if (denseFont) {
+                            LibraryRowCard(
+                                title = title,
+                                subtitle = "$artist · ${groupMembers.size} 首",
+                                onClick = { if (onOpenAlbum != null) onOpenAlbum(key) else group = encoded },
+                                modifier = Modifier.fillMaxWidth(),
+                                leading = {
+                                    TrackArtwork(
+                                        cover.id,
+                                        LibraryRepository.trackUri(cover.id),
+                                        64.dp,
+                                        12.dp,
+                                        coverFile = enrichments[cover.id]?.coverFile
+                                    )
+                                }
+                            )
+                        } else {
+                        AlbumCard(
+                            title = title,
+                            artist = artist,
+                            count = groupMembers.size,
+                            onClick = { if (onOpenAlbum != null) onOpenAlbum(key) else group = encoded },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            TrackArtwork(
+                                cover.id,
+                                LibraryRepository.trackUri(cover.id),
+                                if (denseFont) 240.dp else 180.dp,
+                                14.dp,
+                                Modifier.fillMaxSize(),
+                                enrichments[cover.id]?.coverFile
+                            )
+                        }
                         }
                     }
                 }
@@ -378,9 +408,12 @@ internal fun LibraryScreen(
                         style=MaterialTheme.typography.labelMedium)
                 }
                 items(groups,key={it.first}) { (name, items) ->
-                    Row(Modifier.fillMaxWidth().clickable {group=name}.padding(8.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().clickable {
+                        if (tab == 2 && onOpenArtist != null) onOpenArtist(name) else group=name
+                    }.padding(8.dp),verticalAlignment=Alignment.CenterVertically) {
                         val first = items.firstOrNull { !enrichments[it.id]?.coverFile.isNullOrBlank() } ?: items.firstOrNull { it.hasEmbeddedArt } ?: items.firstOrNull()
-                        if(first != null && tab!=1) TrackArtwork(first.id,LibraryRepository.trackUri(first.id),48.dp,
+                        if (tab == 2) Monogram(name, 48.dp)
+                        else if(first != null && tab!=1) TrackArtwork(first.id,LibraryRepository.trackUri(first.id),48.dp,
                             coverFile=enrichments[first.id]?.coverFile)
                         else Icon(if(tab==1) Icons.Rounded.Folder else Icons.Rounded.LibraryMusic,null,Modifier.size(46.dp),tint=Amber)
                         Text(if(tab==1) name.substringAfterLast('/') else name,Modifier.weight(1f).padding(horizontal=12.dp),

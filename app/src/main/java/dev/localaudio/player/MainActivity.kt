@@ -3,6 +3,7 @@ package dev.localaudio.player
 import android.Manifest
 import android.content.ComponentName
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -20,6 +21,7 @@ import dev.localaudio.player.data.LibraryRepository
 import dev.localaudio.player.data.EnrichmentStore
 import dev.localaudio.player.playback.PlaybackService
 import dev.localaudio.player.ui.PlayerApp
+import dev.localaudio.player.ui.Look
 import dev.localaudio.player.ui.trimArtworkCaches
 import dev.localaudio.player.audio.UsbDirectPlayer
 
@@ -29,7 +31,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        dev.localaudio.player.ui.theme.lightPalette.value = getSharedPreferences("appearance",0).getBoolean("light",false)
+        val storedLook = Look.load(this)
+        val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        dev.localaudio.player.ui.theme.lightPalette.value = when (storedLook.themeMode) {
+            "light" -> true
+            "dark" -> false
+            else -> !systemDark
+        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)

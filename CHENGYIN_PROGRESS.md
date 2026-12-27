@@ -6,6 +6,46 @@
 
 ---
 
+## v1.5.0 基础框架（feature/ui-150，基于 16ef94a）
+
+> 状态：**基础框架已落盘、编译、JVM 自检通过；未提交、未做真机/模拟器验收**。版本号保持 `versionCode 16 / 1.4.0-dev`（基础框架阶段不计为发布版本），`gradle.properties` 的 `android.overridePathCheck=true` 为本地中文路径构建绕过，不进入提交。
+
+### 已完成（源码 + 本机验证）
+
+| 模块 | 内容 | 状态 / 证据 |
+|---|---|---|
+| 数据基础 | `data/store/Json.kt`、`AtomicFiles.kt`：无 Android 依赖 JSON 解析/序列化、原子文件写、损坏隔离 | 已实现；JSON 冒烟 `JSON_SMOKE_PASS` |
+| 播放记忆 | `data/playbackstate/*`（PlaybackMemo/Codec/Store/RestorePlanner/ShuffleMemory）；`ui/PlaybackSessionHost.kt` 在 PlayerApp 中记录队列/进度/模式/随机历史，系统混音冷启动恢复到**暂停态**（`setMediaItems+prepare+seekTo`，不调用 play）；USB 直连只记录不自动打开 DAC | 已编译；JVM 自检 197 passed / 0 failed；恢复路径无 `play()` 调用 |
+| 歌单与 M3U | `data/playlist/M3uCodec.kt`、`M3uMatcher.kt`、`PlaylistStore.kt`；M3U/M3U8 解析（BOM/CRLF/HLS 拒绝/网络与越界路径拒绝/白名单 authority）、导出、匹配（URI/id/相对路径/文件名/标题歌手+时长，歧义不猜）、歌单 prefs 兼容读写与保留名「收藏」保护 | 已实现；JVM 自检 229 checks P2 已重启后通过（含 268 项原始断言中去除旧快照差异；最终日志见 `_work/ui150-verify/m3u-run.log`） |
+| 曲库维护 | `data/maintenance/LibraryMaintenance.kt`：重复检查（仅元数据置信度 EXACT_METADATA/LIKELY/POSSIBLE，不删除）、文件重关联评分（100/95/90/85/80，冲突拒绝、歧义不自动）、失效引用计划；`MaintenanceApplier.kt` 只改歌单 prefs，支持 relink_map 持久化与撤销；`LibraryRepository.scan` 完整扫描后自动应用唯一 auto 重关联（歌单/最近/校正/播放记忆），`EnrichmentStore.remapIds` 迁移人工校正 | 已编译；`MaintenanceCheck` ALL PASS；Applier 内存替身探针通过 |
+| 备份恢复 | `data/backup/BackupModels.kt`、`BackupCodec.kt`、`BackupMerger.kt`：版本化 JSON（format/formatVersion，>8MB/非法版本中文拒绝），字段白名单/清洗，歌单 MERGE/REPLACE 规则、收藏保护，人工校正字段级保护（人工优先、自动取新、封面路径不恢复），existingIds/resolveIds 映射，预览报告；`EnrichmentStore.applyBackup` 落库 | 已编译；`BackupCheck PASS: 223 assertions`（日志 `_work/ui150-verify/backup-run.log`） |
+| 界面 | `ui/AlbumDetailScreen.kt` 沉浸式专辑详情（封面氛围、播放/随机、核对状态槽、多碟分组、当前曲高亮、D4-R1 pending 禁用）；`ui/ArtistDetailScreen.kt` 歌手详情+关联专辑+歌曲列表+Monogram；`ui/LibraryCards.kt` AlbumCard/ArtistRow/Monogram/EmptyState/LibraryRowCard；`data/ArtistIndex.kt` 歌手索引与关联专辑；`Collection.kt` 专辑网格 `Adaptive(140dp)`+大字单列列表、歌手行 Monogram、详情路由回调；`PlayerApp.kt` 二级详情路由（隐藏顶栏/底栏、保留迷你条、返回不丢曲库状态） | 已编译（`:app:compileDebugKotlin` BUILD SUCCESSFUL）；未做截图/真机验收 |
+| 设置与主题 | `ui/SettingsScreen.kt` 全屏分组设置（外观三段主题/风格、播放队列摘要/睡眠/EQ、曲库与备份、输出与诊断入口）；`Appearance.Look.themeMode`（跟随系统/深色/浅色）+ `MainActivity` 启动解析系统深色；`Theme.kt` 新增 Hairline/SelectedTint/RowCurrentTint/OnAccent 等 token、outline=TextTertiary、headlineMedium；浅色硬编码 `Color.White` 分隔线/歌词轨道等修正 | 已编译；无真机验证 |
+| 播放/歌词/队列打磨 | `Artwork.kt` 封面解码 320px 档 + 取色算法升级（饱和度/亮度过滤、色相桶加权、深浅钳制、主题缓存分离）；`Transport.kt` 队列行 `heightIn(min=68dp)`、提示与空态、`NowPlayingBar` 新增队列快捷入口；`LyricsScreen.kt` 控制符/超长行清洗（512 字/行、2000 行）；`PlayerApp.kt` `heightIn(min=64dp)`、保存 tab/路由状态、`rememberSaveable` 歌词/EQ/设置状态 | 已编译；未做动态/无障碍实测 |
+| v1.5 工具页 | `ui/V15ToolsScreen.kt`：歌单与 M3U（歌单列表、导出 M3U8、导入 M3U/M3U8 解析→预览→合并/替换/写入）、曲库检查（重复报告、失效引用修复+撤销、重关联映射状态/清除）、备份恢复（导出 JSON、导入预览、合并/替换、恢复前快照与撤销）、播放记忆查看/清除 | 已编译；跨模块调用均已通过 Kotlin 编译 |
+
+### 本机验证记录（2026-12-27）
+
+- 编译：`:app:compileDebugKotlin` 成功（`_work/ui150-final-compile.log`）；ASCII 临时目录 `C:\Users\15856\AppData\Local\Temp\oppo_app\cyUI150` 下 `:app:assembleDebug --offline` 成功（需显式 `-Pandroid.aapt2FromMavenOverride=...sdk122\build-tools\36.0.0\aapt2.exe`，主工作树因中文路径/Ninja 限制构建失败），debug APK：83,424,106 B，SHA-256 `ea21b039e1f45a47dead7adcc1ca3d155f432035e3c3eed6fe69c96b16b47063`（仅测试用 debug 签名；日志 `_work/ui150-assemble-aapt2.log`）。
+- JVM 自检：`BackupCheck` 223 assertions PASS；`PlaybackStateCheck` 197 passed / 0 failed；`M3uCheck` 229 checks PASS（部分源码审计因从工作目录运行而跳过）；`MaintenanceCheck` ALL PASS（日志 `_work/ui150-verify/`）。
+- 核心层：`audio/`、`playback/`、`app/src/main/cpp/` 零改动（与 16ef94a 对比）；`AppDatabase` 仍为 v7，无 schema 迁移；新增数据只在 `filesDir/state/playback_state.json`、`filesDir/state/pre_restore_backup.json`、`relink_map` prefs 与现有 `playlists` prefs。
+
+### 未完成 / 未验证（不得据本文件宣称发布就绪）
+
+- 真机/模拟器：四条高频路径点击流、专辑/歌手详情、Queue/歌词/大字/横屏/TalkBack、浅色/深色截图、冷启动/强杀后暂停态恢复且 0 出声、USB 直连只记录不出声、SAF 曲目恢复、旋转保态、备份/恢复端到端（含导入导出 SAF 选择）均**未执行**。
+- 大库性能（1k/5k/10k 夹具首屏/搜索/滚动/内存）、导入 1 万条/恶意 M3U 与畸形备份、播放期间后台任务连续性**未执行**。
+- 重复检查/重关联本版仅元数据评分（无内容哈希）；`RelinkPlanner` 的 90/85 分项需用户确认，`LibraryRepository.scan` 目前只自动应用 auto 映射；`verified_albums` 顺序缓存不参与重关联（指纹含 id，自动回落本地曲序）。
+- v1.5 中 USB 直连的进度/随机历史仅保存展示，不自动恢复出声（待真机验证后再决定是否放开）。
+
+### 设计决策与专家结论（本轮）
+
+- 不升级 Room v7（避免旧版回退崩溃）；新增结构化数据以版本化 JSON/独立文件承载，歌单仍兼容现有 `playlists` prefs 格式（保留 `收藏` 语义，不删除旧 key）。
+- 不改 `audio/`、`playback/`、USB 驱动核心；恢复路径禁止 `play()/open()/DAC 启动`，系统混音恢复只到暂停态。
+- M3U 导入拒绝 `http(s)/file/rtsp` 等非本地 scheme、`..` 越界、非白名单 content authority；备份不恢复 `coverFile`、外观、网络端点，人工校正字段优先保留。
+- 专家团风险已核对：B1–B7（架构/安全/验收）以“阻断级设计风险（实现前/运行期）”记录；未执行的验证均保持“未验证”状态，不能当作已通过。
+
+---
+
 ## 0. 档位定义与证据要求
 
 | 档位 | 含义（必须同时满足） | 最小证据 | 不能作为本档证据 |

@@ -43,7 +43,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.ContentScale
@@ -99,6 +98,54 @@ private val WORD_TIME_RE = Regex("""<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>""")
 private val OFFSET_RE = Regex("""^\[offset:\s*([+-]?\d+)]""", RegexOption.IGNORE_CASE)
 private val VOICE_RE = Regex("""^(?:v|V)([12])\s*[:：]\s*""")
 
+private const val MAX_LYRIC_LINE_CHARS = 512
+private const val MAX_LYRIC_LINES = 2000
+
+/**
+ * Local / imported lyrics can come from arbitrary files: strip ISO control characters and
+ * bidi / BOM controls (keeping \n and \t) and cap line length / line count so one line can
+ * never produce a huge per-character token list.
+ */
+private fun isStrippedLyricChar(c: Char): Boolean =
+    (c.code < 0x20 && c != '\n' && c != '\t') ||
+        c.code in 0x7F..0x9F ||
+        c == '\u061C' || c == '\u200E' || c == '\u200F' ||
+        c.code in 0x202A..0x202E || c.code in 0x2066..0x2069 ||
+        c == '\uFEFF'
+
+private fun truncateLyricLine(line: String): String {
+    if (line.length <= MAX_LYRIC_LINE_CHARS) return line
+    var end = MAX_LYRIC_LINE_CHARS
+    if (end > 0 && line[end - 1].isHighSurrogate()) end--
+    return line.substring(0, end)
+}
+
+private fun sanitizeLyricLine(raw: String): String {
+    val sb = StringBuilder(minOf(raw.length, MAX_LYRIC_LINE_CHARS))
+    for (ch in raw) {
+        if (ch == '\n') break
+        if (!isStrippedLyricChar(ch)) {
+            sb.append(ch)
+            if (sb.length > MAX_LYRIC_LINE_CHARS) break
+        }
+    }
+    return truncateLyricLine(sb.toString())
+}
+
+/** Splits raw lyrics into sanitized lines, keeping at most [MAX_LYRIC_LINES] lines. */
+private fun sanitizeLyricLines(rawInput: String): List<String> {
+    val out = ArrayList<String>(minOf(64, MAX_LYRIC_LINES))
+    var start = 0
+    while (start <= rawInput.length && out.size < MAX_LYRIC_LINES) {
+        val nl = rawInput.indexOf('\n', start)
+        val end = if (nl < 0) rawInput.length else nl
+        out.add(sanitizeLyricLine(rawInput.substring(start, end)))
+        if (nl < 0) break
+        start = nl + 1
+    }
+    return out
+}
+
 private fun timeToMs(min: String, sec: String, frac: String): Long {
     val m = min.toLongOrNull() ?: 0L
     val s = sec.toLongOrNull() ?: 0L
@@ -115,11 +162,12 @@ private fun timeToMs(min: String, sec: String, frac: String): Long {
 fun parseEnhancedLyrics(lrc: String): List<LyricLine> {
     if (lrc.isBlank()) return emptyList()
     var globalOffset = 0L
-    val rawLines = lrc.lines()
+    val rawLines = sanitizeLyricLines(lrc)
     val offsetMatch = OFFSET_RE.find(rawLines.firstOrNull()?.trim().orEmpty())
     if (offsetMatch != null) globalOffset = offsetMatch.groupValues[1].toLongOrNull() ?: 0L
     val entries = ArrayList<RawLine>()
     for (raw in rawLines) {
+        if (entries.size >= MAX_LYRIC_LINES) break
         val t = raw.trim()
         if (t.isEmpty()) continue
         if (OFFSET_RE.matches(t)) continue
@@ -155,6 +203,7 @@ fun parseEnhancedLyrics(lrc: String): List<LyricLine> {
         val plainText = if (explicit) wordsRaw.joinToString("") { it.first }.trimEnd() else rest
         if (plainText.isEmpty()) continue
         for (base in bases) {
+            if (entries.size >= MAX_LYRIC_LINES) break
             entries.add(RawLine(base + globalOffset, plainText, voice, explicit, wordsRaw, base))
         }
     }
@@ -241,7 +290,9 @@ fun LyricsScreen(
         enrichment?.lyricsSynced?.takeIf { it.isNotBlank() }?.let { parseEnhancedLyrics(it) }.orEmpty()
     }
     val plainLines = remember(enrichment?.lyricsPlain) {
-        enrichment?.lyricsPlain?.takeIf { it.isNotBlank() }?.split('\n')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+        enrichment?.lyricsPlain?.takeIf { it.isNotBlank() }?.let { raw ->
+            sanitizeLyricLines(raw).map { it.trim() }.filter { it.isNotEmpty() }
+        }.orEmpty()
     }
     val source = enrichment?.lyricsSource.orEmpty()
     val hasLyrics = synced.isNotEmpty() || plainLines.isNotEmpty()
@@ -449,7 +500,7 @@ fun LyricsScreen(
                             .padding(horizontal = 12.dp)
                             .height(2.dp)
                             .clip(RoundedCornerShape(1.dp))
-                            .background(Color.White.copy(alpha = 0.10f))
+                            .background(TextTertiary.copy(alpha = 0.28f))
                     ) {
                         val frac = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
                         Box(
@@ -493,7 +544,7 @@ private fun KaraokeLine(
             measurer.measure(
                 text = annotated,
                 style = style,
-                maxLines = 4,
+                maxLines = 8,
                 constraints = Constraints(maxWidth = maxWidthPx)
             )
         }
@@ -515,7 +566,7 @@ private fun KaraokeLine(
                 color = baseColor,
                 topLeft = Offset(offsetX, 0f)
             )
-            val luminous = if (voice == 2) Color(0xFFE7C98F) else Amber
+            val luminous = Amber
             for (token in line.tokens) {
                 if (token.charStart >= line.text.length) continue
                 val endChar = (token.charEnd - 1).coerceIn(token.charStart, line.text.length - 1)

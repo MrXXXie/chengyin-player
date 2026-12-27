@@ -33,22 +33,26 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.localaudio.player.ui.theme.Amber
+import dev.localaudio.player.ui.theme.AmberDeep
 import dev.localaudio.player.ui.theme.Surface2
 import dev.localaudio.player.ui.theme.Surface3
+import dev.localaudio.player.ui.theme.lightPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.abs
 import kotlin.math.max
 
 /*
  * Memory-bounded artwork caches (inspired by TwilightEcho Nova's low-memory image pipeline):
- * - decode to the size actually needed (192px list thumbs vs 512px now-playing covers);
+ * - decode to the size actually needed (192px thumbs, 320px grid cards, 512px now-playing covers);
  * - byte-bounded LRU instead of a fixed 128-bitmap count (old code could retain ~100MB of covers);
  * - the ambient backdrop and accent color use tiny 128px / 64px decodes and never pin big covers;
  * - ImageBitmap wrappers are remembered and caches can be evicted from Activity.onTrimMemory.
  */
 
 private const val THUMB_PX = 192
+private const val GRID_PX = 320
 private const val COVER_PX = 512
 private const val BG_PX = 128
 private const val COLOR_PX = 64
@@ -169,10 +173,18 @@ fun TrackArtwork(
     coverFile: String? = null
 ) {
     val context = LocalContext.current
-    val px = if (size <= 64.dp) THUMB_PX else COVER_PX
+    val px = when {
+        size <= 64.dp -> THUMB_PX
+        size <= 220.dp -> GRID_PX
+        else -> COVER_PX
+    }
     val key = artKey(trackId, coverFile, px, uri?.toString())
     var art by remember(key) {
-        val fallback = if (px == COVER_PX) THUMB_PX else COVER_PX
+        val fallback = when (px) {
+            COVER_PX -> GRID_PX
+            GRID_PX -> THUMB_PX
+            else -> COVER_PX
+        }
         mutableStateOf(artCache.get(key) ?: artCache.get(artKey(trackId,coverFile,fallback,uri?.toString())))
     }
     LaunchedEffect(key, uri) {
@@ -269,7 +281,9 @@ fun rememberArtworkBitmap(trackId: Long, uri: Uri?, px: Int = BG_PX, coverFile: 
 @Composable
 fun rememberArtworkColor(trackId: Long, uri: Uri? = null, coverFile: String? = null): Color {
     val context = LocalContext.current
-    val key = artKey(trackId, coverFile, COLOR_PX, uri?.toString())
+    val light = lightPalette.value
+    // The extracted accent is clamped per palette, so light/dark results live under separate keys.
+    val key = artKey(trackId, coverFile, COLOR_PX, uri?.toString()) + if (light) "|light" else "|dark"
     var color by remember(key) { mutableStateOf(colorCache.get(key) ?: Amber) }
     LaunchedEffect(key, uri) {
         colorCache.get(key)?.let {
@@ -287,6 +301,18 @@ fun rememberArtworkColor(trackId: Long, uri: Uri? = null, coverFile: String? = n
     return color
 }
 
+/**
+ * Small helper for decorative animations: true when the system animator scale is disabled
+ * (Developer options / accessibility "Remove animations"). Decorative loops can skip while this is true.
+ */
+@Composable
+fun rememberReduceMotion(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        !runCatching { android.animation.ValueAnimator.areAnimatorsEnabled() }.getOrDefault(true)
+    }
+}
+
 /** Called from Activity.onTrimMemory to release cached artwork promptly under memory pressure. */
 fun trimArtworkCaches(level: Int) {
     wallpaperCache.evictAll()
@@ -302,42 +328,126 @@ fun trimArtworkCaches(level: Int) {
     }
 }
 
-private fun extractAccent(bmp: Bitmap): Color {
+/** Accent pair for the current palette: the main accent plus a deeper companion tone. */
+internal data class AccentColors(val accent: Color, val deep: Color)
+
+/**
+ * Extracts a muted, palette-safe accent from a tiny 64px decode (16x16 sample grid).
+ * Pixels with low saturation or extreme lightness are ignored; the remaining colors are
+ * bucketed into 12 hue x 3 saturation cells and the highest-weight cell wins
+ * (weight = pixels * (0.5 + S)). The result is clamped per palette (dark L 0.34..0.56,
+ * light L 0.30..0.44, S 0.25..0.60); deep keeps the hue with L - 0.14.
+ * Falls back to Amber / AmberDeep when no candidate survives.
+ */
+private fun extractAccent(bmp: Bitmap): Color = extractAccentColors(bmp).accent
+
+internal fun extractAccentColors(bmp: Bitmap): AccentColors {
     val w = bmp.width
     val h = bmp.height
-    if (w <= 0 || h <= 0) return Amber
-    var r = 0.0
-    var g = 0.0
-    var b = 0.0
-    var n = 0
+    if (w <= 0 || h <= 0) return AccentColors(Amber, AmberDeep)
+    val light = lightPalette.value
     val stepX = max(1, w / 16)
     val stepY = max(1, h / 16)
+    val weights = Array(12) { DoubleArray(3) }
+    val sumR = Array(12) { DoubleArray(3) }
+    val sumG = Array(12) { DoubleArray(3) }
+    val sumB = Array(12) { DoubleArray(3) }
     var y = 0
     while (y < h) {
         var x = 0
         while (x < w) {
             val p = bmp.getPixel(x, y)
-            val pr = (p shr 16) and 0xFF
-            val pg = (p shr 8) and 0xFF
-            val pb = p and 0xFF
             val pa = (p ushr 24) and 0xFF
             if (pa > 128) {
-                r += pr; g += pg; b += pb; n++
+                val pr = ((p shr 16) and 0xFF) / 255f
+                val pg = ((p shr 8) and 0xFF) / 255f
+                val pb = (p and 0xFF) / 255f
+                val maxC = maxOf(pr, pg, pb)
+                val minC = minOf(pr, pg, pb)
+                val l = (maxC + minC) / 2f
+                val delta = maxC - minC
+                val s = if (delta == 0f) 0f
+                    else delta / (1f - abs(2f * l - 1f)).coerceAtLeast(1e-4f)
+                if (s >= 0.18f && l >= 0.12f && l <= 0.88f) {
+                    val hue = hueOf(pr, pg, pb, maxC, delta)
+                    val hueIdx = (hue / 30f).toInt().coerceIn(0, 11)
+                    val satIdx = when {
+                        s < 0.40f -> 0
+                        s < 0.65f -> 1
+                        else -> 2
+                    }
+                    val weight = (0.5f + s).toDouble()
+                    weights[hueIdx][satIdx] += weight
+                    sumR[hueIdx][satIdx] += pr * weight
+                    sumG[hueIdx][satIdx] += pg * weight
+                    sumB[hueIdx][satIdx] += pb * weight
+                }
             }
             x += stepX
         }
         y += stepY
     }
-    if (n == 0) return Amber
-    r /= n; g /= n; b /= n
-    val gray = 0.299 * r + 0.587 * g + 0.114 * b
-    var cr = (gray + (r - gray) * 1.35).toInt()
-    var cg = (gray + (g - gray) * 1.35).toInt()
-    var cb = (gray + (b - gray) * 1.35).toInt()
-    if (cr + cg + cb < 200) {
-        cr = (cr + 60).coerceAtMost(255)
-        cg = (cg + 50).coerceAtMost(255)
-        cb = (cb + 40).coerceAtMost(255)
+    var bestHue = -1
+    var bestSat = -1
+    var bestWeight = 0.0
+    for (hi in 0 until 12) {
+        for (si in 0 until 3) {
+            if (weights[hi][si] > bestWeight) {
+                bestWeight = weights[hi][si]
+                bestHue = hi
+                bestSat = si
+            }
+        }
     }
-    return Color(cr.coerceIn(0, 255), cg.coerceIn(0, 255), cb.coerceIn(0, 255))
+    if (bestHue < 0 || bestWeight <= 0.0) return AccentColors(Amber, AmberDeep)
+
+    val avgR = (sumR[bestHue][bestSat] / bestWeight).toFloat()
+    val avgG = (sumG[bestHue][bestSat] / bestWeight).toFloat()
+    val avgB = (sumB[bestHue][bestSat] / bestWeight).toFloat()
+    val avgMax = maxOf(avgR, avgG, avgB)
+    val avgMin = minOf(avgR, avgG, avgB)
+    val avgL = (avgMax + avgMin) / 2f
+    val avgDelta = avgMax - avgMin
+    val avgS = if (avgDelta == 0f) 0f
+        else avgDelta / (1f - abs(2f * avgL - 1f)).coerceAtLeast(1e-4f)
+    val hue = if (avgDelta == 0f) (bestHue + 0.5f) * 30f
+        else hueOf(avgR, avgG, avgB, avgMax, avgDelta)
+
+    val lMin = if (light) 0.30f else 0.34f
+    val lMax = if (light) 0.44f else 0.56f
+    val sat = avgS.coerceIn(0.25f, 0.60f)
+    val lum = avgL.coerceIn(lMin, lMax)
+    val accent = hslToColor(hue, sat, lum)
+    val deep = hslToColor(hue, sat, (lum - 0.14f).coerceIn(0.12f, lMax))
+    return AccentColors(accent, deep)
+}
+
+private fun hueOf(r: Float, g: Float, b: Float, maxC: Float, delta: Float): Float {
+    if (delta == 0f) return 0f
+    val raw = when (maxC) {
+        r -> 60f * (((g - b) / delta) % 6f)
+        g -> 60f * (((b - r) / delta) + 2f)
+        else -> 60f * (((r - g) / delta) + 4f)
+    }
+    return if (raw < 0f) raw + 360f else raw
+}
+
+private fun hslToColor(hueDeg: Float, saturation: Float, lightness: Float): Color {
+    val h = ((hueDeg % 360f) + 360f) % 360f
+    val s = saturation.coerceIn(0f, 1f)
+    val l = lightness.coerceIn(0f, 1f)
+    val c = (1f - abs(2f * l - 1f)) * s
+    val hp = h / 60f
+    val x = c * (1f - abs(hp % 2f - 1f))
+    val (r1, g1, b1) = when {
+        hp < 1f -> Triple(c, x, 0f)
+        hp < 2f -> Triple(x, c, 0f)
+        hp < 3f -> Triple(0f, c, x)
+        hp < 4f -> Triple(0f, x, c)
+        hp < 5f -> Triple(x, 0f, c)
+        else -> Triple(c, 0f, x)
+    }
+    val m = l - c / 2f
+    fun channel(v: Float): Int = ((v + m).coerceIn(0f, 1f) * 255f).toInt().coerceIn(0, 255)
+    return Color(channel(r1), channel(g1), channel(b1))
 }

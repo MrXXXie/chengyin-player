@@ -6,8 +6,14 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.DocumentsContract as Docs
 import android.provider.MediaStore
+import dev.localaudio.player.data.maintenance.MaintenanceApplier
+import dev.localaudio.player.data.maintenance.RelinkPlanner
+import dev.localaudio.player.data.playbackstate.PlaybackStateCodec
+import dev.localaudio.player.data.playbackstate.PlaybackStateStore
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flowOn
+import java.io.File
 import java.security.MessageDigest
 import java.nio.ByteBuffer
 
@@ -21,7 +27,7 @@ class LibraryRepository(private val context: Context) {
     val tracks = dao.observeAll().map { list ->
         list.forEach { if (it.location.isNotBlank()) locations[it.id] = Uri.parse(it.location) }
         list.map { it.cleanTags() }.sortedWith(compareBy<TrackEntity>({ it.addedOrder }, { it.id }))
-    }
+    }.flowOn(Dispatchers.Default)
     private data class Entry(val uri: Uri, val name: String, val mime: String, val size: Long,
         val folder: String, val id: Long, val duration: Long = 0, val title: String = "",
         val artist: String = "", val album: String = "", val lrc: Uri? = null)
@@ -200,8 +206,20 @@ class LibraryRepository(private val context: Context) {
         val preserve = failed > 0 || found.isEmpty() && policy == ImportPolicy()
         if (preserve) {
             ordered.chunked(128).forEach { dao.upsertAll(it) }
+        } else {
+            dao.replaceAll(ordered)
+            // v1.5：文件移动/改名后 MediaStore 会分配新 id。仅在完整成功扫描后用
+            // (文件名, 大小, 时长) 等元数据做唯一 auto 匹配，把歌单/最近/校正/播放记忆迁到新 id；
+            // 歧义或低分只保留映射供后续人工处理，绝不猜，也不触碰原始音频文件。
+            val relink = RelinkPlanner.plan(existing.values.toList(), ordered).mapping()
+            if (relink.isNotEmpty()) {
+                MaintenanceApplier.applyRelink(context, relink)
+                MaintenanceApplier.mergeRelinkMap(context, relink)
+                remapRecentIds(context, relink)
+                if (EnrichmentStore.isInitialized()) EnrichmentStore.remapIds(relink)
+                remapPlaybackMemo(context, relink)
+            }
         }
-        else dao.replaceAll(ordered)
         // Compare the committed Room keys, not the number of candidates before deduplication.
         val indexed = dao.indexedIds().toHashSet()
         val added = found.keys.filter { it !in previous && it in indexed }
@@ -224,6 +242,36 @@ class LibraryRepository(private val context: Context) {
                 append(" · 未知时长 ${matched(mediaIds) - matched(timedIds)}")
             }
             append("\n曲库共 ${indexed.size} 首 · 本次未入库 ${found.keys.count { it !in indexed }}")
+        }
+    }
+
+    private fun remapRecentIds(context: Context, mapping: Map<Long, Long>) {
+        val recent = context.getSharedPreferences("recent", Context.MODE_PRIVATE)
+        var changed = false
+        val editor = recent.edit()
+        for (key in listOf("ids", "added")) {
+            val old = recent.getString(key, null) ?: continue
+            val ids = old.split(',').mapNotNull { it.trim().toLongOrNull() }
+            val mapped = ids.map { mapping[it] ?: it }.distinct()
+            if (mapped != ids) {
+                editor.putString(key, mapped.joinToString(","))
+                changed = true
+            }
+        }
+        if (changed) editor.apply()
+    }
+
+    private fun remapPlaybackMemo(context: Context, mapping: Map<Long, Long>) {
+        runCatching {
+            val store = PlaybackStateStore(File(context.filesDir, "state/playback_state.json"))
+            val memo = store.load() ?: return
+            val queue = memo.queue.map { it.copy(id = mapping[it.id] ?: it.id) }
+            val history = memo.shuffleHistory.map { mapping[it] ?: it }.distinct()
+            val upcoming = memo.shuffleUpcoming.map { mapping[it] ?: it }.distinct()
+            val mapped = PlaybackStateCodec.sanitize(
+                memo.copy(queue = queue, shuffleHistory = history, shuffleUpcoming = upcoming)
+            )
+            if (mapped != memo) store.save(mapped)
         }
     }
 

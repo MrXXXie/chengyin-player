@@ -23,16 +23,32 @@ import java.io.File
 
 internal val LocalLook = staticCompositionLocalOf { 0 }
 
-internal data class Look(val style:Int=0,val photo:String="",val scope:Int=2,val fit:Boolean=false,val opacity:Float=.55f,val light:Boolean=false) {
+internal data class Look(val style:Int=0,val photo:String="",val scope:Int=2,val fit:Boolean=false,val opacity:Float=.55f,val light:Boolean=false,val themeMode:String="system") {
     fun save(context:Context) {
-        lightPalette.value=light
-        context.getSharedPreferences("appearance",0).edit().putBoolean("light",light).putInt("style",style).putString("photo",photo)
+        val mode = themeMode.takeIf { it=="light" || it=="dark" || it=="system" } ?: "system"
+        // "light" is what MainActivity reads at startup; system mode is resolved by the caller.
+        val effectiveLight = when (mode) {
+            "light" -> true
+            "dark" -> false
+            else -> light
+        }
+        lightPalette.value=effectiveLight
+        context.getSharedPreferences("appearance",0).edit().putBoolean("light", mode=="light")
+            .putString("themeMode", mode).putInt("style",style).putString("photo",photo)
             .putInt("scope",scope).putBoolean("fit",fit).putFloat("opacity",opacity).apply()
     }
     companion object {
-        fun load(context:Context) = context.getSharedPreferences("appearance",0).let {
+        fun load(context:Context): Look = context.getSharedPreferences("appearance",0).let {
+            val light = it.getBoolean("light", false)
+            val mode = when (it.getString("themeMode", null)) {
+                "light" -> "light"
+                "dark" -> "dark"
+                "system" -> "system"
+                // Legacy data has no themeMode: derive a manual mode from the old light flag.
+                else -> if (light) "light" else "dark"
+            }
             Look(it.getInt("style",0),it.getString("photo","").orEmpty(),it.getInt("scope",2),
-                it.getBoolean("fit",false),it.getFloat("opacity",.55f),it.getBoolean("light",false))
+                it.getBoolean("fit",false),it.getFloat("opacity",.55f),light,mode)
         }
     }
 }
@@ -96,9 +112,17 @@ internal fun AppearanceDialog(sleep:()->Unit,eq:()->Unit,output:()->Unit,imports
                     TextButton({draft=draft.copy(style=i)}){Text(label,color=if(i==draft.style)Amber else TextSecondary)}
                 }
             }
-            Row(verticalAlignment=Alignment.CenterVertically) {
-                Text("浅色主题",Modifier.weight(1f))
-                Switch(draft.light,{draft=draft.copy(light=it)})
+            Text("主题模式",style=MaterialTheme.typography.titleSmall)
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                listOf("system" to "跟随系统","light" to "浅色","dark" to "深色").forEach { (mode,label) ->
+                    TextButton({
+                        draft=draft.copy(themeMode=mode, light=when(mode) {
+                            "light" -> true
+                            "dark" -> false
+                            else -> draft.light
+                        })
+                    }) { Text(label,color=if(draft.themeMode==mode) Amber else TextSecondary) }
+                }
             }
             TextButton({picker.launch(arrayOf("image/*"))}) {Text("选择本地壁纸")}
             if(error.isNotBlank())Text(error)

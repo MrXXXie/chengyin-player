@@ -18,6 +18,9 @@ interface TrackDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveCorrection(item: TrackEnrichment)
 
+    @Query("DELETE FROM corrections WHERE trackId IN (:ids)")
+    suspend fun deleteCorrections(ids: List<Long>)
+
     @Transaction
     suspend fun saveAlbumArt(rows: List<TrackEnrichment>) {
         rows.forEach { saveCorrection(it) }

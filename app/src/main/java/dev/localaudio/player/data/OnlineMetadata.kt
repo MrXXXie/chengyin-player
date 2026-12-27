@@ -88,6 +88,8 @@ object EnrichmentStore {
         }
     }
 
+    fun isInitialized(): Boolean = loaded
+
     // Keep v1.1.0 data intact. A confirmed Room correction always wins over the legacy JSON.
     private fun readLegacy(): Map<Long, TrackEnrichment> {
         val map = HashMap<Long, TrackEnrichment>()
@@ -216,6 +218,81 @@ object EnrichmentStore {
                 _items.value = _items.value + (clean.trackId to clean)
             }
             true
+        }
+    }
+
+    /**
+     * v1.5 备份恢复专用：写入一份已经由 [BackupMerger] 做过字段级人工保护合并的完整校正集合。
+     * 空值代表“回落原标签”，因此这里不强制标题非空；非法字段条目跳过，不拖垮其余资料。
+     * 封面绝对路径只接受本地已有且有效的路径（备份本身不携带 coverFile），不接受外部绝对路径。
+     */
+    suspend fun applyBackup(items: Map<Long, TrackEnrichment>): Int {
+        awaitReady()
+        val clean = items.values.mapNotNull { raw ->
+            if (raw.trackId <= 0L) return@mapNotNull null
+            val title = if (raw.title.isEmpty()) "" else MatchRules.cleanMetadataField(raw.title) ?: return@mapNotNull null
+            val artist = MatchRules.cleanOptionalField(raw.artist) ?: return@mapNotNull null
+            val album = MatchRules.cleanOptionalField(raw.album) ?: return@mapNotNull null
+            val albumArtist = MatchRules.cleanOptionalField(raw.albumArtist) ?: return@mapNotNull null
+            val coverFile = raw.coverFile.takeIf { it.isNotBlank() && validCoverFile(it) }.orEmpty()
+            raw.copy(
+                title = title,
+                artist = artist,
+                album = album,
+                albumArtist = albumArtist,
+                coverFile = coverFile,
+                coverUrl = raw.coverUrl.takeIf { it.startsWith("https://") && it.length <= 2048 && !it.contains(' ') }.orEmpty(),
+                lyricsPlain = MatchRules.cleanLyrics(raw.lyricsPlain),
+                lyricsSynced = MatchRules.cleanLyrics(raw.lyricsSynced),
+                lyricsSource = raw.lyricsSource.take(512),
+                source = raw.source.take(512),
+                confidence = raw.confidence.coerceIn(0, 100),
+                updatedAt = raw.updatedAt.coerceAtLeast(0L)
+            )
+        }
+        return mutex.withLock {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                clean.chunked(200).forEach { dao.saveAlbumArt(it) }
+                _items.value = clean.associateBy { it.trackId }
+            }
+            clean.size
+        }
+    }
+
+    /**
+     * 文件移动/重扫后把人工校正从旧 id 迁到新 id（由 LibraryRepository.scan 的自动重关联触发）。
+     * 目标 id 已有校正时：旧条目含“人工”而新条目不含时才覆盖，避免自动资料吃掉人工校正。
+     * 旧 id 已不在曲库，迁移成功后删除旧行；不触碰任何音频文件。
+     */
+    suspend fun remapIds(mapping: Map<Long, Long>): Int {
+        if (!loaded) return 0
+        awaitReady()
+        val safe = mapping.filter { (old, new) -> old > 0L && new > 0L && old != new }
+        if (safe.isEmpty()) return 0
+        return mutex.withLock {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                val all = _items.value + dao.corrections().associateBy { it.trackId }
+                val writes = ArrayList<TrackEnrichment>()
+                val deletes = ArrayList<Long>()
+                for ((old, new) in safe) {
+                    val oldItem = all[old] ?: continue
+                    val newItem = all[new]
+                    val moved = when {
+                        newItem == null -> oldItem.copy(trackId = new)
+                        oldItem.source.contains("人工") && !newItem.source.contains("人工") -> oldItem.copy(trackId = new)
+                        else -> null
+                    }
+                    if (moved != null) writes += moved
+                    deletes += old
+                }
+                if (deletes.isNotEmpty()) {
+                    if (writes.isNotEmpty()) dao.saveAlbumArt(writes)
+                    dao.deleteCorrections(deletes)
+                    val deleted = deletes.toHashSet()
+                    _items.value = _items.value.filterKeys { it !in deleted } + writes.associateBy { it.trackId }
+                }
+            }
+            safe.size
         }
     }
 }

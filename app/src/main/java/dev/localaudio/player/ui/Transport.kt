@@ -27,6 +27,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -330,14 +331,29 @@ private fun QueueSheet(t: Transport, tracks:List<TrackEntity>, reorder:(List<Lon
                 if (!restore()) android.widget.Toast.makeText(toastContext,"队列已变化，无法撤销",android.widget.Toast.LENGTH_SHORT).show()
                 undo=null
             }) { Text("撤销") }
-        } else Text(if (t.rows.isEmpty()) "从曲库选择歌曲开始播放" else "拖动左侧手柄排序 · 移出队列不会删除文件",
+        } else Text("拖动左侧手柄排序 · 移出队列不会删除文件",
             Modifier.padding(horizontal = 20.dp, vertical = 10.dp), color = TextSecondary,
             style = MaterialTheme.typography.bodySmall)
         LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(.68f), state = state) {
+            if (t.rows.isEmpty()) {
+                item {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 48.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.AutoMirrored.Rounded.QueueMusic, null,
+                            Modifier.size(44.dp), tint = TextTertiary)
+                        Spacer(Modifier.height(12.dp))
+                        Text("队列是空的", color = TextPrimary,
+                            style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(6.dp))
+                        Text("从曲库选择歌曲开始播放", color = TextSecondary,
+                            style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                    }
+                }
+            }
             itemsIndexed(t.rows, key = { _, row -> row.id }) { i, row ->
                 val active = i == t.index
-                Row(Modifier.fillMaxWidth().height(68.dp)
-                    .background(if (active) Amber.copy(alpha = .09f) else Surface1),
+                Row(Modifier.fillMaxWidth().heightIn(min = 68.dp)
+                    .background(if (active) RowCurrentTint else Surface1),
                     verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.DragHandle, "拖动排序", Modifier.size(48.dp)
                         .semantics {
@@ -349,10 +365,14 @@ private fun QueueSheet(t: Transport, tracks:List<TrackEntity>, reorder:(List<Lon
                         .pointerInput(row.id) {
                             var distance = 0f
                             var origin = 0
-                            val step = 68.dp.toPx()
+                            var step = 68.dp.toPx()
                             detectDragGestures(onDragStart = {
                                 distance = 0f
                                 origin = latest.rows.indexOfFirst { it.id == row.id }
+                                // Rows can grow past 68dp with large fonts; track the measured row height.
+                                val measured = state.layoutInfo.visibleItemsInfo
+                                    .firstOrNull { it.index == origin }?.size?.toFloat()
+                                if (measured != null && measured > 0f) step = measured
                             }) { change, delta ->
                                 change.consume()
                                 distance += delta.y
@@ -371,11 +391,12 @@ private fun QueueSheet(t: Transport, tracks:List<TrackEntity>, reorder:(List<Lon
                         TrackArtwork(id,dev.localaudio.player.data.LibraryRepository.trackUri(id),44.dp,coverFile=row.cover)
                         Spacer(Modifier.width(10.dp))
                     }
-                    Column(Modifier.weight(1f).fillMaxHeight().clickable { t.select(i); dismiss() },
+                    Column(Modifier.weight(1f).clickable { t.select(i); dismiss() }
+                            .padding(vertical = 6.dp),
                         verticalArrangement = Arrangement.Center) {
-                        Text(row.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        Text(row.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
                             color = if (active) Amber else TextPrimary)
-                        Text((if (active) "当前 · " else "") + listOf(row.artist.ifBlank { "未知歌手" },row.album).filter { it.isNotBlank() }.joinToString(" · "), maxLines = 1,
+                        Text((if (active) "当前 · " else "") + listOf(row.artist.ifBlank { "未知歌手" },row.album).filter { it.isNotBlank() }.joinToString(" · "), maxLines = 2,
                             overflow = TextOverflow.Ellipsis, color = TextSecondary, style = MaterialTheme.typography.bodySmall)
                     }
                     if (row.duration>0) Text(formatMs(row.duration),color=TextSecondary,style=TimeStyle)
