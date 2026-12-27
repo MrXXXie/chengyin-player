@@ -8,16 +8,28 @@
 
 澄音（Chengyin）是一款面向本地曲库与 USB DAC 直连播放的 Android 高保真播放器。它的核心目标不是“能放”，而是：**在 USB DAC 直连档，把无损文件按源采样率与位深逐位送到外置 DAC；DSD 不转 PCM，直接以 DoP 封装送给 DAC；做不到无损的路径直接拒绝，而不是悄悄重采样/降位深。** 同时保留一个兼容性良好的系统混音档（Media3/ExoPlayer），并在界面上把二者清楚分开。
 
-> 当前版本 `v1.2.4`（versionCode 14），包名 `dev.localaudio.player`，Android 14+ / arm64-v8a。
+> 当前开发版本 `v1.3.0`（versionCode 15）：代码改动已在工作树完成，**尚未提交、未做 Gradle 构建、未跑门禁/JVM、未做模拟器与真机验证**（见 [CHENGYIN_PROGRESS.md](CHENGYIN_PROGRESS.md)）；已公开发布的最新版为 `v1.2.4`（versionCode 14）。包名 `dev.localaudio.player`，Android 14+ / arm64-v8a。
 > 官方 APK 见 [GitHub Releases](https://github.com/MrXXXie/chengyin-player/releases/latest)；仓库只含源码，不含 APK、签名密钥或任何个人数据。
 
 ## 下载安装
 
 - **[下载澄音 v1.2.4 APK](https://github.com/MrXXXie/chengyin-player/releases/download/v1.2.4/chengyin-v1.2.4-release.apk)** · [校验文件](https://github.com/MrXXXie/chengyin-player/releases/download/v1.2.4/SHA256SUMS.txt) · [历史版本](https://github.com/MrXXXie/chengyin-player/releases)
-- 构建类型：`release`（非 debuggable，无调试探针）；签名证书：Android Debug 自签名证书（SHA-256 指纹 `856cabff98744b5c72d138f079ca098c39d9fc0588989fef6a5fc752c5817a8e`）。可自行重新签名后分发；后续若更换私有发布密钥，旧版本需卸载重装。
+- 构建类型：`release`（非 debuggable，无调试探针）；v1.2.4 的签名证书为 Android Debug 自签名证书（SHA-256 指纹 `856cabff98744b5c72d138f079ca098c39d9fc0588989fef6a5fc752c5817a8e`）。**v1.3.0 起发布 release 必须配置 `keystore.properties`，不再使用 debug 证书**；签名 A1（v3 lineage 覆盖升级）/ A2（新密钥，旧版需卸载重装且数据丢失）待维护者核对旧证书指纹后决定，详见 [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) §9。可自行重新签名后分发；后续若更换私有发布密钥，旧版本需卸载重装。
 - 全库扫描需要「音乐和音频」权限，单独授权文件或目录可不授予全库权限；连接 USB DAC 后在「输出」页选择 **USB DAC 直连** 并允许 USB 权限。
 
 ---
+
+## v1.3.0 真实专辑核验与音乐资料管理（开发中）
+
+> 状态：`v1.3.0`（versionCode 15）代码改动已在工作树完成，**尚未提交、未做 Gradle 构建、未运行门禁/JVM、未做模拟器与真机验证**；六档证据（已实现/已编译/JVM/模拟器/真机/物理硬件）见 [CHENGYIN_PROGRESS.md](CHENGYIN_PROGRESS.md)。已公开发布的最新版仍是 v1.2.4。
+
+- 专辑在线核验：单地区核验失败或网络失败后继续后续地区，全部地区失败才报中文业务错误；只有整张专辑唯一完整匹配才应用在线曲序；错误提示统一中文，不再出现英文模板异常。
+- 顺序保护：未核验/失败/取消/离线专辑按本地曲序显示（碟号 → 曲号 → 文件名自然序 → id），数据库不再用标题序隐式排序；已核验专辑缓存恢复完成前显示「正在恢复已核对顺序…」并禁止播放/建队。决策见 [ADR-001](docs/adr/ADR-001-album-local-order.md)。
+- 专辑分组：同一专辑不再因 `albumArtist` 为空而被按歌曲歌手拆成多张卡片；多碟同名曲用本地碟号/曲号消歧；`albumArtist` 可在「校正资料」中人工填写（Room 5→6、match-recovery 1→2）。
+- 安全加固：导出播放服务按调用方白名单与命令收口；HTTP 请求改为 HTTPS 主机白名单 + 手动逐跳重定向（最多 3 跳）；远端元数据/歌词清洗限长。设计见 [docs/METADATA_MATCHING.md](docs/METADATA_MATCHING.md)。
+- 音乐资料管理页面（统计、专辑版本核对、补全缺失资料、检查错误封面、待人工确认、查看匹配记录、管理封面缓存、开始检查曲库）：**产品规格已定稿，UI 本轮未实现，列为后续**，规格与架构说明见 [docs/DESIGN-v1.3.0.md](docs/DESIGN-v1.3.0.md)。
+- 发布签名：缺 `keystore.properties` 时 `assembleDebug` 正常、`assembleRelease` 直接失败（不产出 debug 签名的 release 包）；签名 A1/A2 与升级注意事项见 [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md)。
+- 测试计划（待独立测试执行）：[docs/v1.3.0-TEST-PLAN.md](docs/v1.3.0-TEST-PLAN.md)。
 
 ## v1.2.4 在线曲序与歌单管理
 
@@ -149,7 +161,9 @@
 ./gradlew assembleRelease lintRelease
 # 输出：app/build/outputs/apk/release/app-release.apk
 ```
-本仓库 `settings.gradle.kts` 通过 `maven { url = uri("local-maven") }` 解析 `dev.usbdac:usbdac:0.2.6`（GPL-3.0-only，见 NOTICE），无需额外私有仓库。发布 release 版请自行配置签名（不要把 keystore / `key.properties` 提交到仓库）。
+本仓库 `settings.gradle.kts` 通过 `maven { url = uri("local-maven") }` 解析 `dev.usbdac:usbdac:0.2.6`（GPL-3.0-only，见 NOTICE），无需额外私有仓库。
+
+> **v1.3.0 发布签名说明**：`assembleRelease` 需要仓库根目录存在 `keystore.properties`（已被 `.gitignore` 忽略，禁止提交；字段模板见 [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) §9.2）。缺失该文件时 `assembleDebug` 与 `lintRelease` 正常，任何 release 打包/签名任务会在任务图就绪时失败并给出中文提示，**不会产出 debug 签名的 release 包**。`signingMode=standard` 直接产出已签名的 `app-release.apk`（新 release 证书，v2+v3）；`signingMode=lineage`（A1）产出未签名的 `app-release-unsigned.apk`，需再执行受控的 `apksigner sign --lineage` 步骤。不要把 keystore、口令或 `keystore.properties` 提交到仓库。
 
 ### 依赖版本（见 `gradle/libs.versions.toml`）
 - Kotlin 2.4.x / Compose BOM 2026.06.01 / Activity Compose 1.13.1 / Lifecycle 2.10.0 / Coroutines 1.11.0
@@ -192,7 +206,7 @@ LocalAudioPlayer/
 - 仅当你主动点击「查询在线候选」或开启自动匹配时，应用才通过 HTTPS 向下列服务发送**文字元数据**（标题、艺术家、专辑、时长；**绝不发送音频文件**）：
   - iTunes Search API（Apple）— 元数据与封面；
 
-  - LRCLIB（lrclib.net）— 同步/纯文本歌词，User-Agent 标识为 `Chengyin/1.2.4 (Android; dev.localaudio.player)`。
+  - LRCLIB（lrclib.net）— 同步/纯文本歌词，User-Agent 标识为 `Chengyin/1.3.0 (Android; dev.localaudio.player)`（v1.2.4 及以前为 `1.2.4`）。
 - 校正结果存入 Room，封面存放在应用私有目录。兼容旧版 enrichments.json，不写回音乐文件。壁纸仅在本机采样和显示。
 - 公开仓库不包含调试探针、设备标识、签名密钥或私人数据；诊断信息仅在应用内显示，不上传。
 
@@ -208,7 +222,7 @@ LocalAudioPlayer/
 7. **界面/系统兼容**：仅在 OPPO Android 16 + LINK20 DAC 上实测；其他机型/OEM 的 MediaStore、USB 权限、ColorOS/Android 版本差异未全面覆盖。AAudio 独占在 ColorOS 通常被系统白名单回退为 SHARED（应用内已如实说明）。
 8. **资料检索**：只用文字和时长，不上传音频或指纹。网络失败可直接手动校正。可选服务见 [server](server/README.md)，默认不连接。
 9. **直连队列**：独立于 MediaSession。自动切歌等待排空，手动切歌中断旧任务。逐首关闭并重新协商，存在间隔，无 gapless、通知栏控制及硬件音量 UI。
-10. **构建与签名**：官方 APK 发布在 GitHub Releases；仓库不含 APK 与密钥。release 构建目前使用 Android Debug 自签名证书（便于直接安装与升级），如需私有签名请自行配置 `signingConfig` 后构建；使用不同签名覆盖安装前需卸载旧版。
+10. **构建与签名**：官方 APK 发布在 GitHub Releases；仓库不含 APK 与密钥。v1.2.4 及以前的 release 使用 Android Debug 自签名证书；**v1.3.0 起 release 不再回退 debug 签名，必须配置 `keystore.properties`**（缺失时 `assembleRelease` 失败）。签名切换 A1（v3 lineage 覆盖升级）或 A2（新密钥、旧版需卸载重装且应用数据全部丢失）待维护者核对旧指纹后决定，详见 [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md)。使用不同签名覆盖安装前需卸载旧版。
 11. **DSP/EQ 边界**：PEQ 仅作用于 USB DAC 直连的 PCM 源，开启即非源码位精确；DSD/DoP 自动旁路以保持无损；系统混音档目前不受调音台 EQ 影响。耳机库为 AutoEq MIT 数据（736 款 oratory1990 测量），不是飞傲官方/云端耳机库。
 12. **歌词**：已用合成样本检查对唱、逐字、点行与切歌回退。支持内嵌 USLT 和 FLAC 歌词字段，授权目录中同名 LRC 优先于在线缓存。
 13. 同格式流复用、原地重启、DST 及私有签名没有引入。项目只播放本地文件。

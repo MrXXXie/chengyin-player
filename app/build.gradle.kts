@@ -1,8 +1,30 @@
+import java.util.Properties
+import org.gradle.api.GradleException
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
 }
+
+// 发布签名：keystore.properties 位于仓库根目录，已被 .gitignore 忽略，禁止提交。
+// 缺失时 debug 构建正常；任何 release 打包/签名任务会在任务图就绪时失败，绝不回退 debug 签名。
+val keystorePropsFile = rootProject.file("keystore.properties")
+val keystoreProps = Properties().apply {
+    if (keystorePropsFile.isFile) keystorePropsFile.inputStream().use { load(it) }
+}
+val hasReleaseSigning = keystorePropsFile.isFile
+val signingMode = if (!hasReleaseSigning) "standard" else
+    keystoreProps.getProperty("signingMode", "standard").trim().lowercase().also {
+        require(it == "standard" || it == "lineage") {
+            "keystore.properties 的 signingMode 只能是 standard 或 lineage，当前=$it"
+        }
+    }
+val releaseSigning: Map<String, String> = if (!hasReleaseSigning) emptyMap() else
+    listOf("storeFile", "storePassword", "keyAlias", "keyPassword").associateWith { key ->
+        keystoreProps.getProperty(key)?.trim()?.takeIf { it.isNotEmpty() }
+            ?: error("keystore.properties 缺少必填项：$key（该文件禁止提交到仓库）")
+    }
 
 android {
     namespace = "dev.localaudio.player"
@@ -13,8 +35,8 @@ android {
         applicationId = "dev.localaudio.player"
         minSdk = 34
         targetSdk = 36
-        versionCode = 14
-        versionName = "1.2.4"
+        versionCode = 15
+        versionName = "1.3.0"
         ndk {
             abiFilters += "arm64-v8a"
         }
@@ -32,15 +54,33 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                val ksFile = rootProject.file(releaseSigning.getValue("storeFile"))
+                require(ksFile.isFile) { "keystore.properties 的 storeFile 不存在：${ksFile.path}" }
+                storeFile = ksFile
+                storePassword = releaseSigning.getValue("storePassword")
+                keyAlias = releaseSigning.getValue("keyAlias")
+                keyPassword = releaseSigning.getValue("keyPassword")
+                enableV1Signing = false
+                enableV2Signing = true
+                enableV3Signing = true
+                enableV4Signing = false
+            }
+        }
+    }
+
     buildTypes {
         debug {
             isMinifyEnabled = false
         }
         release {
             isMinifyEnabled = false
-            // Signed with the Android debug keystore so release APKs are directly installable.
-            // Replace with your own private release signingConfig before publishing your own builds.
-            signingConfig = signingConfigs.getByName("debug")
+            // 绝不回退 debug 签名；无配置时由下方任务图门禁拦截，lineage 模式产出未签名包。
+            signingConfig = if (hasReleaseSigning && signingMode == "standard") {
+                signingConfigs.getByName("release")
+            } else null
         }
     }
 
@@ -84,8 +124,32 @@ dependencies {
 
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
-    ksp(libs.androidx.room.compiler)
+ksp(libs.androidx.room.compiler)
 
     implementation(libs.kotlinx.coroutines.android)
     implementation("dev.usbdac:usbdac:0.2.6")
+}
+
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
+// 缺少发布签名配置时，release 打包/签名任务在任务执行前失败；IDE sync / debug / lintRelease 不受影响。
+gradle.taskGraph.whenReady {
+    val appPath = project.path
+    val releaseTasks = allTasks.filter {
+        it.project.path == appPath &&
+            it.name.matches(Regex("(assemble|bundle|package|sign|validateSigning).*Release"))
+    }
+    if (releaseTasks.isEmpty()) return@whenReady
+    if (!hasReleaseSigning) {
+        throw GradleException(
+            "缺少发布签名配置：请在仓库根目录创建 keystore.properties（已在 .gitignore 中忽略，禁止提交）。" +
+                "必填：storeFile / storePassword / keyAlias / keyPassword；可选 signingMode=standard|lineage。" +
+                "debug 构建与 lintRelease 不受影响。"
+        )
+    }
+    if (signingMode == "lineage") {
+        logger.warn("A1 lineage 模式：Gradle 只产出未签名 release APK（app-release-unsigned.apk），发布前必须执行受控 apksigner --lineage 步骤。")
+    }
 }

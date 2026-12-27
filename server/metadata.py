@@ -4,11 +4,49 @@ import os
 import re
 import threading
 import time
+import unicodedata
 from collections import OrderedDict
 from difflib import SequenceMatcher
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
+
+
+MAX_FIELD_CHARS = 180
+MAX_RESPONSE_BYTES = 60000
+_BIDI_RANGES = ((0x202A, 0x202E), (0x2066, 0x2069))
+_OUTPUT_FIELDS = ("title", "artist", "album")
+
+
+def clean_field(value, limit=MAX_FIELD_CHARS):
+    """Sanitize remote metadata text before returning it to the client.
+
+    Removes ISO control characters (Cc) and bidi controls (U+202A-202E,
+    U+2066-2069), replaces path separators with spaces, trims and truncates
+    to ``limit`` characters.
+    """
+    if not isinstance(value, str):
+        return ""
+    chars = []
+    for ch in value:
+        if unicodedata.category(ch) == "Cc":
+            continue
+        code = ord(ch)
+        if any(low <= code <= high for low, high in _BIDI_RANGES):
+            continue
+        chars.append(" " if ch in "/\\" else ch)
+    return "".join(chars).strip()[:limit].rstrip()
+
+
+def clean_row(row):
+    """Return a copy of a candidate row with remote text fields cleaned."""
+    if not isinstance(row, dict):
+        return row
+    cleaned = dict(row)
+    for field in _OUTPUT_FIELDS:
+        if field in cleaned:
+            cleaned[field] = clean_field(cleaned[field])
+    return cleaned
 
 
 def validate(payload):
@@ -43,10 +81,12 @@ def search(key):
 
 
 def rank(key, row):
-    title = row.get("title", "")
-    artist = "".join(c.get("name", "") + c.get("joinphrase", "")
-                     for c in row.get("artist-credit", []))
-    albums = [r.get("title", "") for r in row.get("releases", [])]
+    title = clean_field(row.get("title", ""))
+    artist = clean_field("".join(
+        f'{c.get("name", "")}{c.get("joinphrase", "")}'
+        for c in row.get("artist-credit", [])
+    ))
+    albums = [clean_field(r.get("title", "")) for r in row.get("releases", [])]
     def similarity(a, b):
         return SequenceMatcher(None, a.casefold(), b.casefold()).ratio()
     album = max(albums, key=lambda a: similarity(a, key[2]), default="")
@@ -120,7 +160,13 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(503, [])
 
     def reply(self, status, rows):
+        if isinstance(rows, (list, tuple)):
+            rows = [clean_row(r) for r in rows]
         data = json.dumps({"candidates": rows}).encode()
+        if len(data) > MAX_RESPONSE_BYTES:
+            # Keep the response valid JSON and well under the client's 64 KiB limit.
+            status = 413
+            data = json.dumps({"candidates": [], "error": "response_too_large"}).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Cache-Control", "no-store")

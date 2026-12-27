@@ -21,8 +21,6 @@ import dev.localaudio.player.playback.PlayMode
 import dev.localaudio.player.ui.theme.*
 
 private fun TrackEntity.artists() = MatchRules.artists(artist).ifEmpty { listOf("未知艺术家") }
-private fun TrackEntity.albumKey() = album.ifBlank { "未知专辑" } + " · " +
-    albumArtist.ifBlank { artist.ifBlank { "未知艺术家" } }
 
 @Composable
 internal fun LibraryScreen(
@@ -107,8 +105,12 @@ internal fun LibraryScreen(
         tracks.map { t ->
             val e = enrichments[t.id]
             if (e == null) t else t.copy(title=e.title.ifBlank { t.title },artist=e.artist.ifBlank { t.artist },
-                album=e.album.ifBlank { t.album })
+                album=e.album.ifBlank { t.album },albumArtist=e.albumArtist.ifBlank { t.albumArtist })
         }
+    }
+    val albumIndex = remember(data) { AlbumGrouping.index(data) }
+    LaunchedEffect(albumIndex, tab, group) {
+        if (tab == 3 && group.isNotEmpty() && !albumIndex.contains(group)) group = ""
     }
     var deleting by remember(group) { mutableStateOf(false) }
     if (deleting) AlertDialog(onDismissRequest={deleting=false},title={Text("删除歌单？")},text={
@@ -149,20 +151,25 @@ internal fun LibraryScreen(
         if (it != lists[group]) save(group,it)
     }
     val albumView = tab == 3 && !root
-    val members = remember(data,albumView,group) {
-        if (albumView) data.filter { it.albumKey() == group } else emptyList()
+    val albumKey = remember(group) { AlbumKey.decode(group) }
+    val members = remember(albumIndex,albumView,albumKey) {
+        if (albumView && albumKey != null) data.filter { albumIndex.keyOf(it.id) == albumKey } else emptyList()
+    }
+    val albumTitle = remember(albumKey,members) {
+        albumKey?.let { AlbumGrouping.albumTitle(it,members) } ?: AlbumGrouping.UNKNOWN_ALBUM
     }
     val verified = if (albumView) key(members) { rememberAlbumOrder(members) } else null
+    val albumPending = albumView && verified?.ready != true
     val ranks = remember(verified?.order) {
         verified?.order?.ids?.mapIndexed { i,id -> id to i+1 }?.toMap().orEmpty()
     }
-    val snapshot = remember(data,query,tab,group,sort,lists,recent,verified?.order) {
-        BrowseSnapshot(data,query,tab,group,sort,lists,recent,verified?.order)
+    val snapshot = remember(data,query,tab,group,sort,lists,recent,verified?.order,albumIndex) {
+        BrowseSnapshot(data,query,tab,group,sort,lists,recent,verified?.order,albumIndex)
     }
     val catalog by produceState<BrowseResult?>(null,snapshot) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { snapshot.build() }
     }
-    val current = catalog?.takeIf { it.owner === snapshot }
+    val current = if (albumPending) null else catalog?.takeIf { it.owner === snapshot }
     val groups = current?.groups.orEmpty()
     val songs = current?.songs.orEmpty()
     fun up() { group = if (tab == 1) group.substringBeforeLast('/',"") else "" }
@@ -210,8 +217,12 @@ internal fun LibraryScreen(
         }
         if (group.isNotEmpty() && tab!=4) Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
             IconButton({up()}) { Icon(Icons.Rounded.KeyboardArrowLeft,"上一级") }
-            val parts = if(tab==1) group.split('/') else listOf(group)
-            parts.forEachIndexed { i, s -> TextButton({group=parts.take(i+1).joinToString("/")}) {Text("› $s")} }
+            if (tab == 3) {
+                TextButton({ group = "" }) { Text("› $albumTitle") }
+            } else {
+                val parts = if(tab==1) group.split('/') else listOf(group)
+                parts.forEachIndexed { i, s -> TextButton({group=parts.take(i+1).joinToString("/")}) {Text("› $s")} }
+            }
         }
         verified?.let { Text(it.message, Modifier.padding(horizontal=18.dp), color=TextSecondary,
             style=MaterialTheme.typography.bodySmall) }
@@ -228,9 +239,9 @@ internal fun LibraryScreen(
             }
             if(current != null && group.isNotBlank() && query.isEmpty() && lists[group].orEmpty().size > songs.size) TextButton({ cleaning=group }, enabled=tracks.isNotEmpty()) { Text("检查失效引用 · ${lists[group].orEmpty().size - songs.size} 首") }
         }
-        if(songs.isNotEmpty()) {
+        if(!albumPending && songs.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
-                Button(onClick={onPlay(batch,0)},enabled=batch.isNotEmpty(),modifier=Modifier.heightIn(min=48.dp)) {
+                Button(onClick={onPlay(batch,0)},enabled=batch.isNotEmpty() && !albumPending,modifier=Modifier.heightIn(min=48.dp)) {
                     Icon(Icons.Rounded.PlayArrow,null)
                     Text(if(choosing) "播放 ${batch.size}" else "播放全部")
                 }
@@ -241,7 +252,7 @@ internal fun LibraryScreen(
                         transport.change(PlayMode.SHUFFLE)
                         onPlay(pool,pool.indices.random())
                     }
-                },enabled=batch.isNotEmpty()) {Icon(Icons.Rounded.Shuffle,"随机播放")}
+                },enabled=batch.isNotEmpty() && !albumPending) {Icon(Icons.Rounded.Shuffle,"随机播放")}
                 Spacer(Modifier.weight(1f))
                 TextButton({choosing=!choosing;selected=emptySet()}) { Text(if(choosing)"完成" else "多选") }
                 var menu by remember { mutableStateOf(false) }
@@ -278,12 +289,18 @@ internal fun LibraryScreen(
                 TextButton({onAppend(batch)},enabled=batch.isNotEmpty()){Text("加入队列")}
             }
         }
-        if(current == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if(current == null) {
+            if (albumPending) Column(Modifier.fillMaxWidth().padding(20.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                Spacer(Modifier.height(12.dp))
+                Text("正在恢复已核对顺序…",color=TextSecondary)
+            } else LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
         else if(groups.isEmpty() && songs.isEmpty()) Column(Modifier.fillMaxWidth().padding(20.dp).verticalScroll(rememberScrollState())) {
             Text(when {tab==5 && query.isBlank()->"最近播放为空";query.isNotBlank()->"未找到匹配的曲目";tab==4->"在歌曲右侧的更多菜单中加入歌单";else->"选择本机音频文件或音乐目录开始收听"},color=TextSecondary)
             TextButton(onScan){Text("导入音乐")}
         }
-        scroll.SaveableStateProvider("$tab/$group/$sort/${query.isNotBlank()}") {
+        if (!albumPending) scroll.SaveableStateProvider("$tab/$group/$sort/${query.isNotBlank()}") {
             if (tab == 3 && group.isEmpty()) {
                 val grid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
                 LaunchedEffect(query) { if (query.isNotBlank()) grid.scrollToItem(0) }
@@ -295,17 +312,19 @@ internal fun LibraryScreen(
                     verticalArrangement = Arrangement.spacedBy(20.dp)
                 ) {
                     items(groups.size, key={ groups[it].first }) { index ->
-                        val (name, members) = groups[index]
-                        val cover = members.firstOrNull { !enrichments[it.id]?.coverFile.isNullOrBlank() }
-                            ?: members.firstOrNull { it.hasEmbeddedArt } ?: members.first()
-                        Column(Modifier.clickable { group=name }) {
+                        val (encoded, groupMembers) = groups[index]
+                        val key = AlbumKey.decode(encoded) ?: AlbumKey.UNKNOWN
+                        val title = AlbumGrouping.albumTitle(key, groupMembers)
+                        val artist = AlbumGrouping.artistLabel(groupMembers, key)
+                        val cover = groupMembers.firstOrNull { !enrichments[it.id]?.coverFile.isNullOrBlank() }
+                            ?: groupMembers.firstOrNull { it.hasEmbeddedArt } ?: groupMembers.first()
+                        Column(Modifier.clickable { group=encoded }) {
                             TrackArtwork(cover.id, LibraryRepository.trackUri(cover.id), 160.dp, 16.dp,
                                 Modifier.fillMaxWidth().aspectRatio(1f), enrichments[cover.id]?.coverFile)
                             Spacer(Modifier.height(8.dp))
-                            Text(cover.album.ifBlank { "未知专辑" }, color=TextPrimary, maxLines=2,
+                            Text(title, color=TextPrimary, maxLines=2,
                                 overflow=TextOverflow.Ellipsis, style=MaterialTheme.typography.titleSmall)
-                            Text(cover.albumArtist.ifBlank { cover.artist.ifBlank { "未知艺术家" } } +
-                                " · ${members.size} 首", color=TextSecondary, maxLines=1,
+                            Text("$artist · ${groupMembers.size} 首", color=TextSecondary, maxLines=1,
                                 overflow=TextOverflow.Ellipsis, style=MaterialTheme.typography.bodySmall)
                         }
                     }
@@ -376,9 +395,9 @@ internal fun LibraryScreen(
                     Row(verticalAlignment=Alignment.CenterVertically) {
                         if(choosing) Checkbox(t.id in selected,{toggle()})
                         Box(Modifier.weight(1f)) {
-                            val row = if (albumView) t.copy(trackNumber=ranks[t.id] ?: 0,discNumber=0) else t
+                            val row = if (albumView) ranks[t.id]?.let { t.copy(trackNumber=it,discNumber=0) } ?: t else t
                             TrackRow(row,enrichments[t.id],currentMediaId==t.id.toString(),isPlaying,{detail=t}) {
-                                if(choosing) toggle() else onPlay(songs,i)
+                                if(choosing) toggle() else if(!albumPending) onPlay(songs,i)
                             }
                         }
                     }
@@ -450,7 +469,8 @@ private class BrowseResult(val owner: BrowseSnapshot, val groups: List<Pair<Stri
     val songs: List<TrackEntity>)
 
 private class BrowseSnapshot(val data: List<TrackEntity>, val query:String, val tab:Int, val group:String,
-    val sort:BrowseOrder, val lists:Map<String,List<Long>>, val recent:String, val albumOrder:AlbumOrder?) {
+    val sort:BrowseOrder, val lists:Map<String,List<Long>>, val recent:String, val albumOrder:AlbumOrder?,
+    val albumIndex: AlbumIndex) {
     fun build(): BrowseResult {
         val matches = if(query.isBlank()) data else data.filter { t -> listOf(t.title,t.artist,t.album,t.albumArtist,t.displayName,t.folder,t.mimeType)
             .any { it.contains(query.trim(),true) } }
@@ -478,22 +498,36 @@ private class BrowseSnapshot(val data: List<TrackEntity>, val query:String, val 
                     else if (path.startsWith(prefix)) put(prefix + path.removePrefix(prefix).substringBefore('/'), t)
                 }
                 2 -> if (group.isEmpty()) t.artists().forEach { put(it,t) } else if (group in t.artists()) songs.add(t)
-                3 -> if (group.isEmpty()) put(t.albumKey(),t) else if (group == t.albumKey()) songs.add(t)
+                3 -> {
+                    val key = albumIndex.keyOf(t.id) ?: AlbumKey.UNKNOWN
+                    if (group.isEmpty()) put(key.encode(),t) else if (group == key.encode()) songs.add(t)
+                }
             }
         }
         val ordering = LibraryOrdering(sort)
-        if (tab < 3) songs.sortWith(ordering.songs)
-        if (tab == 3 && albumOrder != null) {
-            val visible = songs.associateBy { it.id }
-            val ordered = albumOrder.ids.mapNotNull(visible::get)
-            if (ordered.size == songs.size) {
-                songs.clear()
-                songs.addAll(ordered)
+        when {
+            tab == 3 -> if (albumOrder != null) {
+                // Relative order inside the verified id sequence; works for search-filtered subsets too.
+                val rank = HashMap<Long, Int>()
+                albumOrder.ids.forEachIndexed { index, id -> if (id !in rank) rank[id] = index }
+                songs.sortWith { a, b ->
+                    val ra = rank[a.id] ?: Int.MAX_VALUE
+                    val rb = rank[b.id] ?: Int.MAX_VALUE
+                    if (ra != rb) ra.compareTo(rb) else a.id.compareTo(b.id)
+                }
+            } else {
+                // D4 plan A: no verified order -> explicit local disc/track/file-name order, never DAO order.
+                songs.sortWith(AlbumOrdering.local())
             }
+            tab < 3 -> songs.sortWith(ordering.songs)
         }
         fun label(name: String) = when(tab) {
             1 -> name.substringAfterLast('/')
-            3 -> name.substringBefore(" · ")
+            3 -> {
+                val members = groups[name].orEmpty()
+                val key = AlbumKey.decode(name)
+                if (key != null) AlbumGrouping.albumTitle(key, members) else AlbumGrouping.albumTitle(members)
+            }
             else -> name
         }
         val ordered = groups.toList().sortedWith { a,b ->

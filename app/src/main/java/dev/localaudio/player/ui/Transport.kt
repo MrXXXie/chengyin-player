@@ -115,7 +115,8 @@ internal fun rememberTransport(
             val info = metadata[id]
             val local = library[id]
             row.copy(title=info?.title ?: local?.title ?: row.title,
-                artist=dev.localaudio.player.data.MatchRules.artistLabel(info?.artist ?: local?.artist ?: row.artist, local?.albumArtist.orEmpty()),
+                artist=dev.localaudio.player.data.MatchRules.artistLabel(info?.artist ?: local?.artist ?: row.artist,
+                    info?.albumArtist.orEmpty().ifBlank { local?.albumArtist.orEmpty() }),
                 album=info?.album ?: local?.album.orEmpty(),
                 duration=local?.durationMs ?: 0L,cover=info?.coverFile)
         }

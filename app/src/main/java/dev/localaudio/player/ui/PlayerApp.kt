@@ -279,7 +279,8 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                 val local = byId[id]
                 info.copy(title = info.title.ifBlank { local?.title.orEmpty() },
                     artist = info.artist.ifBlank { local?.artist.orEmpty() },
-                    album = info.album.ifBlank { local?.album.orEmpty() })
+                    album = info.album.ifBlank { local?.album.orEmpty() },
+                    albumArtist = info.albumArtist.ifBlank { local?.albumArtist.orEmpty() })
             }
         }
         val transport = rememberTransport(controller, usbState, enrichments, tracks)
@@ -289,9 +290,11 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
         val systemTrack = tracks.firstOrNull { it.id == systemTrackId }
         fun playbackInfo(t: TrackEntity?, id: Long): TrackEnrichment? {
             val info = enrichments[id]
-            if (t == null || t.albumArtist.isBlank() || info?.artist.orEmpty().ifBlank { t.artist }.isNotBlank()) return info
-            return (info ?: TrackEnrichment(id, title=t.title, album=t.album))
-                .copy(artist=dev.localaudio.player.data.MatchRules.artistLabel("", t.albumArtist))
+            if (t == null) return info
+            val albumArtist = info?.albumArtist.orEmpty().ifBlank { t.albumArtist }
+            if (albumArtist.isBlank() || info?.artist.orEmpty().ifBlank { t.artist }.isNotBlank()) return info
+            return (info ?: TrackEnrichment(id, title=t.title, album=t.album, albumArtist=t.albumArtist))
+                .copy(artist=dev.localaudio.player.data.MatchRules.artistLabel("", albumArtist))
         }
         val systemEnrichment = playbackInfo(systemTrack, systemTrackId)
         val uacEnrichment = playbackInfo(uacTrack, uacTrackId)
@@ -990,7 +993,8 @@ internal fun TrackRow(
         else -> ""
     }
     val title = prefix + cleanText(enrichment?.title ?: track.title, LocalTagReader.cleanFilename(track.displayName))
-    val artist = cleanText(dev.localaudio.player.data.MatchRules.artistLabel(enrichment?.artist ?: track.artist, track.albumArtist), "未知艺术家")
+    val artist = cleanText(dev.localaudio.player.data.MatchRules.artistLabel(enrichment?.artist ?: track.artist,
+        enrichment?.albumArtist.orEmpty().ifBlank { track.albumArtist }), "未知艺术家")
     val album = cleanText(enrichment?.album ?: track.album, "")
     val coverFile = enrichment?.coverFile?.takeIf { it.isNotBlank() }
     Row(

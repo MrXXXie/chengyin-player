@@ -9,10 +9,10 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface TrackDao {
-    @Query("SELECT * FROM tracks ORDER BY title COLLATE NOCASE ASC")
+    @Query("SELECT * FROM tracks")
     fun observeAll(): Flow<List<TrackEntity>>
 
-    @Query("SELECT * FROM corrections")
+    @Query("SELECT * FROM corrections ORDER BY trackId")
     suspend fun corrections(): List<TrackEnrichment>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -27,7 +27,7 @@ interface TrackDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(items: List<TrackEntity>)
 
-    @Query("SELECT * FROM tracks")
+    @Query("SELECT * FROM tracks ORDER BY id")
     suspend fun snapshot(): List<TrackEntity>
 
     @Query("DELETE FROM tracks WHERE id IN (:ids)")

@@ -6,6 +6,7 @@ import android.content.Intent
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
+import android.os.Bundle
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -59,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
 import dev.localaudio.player.audio.DirectPcmProbe
 import dev.localaudio.player.audio.ExclusiveAttempt
 import dev.localaudio.player.audio.OboeNative
@@ -171,12 +173,16 @@ private fun outDeviceType(type: Int): String = when (type) {
     else -> "音频输出"
 }
 
-private fun outSendAction(context: Context, action: String, configure: Intent.() -> Unit = {}) {
-    val intent = Intent(context, PlaybackService::class.java).apply {
-        this.action = action
-        configure()
-    }
-    context.startService(intent)
+private fun outSendAction(
+    controller: MediaController?,
+    action: String,
+    configure: Bundle.() -> Unit = {}
+) {
+    // 自用输出控制动作改走 MediaController 的自定义会话命令（服务端仅接受本 App 包名）。
+    // controller 未连接时不启动服务，也不发送命令。
+    val c = controller ?: return
+    val args = Bundle().apply(configure)
+    runCatching { c.sendCustomCommand(SessionCommand(action, Bundle.EMPTY), args) }
 }
 
 private fun outReadSysProp(key: String): String? = try {
@@ -339,8 +345,8 @@ fun OutputScreen(
             onClick = {
                 if (usbState.enabled) UsbDirectPlayer.setEnabled(context.applicationContext, false)
                 if (outputState.mode != OutputMode.MIXER) {
-                    outSendAction(context, PlaybackService.ACTION_SET_MODE) {
-                        putExtra(PlaybackService.EXTRA_MODE, OutputMode.MIXER.key)
+                    outSendAction(controller, PlaybackService.ACTION_SET_MODE) {
+                        putString(PlaybackService.EXTRA_MODE, OutputMode.MIXER.key)
                     }
                 }
             }
@@ -589,9 +595,9 @@ fun OutputScreen(
                 subtitle = "不指定设备；由系统决定",
                 selected = outputState.usbDeviceId == -1,
                 onClick = {
-                    outSendAction(context, PlaybackService.ACTION_SET_DEVICE) {
-                        putExtra(PlaybackService.EXTRA_DEVICE_ID, -1)
-                        putExtra(PlaybackService.EXTRA_DEVICE_NAME, "默认路由")
+                    outSendAction(controller, PlaybackService.ACTION_SET_DEVICE) {
+                        putInt(PlaybackService.EXTRA_DEVICE_ID, -1)
+                        putString(PlaybackService.EXTRA_DEVICE_NAME, "默认路由")
                     }
                 }
             )
@@ -604,9 +610,9 @@ fun OutputScreen(
                     subtitle = if (selected) "当前使用" else "点击选择",
                     selected = selected,
                     onClick = {
-                        outSendAction(context, PlaybackService.ACTION_SET_DEVICE) {
-                            putExtra(PlaybackService.EXTRA_DEVICE_ID, d.id)
-                            putExtra(PlaybackService.EXTRA_DEVICE_NAME, d.productName.toString().ifBlank { outDeviceType(d.type) })
+                        outSendAction(controller, PlaybackService.ACTION_SET_DEVICE) {
+                            putInt(PlaybackService.EXTRA_DEVICE_ID, d.id)
+                            putString(PlaybackService.EXTRA_DEVICE_NAME, d.productName.toString().ifBlank { outDeviceType(d.type) })
                         }
                     }
                 )
@@ -702,8 +708,8 @@ fun OutputScreen(
                     subtitle = "OPPO/ColorOS 通常回退为 SHARED；仅供验证",
                     selected = outputState.mode == OutputMode.EXCLUSIVE,
                     onClick = {
-                        outSendAction(context, PlaybackService.ACTION_SET_MODE) {
-                            putExtra(PlaybackService.EXTRA_MODE, OutputMode.EXCLUSIVE.key)
+                        outSendAction(controller, PlaybackService.ACTION_SET_MODE) {
+                            putString(PlaybackService.EXTRA_MODE, OutputMode.EXCLUSIVE.key)
                         }
                     }
                 )
@@ -718,8 +724,8 @@ fun OutputScreen(
                 }
                 FilledTonalButton(
                     onClick = {
-                        outSendAction(context, PlaybackService.ACTION_TEST_EXCLUSIVE) {
-                            putExtra(PlaybackService.EXTRA_DEVICE_ID, outputState.usbDeviceId)
+                        outSendAction(controller, PlaybackService.ACTION_TEST_EXCLUSIVE) {
+                            putInt(PlaybackService.EXTRA_DEVICE_ID, outputState.usbDeviceId)
                         }
                     },
                     shape = RoundedCornerShape(14.dp),

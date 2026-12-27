@@ -178,3 +178,27 @@ v1.1.0 标签 ff35f86，后续文档 e105f5d。v1.2.0 标签 c31b35b。v1.2.1 �
 - [ ] 59 次熄屏采样有 1 次未观测到 USB 唤醒锁。仍需检查异常路径、复测最终 APK 的安装升级及长时播放、真实音乐资料匹配、物理 DAC 输出与声画延迟。
 
 APK SHA-256  6c50aa386b1aaa330ec6bd3338fcf41544eadb5ce837bb8b9b14f1b448348c45
+
+## v1.3.0（15）验证状态：本地编译/门禁/JVM 已通过，待独立测试全量回归 / 真机未验证
+
+> 记录日期：2026-12-27。以下仅为本地可复现验证结果，不构成上线签字（独立测试全量回归、真机/实网、正式签名尚未完成）。
+
+- **快照**：`app/build.gradle.kts` 已改为 `versionCode = 15` / `versionName = "1.3.0"`，本轮已提交（commit 见交付说明 / `git log -1`；未打 tag）。
+- **已执行的本地验证**：
+  - 隔离副本（JDK 25 / Gradle 9.6.0 / SDK 36 / NDK 28.2.13676358，`--offline`）`:app:compileDebugKotlin` BUILD SUCCESSFUL、`:app:assembleDebug` BUILD SUCCESSFUL；debug 测试包 `产出/澄音-v1.3.0-debug-test.apk`（82,064,171 B，SHA-256 `b700de4bab87f07c2ad536447a423f9cb8f7fe1373f4c731b78e7a758cdde39c`，debug 签名，仅测试用，非正式发布包）。
+  - U5 负向测试：无 `keystore.properties` 时 `:app:assembleRelease` 在任务图阶段失败并给出中文提示，`app/build/outputs/apk/release/` 无产物；`assembleDebug` 正常（`产出/澄音v1.3.0-验证证据/release-nosign-U5.log`）。
+  - 独立测试目录门禁 `bash harness/gate/run-gate.sh`：`TOTAL=5 PASS=5 FAIL=0 OVERALL=PASS`（D1-T1d/T1e、D2-T8a2、D3-T8f、D4-DAO；`产出/澄音v1.3.0-验证证据/gate-latest.log`）。
+  - JVM harness（最新源码副本 + 本地 mock）：enrich/legacy/corrupt ALL_PASS；lookup 37 项中仅 T4d 因 F3 修复由“拒绝”翻为命中（预期更新项）；rules 中仅 R2-obs 因指纹加入 discNumber/trackNumber 由相等变为失效（预期更新项）；`server/test_metadata.py` 5 tests OK。日志：`产出/澄音v1.3.0-验证证据/harness-main-all.log`。
+  - KSP 已生成并按快照提交 `app/schemas/dev.localaudio.player.data.AppDatabase/6.json` 与 `MatchDatabase/2.json`；迁移 SQL 由 sqlite3 内存库探针验证（正式 Room migration 测试仍待独立测试补充）。
+- **仍未执行**：独立测试全量回归（lookup/enrich/rules/cover/SQLite/baseline + 门禁扩展到 F3/F4/专辑分组/S1-S3/F6）、模拟器/真机测试、真实 iTunes/LRCLIB 实网、真实封面下载、`lintRelease`、正式 release 签名与 U1–U6 升级实测、USB DAC 物理硬件复测。**独立回归时需同步更新 2 条旧期望：T4d（F3 修复后命中）与 R2-obs（指纹已含碟/曲号）。**
+- **历史基线（不是 v1.3.0 结果）**：独立测试在 v1.2.4（`aaf8028`）上复现 D1–D4，门禁 `TOTAL=5|PASS=1|FAIL=4|OVERALL=FAIL`（`evidence/gate-latest.log`）；真实专辑实网、模拟器 UI、真机与签名升级项均为 NOT RUN。
+- **v1.3.0 工作树改动范围**（代码级，待回归）：D1/D2 跨地区容错与错误语义；D3 中文错误文案；D4 未核验专辑本地曲序（`AlbumOrdering.local`）+ DAO 移除 `ORDER BY title`；D4-R1 缓存恢复前禁止建队；专辑分组 `AlbumGrouping`（`albumArtist` 为空不再回退歌曲歌手）；F3 多碟同名消歧；F4 `albumArtist`/合辑/可校正（Room 5→6、`MatchDatabase` 1→2）；F5 取消/陈旧写入代次保护；F6 `exportSchema=true`、迁移与 journal `ORDER BY`；S1 导出 `PlaybackService` 白名单与命令收口；S2 手动逐跳重定向 + HTTPS 主机白名单；S3 远端字段/歌词清洗限长；S4 `hasCover` 试用 `validCoverFile`；发布签名门禁（缺 `keystore.properties` 时 `assembleRelease` 失败，不回退 debug 签名）。版本号与 User-Agent 更新为 1.3.0。
+- **未验证 / 已知边界（如实列出）**：
+  - **真机/实网/UI 未测**：真实 iTunes/LRCLIB 响应、真实专辑匹配成功案例、离线/重启/重扫、D4-R1 首帧、各界面一致性、封面下载异常、签名 U1–U6 均未执行。
+  - **音乐资料管理页面（M-01..M-08）**：产品规格已定稿（`prep/音乐资料管理页面-产品规格-v1.3.0.md`），**UI 未实现**，列为后续。
+  - **遗留实现**：S4 孤儿数据清理、S5 429/5xx 退避与取消后封面清理、旧 `verified_albums` 指纹键清理、F7 归一化统一、自建 `/v1/candidates` 端点接入统一白名单校验均未完成。
+  - **测试工具**：独立测试目录的 `src-copy` 冻结在 v1.2.4，`sqlite_order_evidence.py` 写死旧 SQL/结论；新门禁（F3/F4/专辑分组/S1/S2/S3/F6）尚未加入 harness，需在独立测试目录更新后重跑。
+  - **音频链路**：本版未改动解码/USB DAC/DoP/Seek/DSP；上一版 LINK20 硬件结果**未重跑**，仅作历史引用（见 §1–§3、§7），且仍不构成端到端 bit-perfect 证明。
+  - **签名**：v1.3.0 尚未决定 A1（v3 lineage 覆盖升级）或 A2（新密钥、旧版需卸载重装且数据丢失）；旧 debug keystore 指纹核对与 U1 实测未完成（见 [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) §9）。
+- **后续执行清单**：[docs/v1.3.0-TEST-PLAN.md](v1.3.0-TEST-PLAN.md) 列出构建/U5 负向测试/门禁/回归/签名升级/真机用例与命令；结果回填 [CHENGYIN_PROGRESS.md](../CHENGYIN_PROGRESS.md) 与 [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) 后再判定 GO/NO-GO。
+- **关联文档**：[ADR-001](adr/ADR-001-album-local-order.md) · [METADATA_MATCHING.md](METADATA_MATCHING.md) · [DESIGN-v1.3.0.md](DESIGN-v1.3.0.md) · [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) · [CHENGYIN_PROGRESS.md](../CHENGYIN_PROGRESS.md)

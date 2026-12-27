@@ -14,6 +14,10 @@ import java.nio.ByteBuffer
 class LibraryRepository(private val context: Context) {
     private val dao = AppDatabase.get(context).trackDao()
     private val resolver = context.contentResolver
+    /**
+     * 数据库查询顺序不是业务排序契约：此流只做加载与本地标签清洗，
+     * 各视图由 LibraryOrdering / AlbumOrdering 显式排序。
+     */
     val tracks = dao.observeAll().map { list ->
         list.forEach { if (it.location.isNotBlank()) locations[it.id] = Uri.parse(it.location) }
         list.map { it.cleanTags() }

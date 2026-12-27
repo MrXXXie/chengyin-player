@@ -21,6 +21,8 @@ local.properties
 *.keystore
 *.jks
 key.properties
+keystore.properties
+rotation-lineage.bin
 *.p12
 *.pfx
 

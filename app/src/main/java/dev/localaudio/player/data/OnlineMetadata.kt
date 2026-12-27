@@ -26,7 +26,8 @@ data class TrackEnrichment(
     val lyricsSource: String = "",
     val source: String = "",
     val confidence: Int = 0,
-    val updatedAt: Long = 0L
+    val updatedAt: Long = 0L,
+    val albumArtist: String = ""
 ) {
     val hasLyrics: Boolean get() = lyricsPlain.isNotBlank() || lyricsSynced.isNotBlank()
     // Legacy entries store one source. Mixed edits retain per-field provenance in the same column.
@@ -35,10 +36,11 @@ data class TrackEnrichment(
         return source.split('|').firstOrNull { it.startsWith("$field=") }?.substringAfter('=').orEmpty()
     }
     fun origins(title: String=origin("标题"), artist:String=origin("歌手"),
-                album:String=origin("专辑"), art:String=origin("封面")) =
-        "字段|标题=$title|歌手=$artist|专辑=$album|封面=$art"
+                album:String=origin("专辑"), art:String=origin("封面"),
+                albumArtist:String=origin("专辑艺人")) =
+        "字段|标题=$title|歌手=$artist|专辑=$album|封面=$art|专辑艺人=$albumArtist"
 
-    val hasCover: Boolean get() = coverFile.isNotBlank() && File(coverFile).exists()
+    val hasCover: Boolean get() = coverFile.isNotBlank() && validCoverFile(coverFile)
 }
 
 object EnrichmentStore {
@@ -62,7 +64,23 @@ object EnrichmentStore {
         file = File(context.applicationContext.filesDir, "enrichments.json")
         scope.launch {
             try {
-                _items.value = readLegacy() + dao.corrections().associateBy { it.trackId }
+                // Same fail-closed field checks as the legacy JSON path: a bad row is dropped, never loaded.
+                val stored = dao.corrections().mapNotNull { item ->
+                    val title = if (item.title.isEmpty()) "" else MatchRules.cleanMetadataField(item.title)
+                    val artist = if (item.artist.isEmpty()) "" else MatchRules.cleanMetadataField(item.artist)
+                    val album = if (item.album.isEmpty()) "" else MatchRules.cleanMetadataField(item.album)
+                    val albumArtist = if (item.albumArtist.isEmpty()) "" else MatchRules.cleanMetadataField(item.albumArtist)
+                    if (title == null || artist == null || album == null || albumArtist == null) return@mapNotNull null
+                    item.copy(
+                        title = title,
+                        artist = artist,
+                        album = album,
+                        albumArtist = albumArtist,
+                        lyricsPlain = MatchRules.cleanLyrics(item.lyricsPlain),
+                        lyricsSynced = MatchRules.cleanLyrics(item.lyricsSynced)
+                    )
+                }.associateBy { it.trackId }
+                _items.value = readLegacy() + stored
                 ready.complete(Unit)
             } catch (e: Exception) {
                 ready.completeExceptionally(e)
@@ -80,22 +98,40 @@ object EnrichmentStore {
                     try {
                         val o = arr.getJSONObject(i)
                         val id = o.optLong("trackId")
-                        fun s(k: String): String = if (o.has(k) && !o.isNull(k)) o.optString(k) else ""
+                        fun s(k: String): String {
+                            if (!o.has(k) || o.isNull(k)) return ""
+                            val v = o.opt(k)
+                            if (v !is String) throw IllegalArgumentException("unexpected legacy field type")
+                            return v
+                        }
                         if (id != 0L) {
-                            map[id] = TrackEnrichment(
-                                trackId = id,
-                                title = s("title"),
-                                artist = s("artist"),
-                                album = s("album"),
-                                coverUrl = s("coverUrl"),
-                                coverFile = s("coverFile"),
-                                lyricsPlain = s("lyricsPlain"),
-                                lyricsSynced = s("lyricsSynced"),
-                                lyricsSource = s("lyricsSource"),
-                                source = s("source"),
-                                confidence = o.optInt("confidence"),
-                                updatedAt = o.optLong("updatedAt")
-                            )
+                            val rawTitle = s("title")
+                            val rawArtist = s("artist")
+                            val rawAlbum = s("album")
+                            val rawAlbumArtist = s("albumArtist")
+                            // Empty means "not set" (older files have no albumArtist); anything else must pass.
+                            val title: String? = if (rawTitle.isEmpty()) "" else MatchRules.cleanMetadataField(rawTitle)
+                            val artist: String? = if (rawArtist.isEmpty()) "" else MatchRules.cleanMetadataField(rawArtist)
+                            val album: String? = if (rawAlbum.isEmpty()) "" else MatchRules.cleanMetadataField(rawAlbum)
+                            val albumArtist: String? =
+                                if (rawAlbumArtist.isEmpty()) "" else MatchRules.cleanMetadataField(rawAlbumArtist)
+                            if (title != null && artist != null && album != null && albumArtist != null) {
+                                map[id] = TrackEnrichment(
+                                    trackId = id,
+                                    title = title,
+                                    artist = artist,
+                                    album = album,
+                                    coverUrl = s("coverUrl"),
+                                    coverFile = s("coverFile"),
+                                    lyricsPlain = MatchRules.cleanLyrics(s("lyricsPlain")),
+                                    lyricsSynced = MatchRules.cleanLyrics(s("lyricsSynced")),
+                                    lyricsSource = s("lyricsSource"),
+                                    source = s("source"),
+                                    confidence = o.optInt("confidence"),
+                                    updatedAt = o.optLong("updatedAt"),
+                                    albumArtist = albumArtist
+                                )
+                            }
                         }
                     } catch (_: Throwable) {
                         // Skip a single corrupt entry, keep the rest.
@@ -120,11 +156,27 @@ object EnrichmentStore {
     // A stale dialog or network response must not overwrite a more recent correction.
     suspend fun save(expected: TrackEnrichment?, item: TrackEnrichment): Boolean {
         awaitReady()
+        val title = MatchRules.cleanMetadataField(item.title)
+            ?: throw IllegalArgumentException("标题、歌手、专辑或专辑艺人包含不支持的字符或超长")
+        val artist = MatchRules.cleanOptionalField(item.artist)
+            ?: throw IllegalArgumentException("标题、歌手、专辑或专辑艺人包含不支持的字符或超长")
+        val album = MatchRules.cleanOptionalField(item.album)
+            ?: throw IllegalArgumentException("标题、歌手、专辑或专辑艺人包含不支持的字符或超长")
+        val albumArtist = MatchRules.cleanOptionalField(item.albumArtist)
+            ?: throw IllegalArgumentException("标题、歌手、专辑或专辑艺人包含不支持的字符或超长")
+        val clean = item.copy(
+            title = title,
+            artist = artist,
+            album = album,
+            albumArtist = albumArtist,
+            lyricsPlain = MatchRules.cleanLyrics(item.lyricsPlain),
+            lyricsSynced = MatchRules.cleanLyrics(item.lyricsSynced)
+        )
         return mutex.withLock {
-            if (get(item.trackId) != expected) return@withLock false
+            if (get(clean.trackId) != expected) return@withLock false
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-                dao.saveCorrection(item)
-                _items.value = _items.value + (item.trackId to item)
+                dao.saveCorrection(clean)
+                _items.value = _items.value + (clean.trackId to clean)
             }
             true
         }
@@ -132,31 +184,49 @@ object EnrichmentStore {
 }
 
 fun TrackEntity.resolved(e: TrackEnrichment?) = if (e == null) this else copy(
-    title = e.title.ifBlank { title }, artist = e.artist.ifBlank { artist }, album = e.album.ifBlank { album })
+    title = e.title.ifBlank { title }, artist = e.artist.ifBlank { artist },
+    album = e.album.ifBlank { album }, albumArtist = e.albumArtist.ifBlank { albumArtist })
 
 internal fun supplement(track: TrackEntity, old: TrackEnrichment?, candidate: TrackEnrichment): TrackEnrichment {
-    require(candidate.trackId == track.id && candidate.confidence >= 95)
+    require(candidate.trackId == track.id && candidate.confidence >= 95) { "候选资料不可用" }
     val base = old ?: TrackEnrichment(track.id)
+    // An empty candidate field is an allowed omission; any non-empty field must be clean or the
+    // whole candidate is rejected and the stored correction stays untouched.
+    val cleanTitle = if (candidate.title.isEmpty()) "" else MatchRules.cleanMetadataField(candidate.title) ?: return base
+    val cleanArtist = if (candidate.artist.isEmpty()) "" else MatchRules.cleanMetadataField(candidate.artist) ?: return base
+    val cleanAlbum = if (candidate.album.isEmpty()) "" else MatchRules.cleanMetadataField(candidate.album) ?: return base
+    val cand = candidate.copy(
+        title = cleanTitle,
+        artist = cleanArtist,
+        album = cleanAlbum,
+        lyricsPlain = MatchRules.cleanLyrics(candidate.lyricsPlain),
+        lyricsSynced = MatchRules.cleanLyrics(candidate.lyricsSynced)
+    )
     val current = track.resolved(old)
     val manualImage = base.origin("封面").contains("人工") && base.coverFile.isNotBlank()
-    val art = !track.hasEmbeddedArt && (!manualImage || base.coverUrl.isNotBlank() && base.coverUrl == candidate.coverUrl) &&
-        !validCoverFile(base.coverFile) && validCoverFile(candidate.coverFile) &&
-        (base.coverUrl.isBlank() || base.coverUrl == candidate.coverUrl) &&
-        (current.album.isBlank() || MatchRules.artwork(current.album, candidate.album))
-    val lyrics = !base.hasLyrics && track.localLyrics.isBlank() && candidate.hasLyrics
+    val art = !track.hasEmbeddedArt && (!manualImage || base.coverUrl.isNotBlank() && base.coverUrl == cand.coverUrl) &&
+        !validCoverFile(base.coverFile) && validCoverFile(cand.coverFile) &&
+        (base.coverUrl.isBlank() || base.coverUrl == cand.coverUrl) &&
+        (current.album.isBlank() || MatchRules.artwork(current.album, cand.album))
+    val lyrics = !base.hasLyrics && track.localLyrics.isBlank() && cand.hasLyrics
+    // Supplement never writes albumArtist (iTunes song artistName is not the album artist).
+    // A still-blank title adopts the clean candidate title so the record passes save()'s title check.
+    val adoptTitle = base.title.isBlank() && cand.title.isNotBlank()
     return base.copy(
-        artist = if (current.artist.isBlank()) candidate.artist else base.artist,
-        album = if (current.album.isBlank()) candidate.album else base.album,
-        coverFile = if (art) candidate.coverFile else base.coverFile,
-        coverUrl = if (art) candidate.coverUrl else base.coverUrl,
-        lyricsPlain = if (lyrics) candidate.lyricsPlain else base.lyricsPlain,
-        lyricsSynced = if (lyrics) candidate.lyricsSynced else base.lyricsSynced,
-        lyricsSource = if (lyrics) candidate.lyricsSource else base.lyricsSource,
-        source = if (old == null) "自动 · ${candidate.source}" else base.origins(
-            artist=if(current.artist.isBlank()) candidate.source else base.origin("歌手"),
-            album=if(current.album.isBlank()) candidate.source else base.origin("专辑"),
-            art=if(art && !manualImage) candidate.source else base.origin("封面")),
-        confidence = old?.confidence ?: candidate.confidence,
-        updatedAt = candidate.updatedAt
+        title = if (adoptTitle) cand.title else base.title,
+        artist = if (current.artist.isBlank()) cand.artist else base.artist,
+        album = if (current.album.isBlank()) cand.album else base.album,
+        coverFile = if (art) cand.coverFile else base.coverFile,
+        coverUrl = if (art) cand.coverUrl else base.coverUrl,
+        lyricsPlain = if (lyrics) cand.lyricsPlain else base.lyricsPlain,
+        lyricsSynced = if (lyrics) cand.lyricsSynced else base.lyricsSynced,
+        lyricsSource = if (lyrics) cand.lyricsSource else base.lyricsSource,
+        source = if (old == null) "自动 · ${cand.source}" else base.origins(
+            title = if (adoptTitle) cand.source else base.origin("标题"),
+            artist=if(current.artist.isBlank()) cand.source else base.origin("歌手"),
+            album=if(current.album.isBlank()) cand.source else base.origin("专辑"),
+            art=if(art && !manualImage) cand.source else base.origin("封面")),
+        confidence = old?.confidence ?: cand.confidence,
+        updatedAt = cand.updatedAt
     )
 }

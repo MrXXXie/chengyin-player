@@ -87,11 +87,11 @@ internal fun RecordHeader(name:String, category:Int, songs:List<TrackEntity>, in
     val shape=RoundedCornerShape(20.dp)
     val title=when(category) {
         1 -> name.substringAfterLast('/')
-        3 -> first.album.ifBlank{"未知专辑"}
+        3 -> AlbumGrouping.albumTitle(songs)
         else -> name
     }
     val byline=when(category) {
-        3 -> first.albumArtist.ifBlank {first.artist.ifBlank {"未知艺术家"}}
+        3 -> AlbumGrouping.artistLabel(songs)
         2 -> "${songs.map { it.album }.distinct().size} 张专辑"
         else -> "${songs.map { it.artist }.distinct().size} 位歌手"
     }

@@ -1,0 +1,143 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 2,
+    "identityHash": "8dddda54744ee7c6af3d3be6ee03bba6",
+    "entities": [
+      {
+        "tableName": "matches",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER NOT NULL, `location` TEXT NOT NULL, `size` INTEGER NOT NULL, `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `album` TEXT NOT NULL, `revision` INTEGER NOT NULL, `queued` INTEGER NOT NULL, `failure` TEXT, `candidate_trackId` INTEGER, `candidate_title` TEXT, `candidate_artist` TEXT, `candidate_album` TEXT, `candidate_coverUrl` TEXT, `candidate_coverFile` TEXT, `candidate_lyricsPlain` TEXT, `candidate_lyricsSynced` TEXT, `candidate_lyricsSource` TEXT, `candidate_source` TEXT, `candidate_confidence` INTEGER, `candidate_updatedAt` INTEGER, `candidate_albumArtist` TEXT, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "location",
+            "columnName": "location",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "size",
+            "columnName": "size",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "artist",
+            "columnName": "artist",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "album",
+            "columnName": "album",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "revision",
+            "columnName": "revision",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "queued",
+            "columnName": "queued",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "failure",
+            "columnName": "failure",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "candidate.trackId",
+            "columnName": "candidate_trackId",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "candidate.title",
+            "columnName": "candidate_title",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "candidate.artist",
+            "columnName": "candidate_artist",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "candidate.album",
+            "columnName": "candidate_album",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "candidate.coverUrl",
+            "columnName": "candidate_coverUrl",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "candidate.coverFile",
+            "columnName": "candidate_coverFile",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "candidate.lyricsPlain",
+            "columnName": "candidate_lyricsPlain",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "candidate.lyricsSynced",
+            "columnName": "candidate_lyricsSynced",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "candidate.lyricsSource",
+            "columnName": "candidate_lyricsSource",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "candidate.source",
+            "columnName": "candidate_source",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "candidate.confidence",
+            "columnName": "candidate_confidence",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "candidate.updatedAt",
+            "columnName": "candidate_updatedAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "candidate.albumArtist",
+            "columnName": "candidate_albumArtist",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        }
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '8dddda54744ee7c6af3d3be6ee03bba6')"
+    ]
+  }
+}

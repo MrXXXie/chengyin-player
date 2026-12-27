@@ -27,7 +27,7 @@ internal fun MetadataDialog(track: TrackEntity, close: () -> Unit) {
     }
     val current = track.resolved(old)
     var item by remember(old,track) { mutableStateOf((old ?: TrackEnrichment(track.id))
-        .copy(title=current.title, artist=current.artist, album=current.album)) }
+        .copy(title=current.title, artist=current.artist, album=current.album, albumArtist=current.albumArtist)) }
     var found by remember(old) { mutableStateOf<TrackEnrichment?>(null) }
     val candidate = found ?: progress.review[track.id]
     var busy by remember { mutableStateOf(false) }
@@ -77,13 +77,15 @@ internal fun MetadataDialog(track: TrackEntity, close: () -> Unit) {
             progress.failures[track.id]?.let { Text(it) }
             candidate?.let { Text("待确认 · ${it.source} · 置信度 ${it.confidence}") }
             field("标题",track.title,old?.title,item.title,candidate?.title) { item=item.copy(title=it) }
-            if (item.artist.isBlank() && track.albumArtist.isNotBlank()) {
-                TextButton({ markEdited(); item=item.copy(artist=track.albumArtist) },enabled=!busy) {
-                    Text("采用专辑艺人 · " + track.albumArtist)
+            val albumArtist = item.albumArtist.trim().ifBlank { track.albumArtist }
+            if (item.artist.isBlank() && albumArtist.isNotBlank()) {
+                TextButton({ markEdited(); item=item.copy(artist=albumArtist) },enabled=!busy) {
+                    Text("采用专辑艺人 · " + albumArtist)
                 }
             }
             field("歌手",track.artist,old?.artist,item.artist,candidate?.artist) { item=item.copy(artist=it) }
             field("专辑",track.album,old?.album,item.album,candidate?.album) { item=item.copy(album=it) }
+            field("专辑艺人",track.albumArtist,old?.albumArtist,item.albumArtist,candidate?.albumArtist) { item=item.copy(albumArtist=it) }
             if (valid) TrackArtwork(track.id,null,112.dp,coverFile=item.coverFile)
             TextButton({pickCover.launch("image/*")},enabled=!busy) { Text("从本机选择封面") }
             Text(if(valid) "已缓存封面 · ${if(item.coverFile==old?.coverFile) old.origin("封面") else "待保存"}" else "尚无可用补充封面 · 优先显示内嵌图")
@@ -100,7 +102,7 @@ internal fun MetadataDialog(track: TrackEntity, close: () -> Unit) {
                 busy=true
                 scope.launch {
                     try {
-                        val result=OnlineMetadataService(app).enrich(track.copy(title=item.title,artist=item.artist,album=item.album))
+                        val result=OnlineMetadataService(app).enrich(track.copy(title=item.title,artist=item.artist,album=item.album,albumArtist=item.albumArtist))
                         found=result.takeIf { it.confidence>0 || it.hasLyrics || it.hasCover && !valid }
                         note=if(found==null) "无匹配结果" else "请核对候选"
                     } catch(e:CancellationException){ throw e }
@@ -113,21 +115,43 @@ internal fun MetadataDialog(track: TrackEntity, close: () -> Unit) {
             }
         }
     },confirmButton={ TextButton({
-        busy=true
-        fun origin(key:String, changed:Boolean) = if(changed) "人工确认" else item.origin(key)
-        val edited=item.copy(title=if(item.title==current.title) old?.title.orEmpty() else item.title.trim(),
-            artist=if(item.artist==current.artist) old?.artist.orEmpty() else item.artist.trim(),
-            album=if(item.album==current.album) old?.album.orEmpty() else item.album.trim(),
-            source=item.origins(origin("标题",item.title!=current.title),origin("歌手",item.artist!=current.artist),
-                origin("专辑",item.album!=current.album),origin("封面",item.coverFile!=old?.coverFile.orEmpty())),confidence=0,updatedAt=System.currentTimeMillis())
-        scope.launch {
-            try {
-                if(EnrichmentStore.save(old,edited)) { AutoMatch.accept(track.id); close() }
-                else note="资料已变化，请重新核对"
-            } catch(e:CancellationException){ throw e }
-            catch(_:Exception){note="保存失败，请检查可用空间"}
-            finally { busy=false }
+        val cleanTitle = MatchRules.cleanMetadataField(item.title)
+        val cleanArtist = MatchRules.cleanOptionalField(item.artist)
+        val cleanAlbum = MatchRules.cleanOptionalField(item.album)
+        val cleanAlbumArtist = MatchRules.cleanOptionalField(item.albumArtist)
+        if (cleanTitle == null || cleanArtist == null || cleanAlbum == null || cleanAlbumArtist == null) {
+            note = if (item.title.isBlank()) "标题不能为空"
+                else "标题/歌手/专辑/专辑艺人含不支持字符或超长（最多 180 字）"
+        } else {
+            busy=true
+            fun origin(key:String, changed:Boolean) = if(changed) "人工确认" else item.origin(key)
+            val edited=item.copy(title=if(item.title==current.title) old?.title.orEmpty() else cleanTitle,
+                artist=if(item.artist==current.artist) old?.artist.orEmpty() else cleanArtist,
+                album=if(item.album==current.album) old?.album.orEmpty() else cleanAlbum,
+                albumArtist=if(item.albumArtist==current.albumArtist) old?.albumArtist.orEmpty() else cleanAlbumArtist,
+                source=item.origins(origin("标题",item.title!=current.title),origin("歌手",item.artist!=current.artist),
+                    origin("专辑",item.album!=current.album),origin("封面",item.coverFile!=old?.coverFile.orEmpty()),
+                    albumArtist=origin("专辑艺人",item.albumArtist!=current.albumArtist)),
+                confidence=0,updatedAt=System.currentTimeMillis())
+            scope.launch {
+                try {
+                    if(EnrichmentStore.save(old,edited)) { AutoMatch.accept(track.id); close() }
+                    else note="资料已变化，请重新核对"
+                } catch(e:CancellationException){ throw e }
+                catch(e:IllegalArgumentException){
+                    note=chineseNote(e.message) ?: "保存失败：资料含不支持字符或超长（最多 180 字）"
+                }
+                catch(_:Exception){note="保存失败，请检查可用空间"}
+                finally { busy=false }
+            }
         }
     },enabled=!busy && dirty && old==live && item.title.isNotBlank()){Text("保存到本机")} },
         dismissButton={TextButton(close){Text("取消")}})
+}
+
+/** Only surface a validation message that is actually readable Chinese; never leak "Failed requirement." to the UI. */
+private fun chineseNote(message: String?): String? {
+    val text = message?.trim().orEmpty()
+    if (text.isEmpty() || text.length > 200 || text.none { it in '\u4e00'..'\u9fff' }) return null
+    return text
 }

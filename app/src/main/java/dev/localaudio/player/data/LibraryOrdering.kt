@@ -19,8 +19,9 @@ internal data class BrowseOrder(val field: SortField, val descending: Boolean = 
     fun encode() = field.name + if (descending) ":desc" else ":asc"
 }
 
-// One instance per sort. Collator is mutable and must not be shared across threads.
-internal class LibraryOrdering(private val order: BrowseOrder, locale: Locale = Locale.getDefault()) {
+// Natural text comparison for display sorting only (never matching normalization).
+// One instance owns a mutable Collator and cache, so create a fresh instance per sort/thread.
+internal class NaturalText(locale: Locale = Locale.getDefault()) {
     private val collator = Collator.getInstance(if (locale.language == "zh") Locale.SIMPLIFIED_CHINESE else locale)
         .apply { strength = Collator.SECONDARY }
     private val tokens = Regex("[0-9]+|[^0-9]+")
@@ -29,12 +30,9 @@ internal class LibraryOrdering(private val order: BrowseOrder, locale: Locale = 
         val value = Normalizer.normalize(text.trim(), Normalizer.Form.NFKC)
         tokens.findAll(value).map { it.value }.toList()
     }
-    private fun direction(c: Int) = if (order.descending) -c else c
-    private fun unknown(text: String) = text.isBlank() || text in placeholders
 
-    fun text(a: String, b: String): Int {
-        if (a == b) return 0
-        if (unknown(a) || unknown(b)) return unknown(a).compareTo(unknown(b))
+    /** Ascending natural order: digit runs compare numerically, other runs by collator. */
+    fun compare(a: String, b: String): Int {
         val x = parts(a)
         val y = parts(b)
         for (i in 0 until minOf(x.size, y.size)) {
@@ -51,9 +49,22 @@ internal class LibraryOrdering(private val order: BrowseOrder, locale: Locale = 
                 }
                 else -> collator.compare(l,r)
             }
-            if (c != 0) return direction(c)
+            if (c != 0) return c
         }
-        return direction(x.size.compareTo(y.size))
+        return x.size.compareTo(y.size)
+    }
+}
+
+// One instance per sort. Collator is mutable and must not be shared across threads.
+internal class LibraryOrdering(private val order: BrowseOrder, locale: Locale = Locale.getDefault()) {
+    private val natural = NaturalText(locale)
+    private fun direction(c: Int) = if (order.descending) -c else c
+    private fun unknown(text: String) = text.isBlank() || text in placeholders
+
+    fun text(a: String, b: String): Int {
+        if (a == b) return 0
+        if (unknown(a) || unknown(b)) return unknown(a).compareTo(unknown(b))
+        return direction(natural.compare(a, b))
     }
 
     private fun number(a: Long, b: Long) = if (a <= 0 || b <= 0) (a <= 0).compareTo(b <= 0)
@@ -78,6 +89,48 @@ internal class LibraryOrdering(private val order: BrowseOrder, locale: Locale = 
     companion object {
         private val placeholders = setOf("<unknown>", "未知歌手", "未知艺术家", "未知专辑", "未分类", "未知曲目", "—")
     }
+}
+
+/**
+ * Local fallback order for an album without a verified online order.
+ * One instance owns a mutable Collator/cache; create a fresh instance per sort/thread.
+ * discNumber (<= 0 means disc 1) -> trackNumber (> 0 first, missing last) -> natural file name -> id.
+ */
+internal class LocalAlbumOrdering(locale: Locale = Locale.getDefault()) : Comparator<TrackEntity> {
+    private val natural = NaturalText(locale)
+
+    override fun compare(a: TrackEntity, b: TrackEntity): Int {
+        val discA = if (a.discNumber <= 0) 1 else a.discNumber
+        val discB = if (b.discNumber <= 0) 1 else b.discNumber
+        val disc = discA.compareTo(discB)
+        if (disc != 0) return disc
+
+        val hasTrackA = a.trackNumber > 0
+        val hasTrackB = b.trackNumber > 0
+        if (hasTrackA != hasTrackB) return if (hasTrackA) -1 else 1
+        if (hasTrackA) {
+            val track = a.trackNumber.compareTo(b.trackNumber)
+            if (track != 0) return track
+        }
+
+        val fileA = a.displayName.trim()
+        val fileB = b.displayName.trim()
+        if (fileA != fileB) {
+            if (fileA.isEmpty()) return 1
+            if (fileB.isEmpty()) return -1
+            val file = natural.compare(fileA, fileB)
+            if (file != 0) return file
+        }
+        return a.id.compareTo(b.id)
+    }
+}
+
+internal object AlbumOrdering {
+    /** Returns a new, thread-confined comparator on every call (Collator/cache are mutable). */
+    fun local(locale: Locale = Locale.getDefault()): Comparator<TrackEntity> = LocalAlbumOrdering(locale)
+
+    fun sorted(tracks: List<TrackEntity>, locale: Locale = Locale.getDefault()): List<TrackEntity> =
+        tracks.sortedWith(local(locale))
 }
 
 // Reorder known references only. An unavailable volume must not cost a playlist its slots.

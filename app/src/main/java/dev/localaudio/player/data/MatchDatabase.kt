@@ -2,6 +2,8 @@ package dev.localaudio.player.data
 
 import android.content.Context
 import androidx.room.*
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 /** Private recovery state, deliberately separate from the user's tracks and corrections. */
 @Entity(tableName = "matches")
@@ -24,7 +26,7 @@ internal data class MatchEntry(
 
 @Dao
 internal interface MatchJournal {
-    @Query("SELECT * FROM matches")
+    @Query("SELECT * FROM matches ORDER BY id")
     suspend fun read(): List<MatchEntry>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -34,15 +36,24 @@ internal interface MatchJournal {
     suspend fun remove(id: Long)
 }
 
-@Database(entities = [MatchEntry::class], version = 1, exportSchema = false)
+@Database(entities = [MatchEntry::class], version = 2, exportSchema = true)
 internal abstract class MatchDatabase : RoomDatabase() {
     abstract fun journal(): MatchJournal
 
     companion object {
         private var instance: MatchJournal? = null
 
+        // v2: TrackEnrichment gained albumArtist, embedded as nullable candidate_albumArtist.
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE matches ADD COLUMN candidate_albumArtist TEXT")
+                // Existing rows with a pending candidate must not read NULL into a non-null String.
+                db.execSQL("UPDATE matches SET candidate_albumArtist = '' WHERE candidate_trackId IS NOT NULL AND candidate_albumArtist IS NULL")
+            }
+        }
+
         @Synchronized fun get(context: Context): MatchJournal =
             instance ?: Room.databaseBuilder(context.applicationContext, MatchDatabase::class.java,
-                "match-recovery.db").build().journal().also { instance = it }
+                "match-recovery.db").addMigrations(MIGRATION_1_2).build().journal().also { instance = it }
     }
 }

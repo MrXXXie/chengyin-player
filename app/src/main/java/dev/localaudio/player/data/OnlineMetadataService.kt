@@ -2,6 +2,7 @@ package dev.localaudio.player.data
 
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -46,7 +47,7 @@ class OnlineMetadataService(private val context: Context) {
         EnrichmentStore.awaitReady()
         val existing = EnrichmentStore.get(track.id)
         val baseTitle = track.title.trim()
-        require(baseTitle.isNotEmpty() && baseTitle != "未知曲目")
+        require(baseTitle.isNotEmpty() && baseTitle != "未知曲目") { "曲目信息不足，无法在线匹配" }
         val artistHint = MatchRules.artistQuery(track.artist.trim())
         val hint = if (artistHint.isBlank() && track.titleSource in setOf("mediastore", "filename") &&
             baseTitle == track.displayName.substringBeforeLast('.')) MatchRules.filenameHint(baseTitle) else null
@@ -54,7 +55,7 @@ class OnlineMetadataService(private val context: Context) {
         val searchArtist = hint?.first ?: artistHint
         val query = listOf(searchTitle, searchArtist.ifBlank { track.album.ifBlank { track.albumArtist.takeIf(MatchRules::safe).orEmpty() } }).filter { it.isNotBlank() }.joinToString(" ")
 
-        require(listOf(baseTitle,artistHint,track.album).all(MatchRules::safe))
+        require(listOf(baseTitle,artistHint,track.album).all(MatchRules::safe)) { "本地字段包含不支持的字符，无法在线匹配" }
         val endpoint = app.getSharedPreferences("matching",0).getString("endpoint","").orEmpty()
         var unavailable = false
         val meta = runCatching {
@@ -81,9 +82,9 @@ class OnlineMetadataService(private val context: Context) {
 
         if (meta != null) {
             if (meta.confidence >= 50) {
-                title = meta.title.ifBlank { title }
-                artist = meta.artist.ifBlank { artist }
-                album = meta.album.ifBlank { album }
+                title = MatchRules.cleanMetadataField(meta.title) ?: title
+                artist = MatchRules.cleanOptionalField(meta.artist) ?: artist
+                album = MatchRules.cleanOptionalField(meta.album) ?: album
                 source = meta.source
                 confidence = if (exact) 96 else meta.confidence.coerceAtMost(89)
                 if (allowCover && coverUrl.isBlank() && endpoint.isEmpty()) {
@@ -92,6 +93,9 @@ class OnlineMetadataService(private val context: Context) {
             }
         }
 
+        if (title.isBlank() || MatchRules.cleanMetadataField(title) == null) title = track.title
+        if (artist.isNotBlank() && MatchRules.cleanMetadataField(artist) == null) artist = track.artist
+        if (album.isNotBlank() && MatchRules.cleanMetadataField(album) == null) album = track.album
         if (title.isBlank()) title = track.title
         if (artist.isBlank()) artist = track.artist
         if (album.isBlank()) album = track.album
@@ -127,8 +131,8 @@ class OnlineMetadataService(private val context: Context) {
             album = album,
             coverUrl = coverUrl,
             coverFile = coverFile,
-            lyricsPlain = lyrics?.plain.orEmpty(),
-            lyricsSynced = lyrics?.synced.orEmpty(),
+            lyricsPlain = MatchRules.cleanLyrics(lyrics?.plain.orEmpty()),
+            lyricsSynced = MatchRules.cleanLyrics(lyrics?.synced.orEmpty()),
             lyricsSource = lyrics?.source.orEmpty(),
             source = source,
             confidence = confidence,
@@ -166,7 +170,7 @@ class OnlineMetadataService(private val context: Context) {
 
     private suspend fun aggregate(endpoint:String,t:TrackEntity): Candidate? {
         val url = URL(endpoint.trimEnd('/') + "/v1/candidates")
-        require(url.protocol=="https" && url.userInfo==null && url.query==null && url.ref==null)
+        require(url.protocol=="https" && url.userInfo==null && url.query==null && url.ref==null) { "自建服务地址不可用" }
         val http=url.openConnection() as HttpURLConnection
         return request(http) {
             http.requestMethod="POST"
@@ -180,11 +184,14 @@ class OnlineMetadataService(private val context: Context) {
             http.outputStream.use { it.write(body.toString().toByteArray()) }
             if(http.responseCode!=200) throw java.io.IOException("HTTP ${http.responseCode}")
             val bytes=http.inputStream.use { it.readNBytes(65537) }
-            require(bytes.size<=65536)
+            require(bytes.size<=65536) { "自建服务响应过大" }
             val rows=JSONObject(String(bytes,Charsets.UTF_8)).getJSONArray("candidates")
-            (0 until minOf(5,rows.length())).map { i ->
+            (0 until minOf(5,rows.length())).mapNotNull { i ->
                 val row=rows.getJSONObject(i)
-                Candidate(row.str("title"),row.str("artist"),row.str("album"),row.optLong("durationMs"),
+                val title = MatchRules.cleanMetadataField(row.str("title")) ?: return@mapNotNull null
+                val artist = MatchRules.cleanMetadataField(row.str("artist")) ?: return@mapNotNull null
+                val album = MatchRules.cleanOptionalField(row.str("album")) ?: return@mapNotNull null
+                Candidate(title,artist,album,row.optLong("durationMs"),
                     source="MusicBrainz",confidence=row.optInt("confidence").coerceIn(0,100))
             }.maxByOrNull { it.confidence }
         }
@@ -193,45 +200,95 @@ class OnlineMetadataService(private val context: Context) {
     internal suspend fun lookupAlbum(local: List<TrackEntity>): AlbumOrder = withContext(Dispatchers.IO) {
         require(AlbumRules.eligible(local)) { "请先补齐专辑、艺人、歌名和时长" }
         val first = local.first()
-        val query = first.album.trim() + " " + AlbumRules.artist(first).trim()
+        val albumName = AlbumRules.albumName(local).ifBlank { first.album.trim() }
+        val albumArtist = AlbumRules.albumArtist(local)
+        val query = (albumName + " " + MatchRules.artistQuery(albumArtist)).trim()
         val countries = linkedSetOf<String>()
         if (Regex("[ぁ-ヿ]").containsMatchIn(query)) countries.add("JP")
         if (Regex("[一-鿿]").containsMatchIn(query)) countries.add("TW")
         Locale.getDefault().country.takeIf { it.matches(Regex("[A-Z]{2}")) }?.let(countries::add)
         countries.add("US")
+        val deadlineNanos = System.nanoTime() + TOTAL_BUDGET_MS * 1_000_000L
         suspend fun fetch(path: String): List<JSONObject> {
             ensureActive()
-            val body = httpGet("https://itunes.apple.com/" + path, mapOf("Accept" to "application/json"), 6000)
-                ?: throw java.io.IOException()
+            val remainingMs = (deadlineNanos - System.nanoTime()) / 1_000_000L
+            if (remainingMs <= 0) throw java.io.IOException("在线曲目表暂不可用")
+            val connectMs = minOf(6000L, remainingMs).toInt()
+            val readMs = minOf(9000L, remainingMs).toInt()
+            val body = httpGet("https://itunes.apple.com/" + path, mapOf("Accept" to "application/json"), connectMs, readMs)
+                ?: throw java.io.IOException("在线曲目表暂不可用")
             val json = JSONObject(body)
             val results = json.getJSONArray("results")
-            require(results.length() == json.getInt("resultCount"))
+            require(results.length() == json.getInt("resultCount")) { "书目数量与结果不一致" }
             return List(results.length()) { results.getJSONObject(it) }
         }
-        fun edition(o: JSONObject) = AlbumEdition(o.optLong("collectionId"),o.str("collectionName"),
-            o.str("artistName"),o.str("releaseDate").take(4).toIntOrNull() ?: 0,o.optInt("trackCount"))
-        for (country in countries) {
-            val hits = fetch("search?term=" + enc(query) + "&entity=album&limit=50&country=" + country)
-            val candidates = hits.filter { it.optString("collectionType") == "Album" }
-                .map(::edition).filter { AlbumRules.matches(local,it) }.distinctBy { it.id }
-            if (candidates.isEmpty()) continue
-            check(candidates.size <= 4) { "同名版本过多" }
-            val verified = candidates.mapNotNull { candidate ->
-                val rows = fetch("lookup?id=" + candidate.id + "&entity=song&limit=200&country=" + country)
-                val header = rows.singleOrNull { it.optString("wrapperType") == "collection" }
-                if (header == null || edition(header) != candidate) return@mapNotNull null
-                val songs = rows.filter { it.optString("wrapperType") == "track" }
-                if (songs.any { it.optLong("collectionId") != candidate.id ||
-                        it.str("collectionName") != candidate.album || it.str("kind") != "song" }) return@mapNotNull null
-                AlbumRules.verify(local,candidate,songs.map { o ->
-                    AlbumSong(o.str("trackName"),o.str("artistName"),o.optLong("trackTimeMillis"),
-                        o.optInt("discNumber"),o.optInt("trackNumber"))
-                })
-            }
-            check(verified.size <= 1) { "匹配到多个版本" }
-            return@withContext verified.singleOrNull() ?: error("整张曲目表未能一一对应")
+        fun edition(o: JSONObject): AlbumEdition? {
+            val album = MatchRules.cleanMetadataField(o.str("collectionName")) ?: return null
+            val artist = MatchRules.cleanMetadataField(o.str("artistName")) ?: return null
+            return AlbumEdition(o.optLong("collectionId"), album, artist,
+                o.str("releaseDate").take(4).toIntOrNull() ?: 0, o.optInt("trackCount"))
         }
-        error("未找到专辑信息一致的版本")
+        var ambiguous = false
+        var tooMany = false
+        var hadCandidate = false
+        var responses = 0
+        var lastError: Exception? = null
+        for (country in countries) {
+            try {
+                val hits = fetch("search?term=" + enc(query) + "&entity=album&limit=50&country=" + country)
+                responses++
+                val candidates = hits.filter { it.optString("collectionType") == "Album" }
+                    .mapNotNull(::edition).filter { AlbumRules.matches(local, it) }.distinctBy { it.id }
+                if (candidates.isEmpty()) continue
+                hadCandidate = true
+                if (candidates.size > 4) {
+                    tooMany = true
+                    continue
+                }
+                val verified = candidates.mapNotNull { candidate ->
+                    try {
+                        val rows = fetch("lookup?id=" + candidate.id + "&entity=song&limit=200&country=" + country)
+                        val header = rows.singleOrNull { it.optString("wrapperType") == "collection" }
+                        if (header == null || edition(header) != candidate) return@mapNotNull null
+                        val songs = rows.filter { it.optString("wrapperType") == "track" }
+                        if (songs.any { it.optLong("collectionId") != candidate.id ||
+                                MatchRules.cleanMetadataField(it.str("collectionName")) != candidate.album ||
+                                it.str("kind") != "song" }) return@mapNotNull null
+                        AlbumRules.verify(local, candidate, songs.map { o ->
+                            AlbumSong(o.str("trackName"), o.str("artistName"), o.optLong("trackTimeMillis"),
+                                o.optInt("discNumber"), o.optInt("trackNumber"))
+                        })
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        lastError = e
+                        null
+                    }
+                }
+                if (verified.size > 1) {
+                    ambiguous = true
+                    continue
+                }
+                if (verified.size == 1) {
+                    if (ambiguous) continue
+                    return@withContext verified.single()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+        if (ambiguous) throw IllegalStateException("匹配到多个版本")
+        val last = lastError
+        when {
+            last is IllegalArgumentException -> throw IllegalArgumentException(last.message?.takeIf { it.isNotBlank() } ?: "书目信息异常")
+            last is java.io.IOException -> throw java.io.IOException("在线曲目表暂不可用")
+            tooMany -> throw IllegalStateException("同名版本过多")
+            responses == 0 && last != null -> throw java.io.IOException("在线曲目表暂不可用")
+            hadCandidate -> throw IllegalStateException("整张曲目表未能一一对应")
+            else -> throw IllegalStateException("未找到专辑信息一致的版本")
+        }
     }
 
     private suspend fun searchItunes(query: String, baseTitle: String, artistHint: String, durationMs: Long, albumHint: String): Candidate? {
@@ -259,9 +316,9 @@ class OnlineMetadataService(private val context: Context) {
             val editions = mutableSetOf<String>()
             for (i in 0 until results.length()) {
                 val o = results.optJSONObject(i) ?: continue
-                val name = o.str("trackName")
-                val artist = o.str("artistName")
-                val album = o.str("collectionName")
+                val name = MatchRules.cleanMetadataField(o.str("trackName")) ?: continue
+                val artist = MatchRules.cleanMetadataField(o.str("artistName")) ?: continue
+                val album = MatchRules.cleanOptionalField(o.str("collectionName")) ?: continue
                 val dur = o.optLong("trackTimeMillis")
                 val score = if (MatchRules.confident(baseTitle,artistHint,albumHint,durationMs,name,artist,album,dur))
                     96 else score(baseTitle, artistHint, durationMs, name, artist, dur).coerceAtMost(89)
@@ -289,7 +346,7 @@ class OnlineMetadataService(private val context: Context) {
         kotlinx.coroutines.currentCoroutineContext().ensureActive()
         val durSec = if (durationMs > 0) (durationMs / 1000).toInt() else 0
         val headers = mapOf(
-                "User-Agent" to "Chengyin/1.2.4 (Android; dev.localaudio.player)",
+                "User-Agent" to USER_AGENT,
             "Accept" to "application/json"
         )
         // 1) Exact signature lookup when we have enough information.
@@ -349,8 +406,8 @@ class OnlineMetadataService(private val context: Context) {
 
     private fun parseLrclibRecord(o: JSONObject): LyricsResult? {
         val instrumental = o.optBoolean("instrumental", false)
-        val plain = o.str("plainLyrics").trim()
-        val synced = o.str("syncedLyrics").trim()
+        val plain = MatchRules.cleanLyrics(o.str("plainLyrics")).trim()
+        val synced = MatchRules.cleanLyrics(o.str("syncedLyrics")).trim()
         if (instrumental) return LyricsResult("（纯音乐 · 无人声歌词）", "", "LRCLIB", true)
         if (plain.isBlank() && synced.isBlank()) return null
         return LyricsResult(
@@ -366,50 +423,104 @@ class OnlineMetadataService(private val context: Context) {
 
     private suspend fun downloadCover(trackId: Long, url: String, previousPath: String): String {
         return try {
-            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 8000
-                readTimeout = 12000
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", MOBILE_UA)
-                setRequestProperty("Accept", "image/*,*/*;q=0.8")
-            }
-            val job = kotlinx.coroutines.currentCoroutineContext()
-            request(conn) {
-                if (conn.responseCode !in 200..299) return@request ""
-                val max = 8 * 1024 * 1024
-                val cl = conn.contentLengthLong
-                if (cl > max) return@request ""
-                val out = java.io.ByteArrayOutputStream()
-                conn.inputStream.use { input ->
-                    val buf = ByteArray(16 * 1024)
-                    var total = 0
-                    while (true) {
-                        job.ensureActive()
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        total += n
-                        if (total > max) return@request ""
-                        out.write(buf, 0, n)
-                    }
-                }
-                job.ensureActive()
-                cacheCover(File(app.filesDir, "covers"), trackId, out.toByteArray(), previousPath)
-            }
-        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            val bytes = fetchBytes(
+                url, mapOf("Accept" to "image/*,*/*;q=0.8"),
+                connectTimeoutMs = 8000, readTimeoutMs = 12000, cover = true,
+                maxBytes = 8 * 1024 * 1024
+            ) ?: return ""
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            cacheCover(File(app.filesDir, "covers"), trackId, bytes, previousPath)
+        } catch (e: CancellationException) { throw e }
         catch (_: Exception) {
             ""
         }
     }
 
-    private fun isValidImageUrl(url: String): Boolean = url.startsWith("https://")
-
     private fun normalizeCoverUrl(url: String): String {
         val t = url.trim()
-        return when {
-            t.startsWith("https://") -> t
-            t.startsWith("http://") -> "https://" + t.removePrefix("http://")
-            else -> ""
+        if (t.isEmpty()) return ""
+        val u = runCatching { URL(t) }.getOrNull() ?: return ""
+        return if (allowedEndpoint(u, cover = true)) t else ""
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Restricted HTTP: no automatic redirects, HTTPS + host allow-list, bounded bytes
+    // ---------------------------------------------------------------------------------------
+
+    /** JVM harness seam: only a localhost base set via the test system property is allowed over http. */
+    private fun isTestBase(url: URL): Boolean {
+        val base = System.getProperty("cy.itunes." + "base")?.let { runCatching { URL(it) }.getOrNull() } ?: return false
+        val local = base.host.equals("127.0.0.1", true) || base.host.equals("localhost", true)
+        return local && base.protocol == "http" && url.protocol == "http" &&
+            url.host.equals(base.host, true) && url.port == base.port && url.path.startsWith(base.path)
+    }
+
+    private fun allowedEndpoint(url: URL, cover: Boolean): Boolean {
+        if (url.userInfo != null || url.ref != null) return false
+        if (isTestBase(url)) return true
+        if (url.protocol != "https") return false
+        if (url.port != -1 && url.port != 443) return false
+        val host = url.host.lowercase(Locale.ROOT)
+        if (host.isEmpty() || host.startsWith("[") || host.contains(':') ||
+            Regex("""\d{1,3}(\.\d{1,3}){3}""").matches(host)) return false
+        val allow = if (cover) COVER_HOSTS else METADATA_HOSTS
+        return allow.any { host == it || host.endsWith(".$it") }
+    }
+
+    private suspend fun fetchBytes(
+        rawUrl: String,
+        headers: Map<String, String>,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int,
+        cover: Boolean,
+        maxBytes: Int
+    ): ByteArray? {
+        var current = runCatching { URL(rawUrl) }.getOrNull() ?: return null
+        for (hop in 0..MAX_REDIRECTS) {
+            if (!allowedEndpoint(current, cover)) return null
+            val conn = runCatching { current.openConnection() as HttpURLConnection }.getOrNull() ?: return null
+            conn.requestMethod = "GET"
+            conn.instanceFollowRedirects = false
+            conn.connectTimeout = connectTimeoutMs
+            conn.readTimeout = readTimeoutMs
+            conn.setRequestProperty("User-Agent", MOBILE_UA)
+            conn.setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
+            headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+            val job = kotlinx.coroutines.currentCoroutineContext()
+            val outcome: Pair<Int, Any?> = request(conn) {
+                val code = conn.responseCode
+                if (code in 300..399) {
+                    code to conn.getHeaderField("Location")
+                } else if (code !in 200..299) {
+                    code to null
+                } else {
+                    if (conn.contentLengthLong > maxBytes) return@request code to null
+                    val out = java.io.ByteArrayOutputStream()
+                    conn.inputStream.use { input ->
+                        val buf = ByteArray(16 * 1024)
+                        var total = 0
+                        while (true) {
+                            job.ensureActive()
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            total += n
+                            if (total > maxBytes) return@request code to null
+                            out.write(buf, 0, n)
+                        }
+                    }
+                    code to out.toByteArray()
+                }
+            }
+            val code = outcome.first
+            if (code in 300..399) {
+                val location = outcome.second as? String
+                if (location.isNullOrBlank() || hop >= MAX_REDIRECTS) return null
+                current = runCatching { URL(current, location) }.getOrNull() ?: return null
+                continue
+            }
+            return outcome.second as? ByteArray
         }
+        return null
     }
 
     // ---------------------------------------------------------------------------------------
@@ -516,42 +627,28 @@ class OnlineMetadataService(private val context: Context) {
     private fun JSONObject.str(key: String): String =
         if (has(key) && !isNull(key)) optString(key) else ""
 
-    private suspend fun httpGet(url: String, headers: Map<String, String>, timeoutMs: Int): String? {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = timeoutMs
-            readTimeout = timeoutMs + 3000
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "Chengyin/1.2.4 (Android; dev.localaudio.player)")
-            setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
-            headers.forEach { (k, v) -> setRequestProperty(k, v) }
-        }
-        val job = kotlinx.coroutines.currentCoroutineContext()
-        return request(conn) {
-            val code = conn.responseCode
-            if (code !in 200..299) return@request null
-            val max = 4 * 1024 * 1024
-            val out = java.io.ByteArrayOutputStream()
-            conn.inputStream.use { input ->
-                val buf = ByteArray(16 * 1024)
-                var total = 0
-                while (true) {
-                    job.ensureActive()
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    total += n
-                    if (total > max) return@request null
-                    out.write(buf, 0, n)
-                }
-            }
-            out.toString("UTF-8")
-        }
+    private suspend fun httpGet(
+        url: String,
+        headers: Map<String, String>,
+        timeoutMs: Int,
+        readTimeoutMs: Int = timeoutMs + 3000
+    ): String? {
+        val bytes = fetchBytes(
+            url, headers, connectTimeoutMs = timeoutMs, readTimeoutMs = readTimeoutMs,
+            cover = false, maxBytes = 4 * 1024 * 1024
+        ) ?: return null
+        return bytes.toString(Charsets.UTF_8)
     }
 
     companion object {
         private const val TAG = "OnlineMetadata"
+        private const val USER_AGENT = "Chengyin/1.3.0 (Android; dev.localaudio.player)"
         private const val MOBILE_UA =
-            "Chengyin/1.2.4 (Android; dev.localaudio.player) Mozilla/5.0 (Linux; Android 14; Mobile) " +
+            "$USER_AGENT Mozilla/5.0 (Linux; Android 14; Mobile) " +
                 "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
+        private const val MAX_REDIRECTS = 3
+        private const val TOTAL_BUDGET_MS = 12_000L
+        private val METADATA_HOSTS = setOf("itunes.apple.com", "lrclib.net")
+        private val COVER_HOSTS = setOf("mzstatic.com")
     }
 }
