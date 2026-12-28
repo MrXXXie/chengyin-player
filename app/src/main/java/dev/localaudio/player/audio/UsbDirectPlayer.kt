@@ -1010,7 +1010,7 @@ object UsbDirectPlayer {
                         )
                     }
                 }
-                if (running) {
+                if (running && !seeks.pending) {
                     crcHex = "%08X".format(crc.value)
                     Log.i(TAG, "DSD EOF ($transportLabel) at t=${System.currentTimeMillis() - t0}ms startFrame=$startFrame written=$totalBytesWritten dsdBytes crc=$crcHex, draining")
                     dsdOutput.drain()
@@ -1199,17 +1199,17 @@ object UsbDirectPlayer {
                 if (delay > 0) Thread.sleep(delay)
                 if (!running || current !== this) return
                 waitWhilePaused()
-                var startFrame = -1L
+                var requestedMs = -1L
                 while (running) {
-                    ended = playSegment(startFrame)
+                    ended = playSegment(requestedMs)
                     if (!running) break
                     if (switching && !seeks.pending) {
-                        startFrame = 0L
+                        requestedMs = 0L
                         ended = false
                         continue
                     }
                     discardStaged()
-                    startFrame = seeks.nextOrClose() ?: break
+                    requestedMs = seeks.nextOrClose() ?: break
                     ended = false
                 }
             } catch (t: Throwable) {
@@ -1706,7 +1706,7 @@ object UsbDirectPlayer {
                         )
                     }
                 }
-                if (running) {
+                if (running && !seeks.pending) {
                     crcHex = "%08X".format(crc.value)
                     Log.i(TAG, "EOF at t=${System.currentTimeMillis() - t0}ms startFrame=$startFrame written=$totalBytesWritten crc=$crcHex, draining")
                     stream.drain()

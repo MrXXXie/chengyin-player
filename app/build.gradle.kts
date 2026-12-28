@@ -37,6 +37,9 @@ android {
         applicationId = "dev.localaudio.player"
         minSdk = 34
         targetSdk = 36
+        if (providers.gradleProperty("qa").orNull == "true") {
+            testInstrumentationRunner = "dev.localaudio.player.OfflineTraceProbe"
+        }
         versionCode = 23
         val revision = providers.gradleProperty("sourceSha").orNull ?: "unknown"
         require(revision == "unknown" || revision.matches(Regex("[0-9a-f]{40}")))
