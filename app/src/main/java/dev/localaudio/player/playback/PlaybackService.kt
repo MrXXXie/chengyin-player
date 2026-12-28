@@ -1,5 +1,7 @@
 package dev.localaudio.player.playback
 
+import dev.localaudio.player.audio.AudioTrace
+
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -235,10 +237,19 @@ class PlaybackService : MediaSessionService() {
             .build()
         p.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                if (player === p) handlePlaybackError(error)
+                if (player === p) {
+                    AudioTrace.record(AudioTrace.Event.SYSTEM_ERROR, value = error.errorCode.toLong())
+                    handlePlaybackError(error)
+                }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (player === p && playbackState == Player.STATE_BUFFERING)
+                    AudioTrace.record(AudioTrace.Event.SYSTEM_BUFFERING)
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (player === p) AudioTrace.record(if (isPlaying) AudioTrace.Event.SYSTEM_PLAY else AudioTrace.Event.SYSTEM_IDLE)
                 if (isPlaying && OutputStateStore.state.value.mode == OutputMode.EXCLUSIVE) {
                     OutputStateStore.update {
                         it.copy(

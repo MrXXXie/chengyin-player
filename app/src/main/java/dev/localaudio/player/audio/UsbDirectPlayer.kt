@@ -82,6 +82,7 @@ object UsbDirectPlayer {
             if (intent.action != UsbManager.ACTION_USB_DEVICE_DETACHED) return
             val removed = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java) ?: return
             if (!DirectControl.detached(deviceName, removed.deviceName)) return
+            AudioTrace.record(AudioTrace.Event.DETACH)
             setDevice(context, null)
         }
     }
@@ -193,6 +194,7 @@ object UsbDirectPlayer {
     }
 
     internal fun interrupt(reason: String): Unit = queueGate.withLock {
+        AudioTrace.record(AudioTrace.Event.USB_INTERRUPT)
         control.cancel()
         val old = current
         current = null
@@ -230,6 +232,7 @@ object UsbDirectPlayer {
     val queue = playlist.asStateFlow()
 
     fun stop(): Unit = queueGate.withLock {
+        AudioTrace.record(AudioTrace.Event.USB_STOP)
         control.cancel()
         SpectrumStore.reset()
         val old = current
@@ -323,6 +326,7 @@ object UsbDirectPlayer {
 
     private fun open(context: Context, next: TrackQueue<TrackEntity>, paused: Boolean, retry: Boolean = false): Unit = queueGate.withLock {
         if (!enabled) return@withLock
+        AudioTrace.record(AudioTrace.Event.USB_SELECT)
         val track = next.selected ?: return@withLock
         control.cancel()
         val previous = UsbDirectStore.snapshot()
@@ -488,7 +492,9 @@ object UsbDirectPlayer {
         private var segmentStarted = 0L
         private var lastSampleClips = 0L
         private var intervalReadNs = 0L
-        private var lastWriteNs = 0L
+        @Volatile private var lastWriteNs = 0L
+        private var waitingSinceNs = 0L
+        private var starvationNoted = false
         private var longestGapNs = 0L
         private var peakWriteNs = 0L
         private var zeroWrites = 0L
@@ -513,13 +519,22 @@ object UsbDirectPlayer {
         private fun noteWrite(startNs: Long, count: Int) {
             val now = System.nanoTime()
             peakWriteNs = maxOf(peakWriteNs, now - startNs)
+            if (now - startNs >= 20_000_000L && AudioTrace.enabled)
+                AudioTrace.record(AudioTrace.Event.WRITE_BLOCKED, segmentStarted, (now - startNs) / 1000)
             if (count <= 0) {
                 if (count == 0) zeroWrites++
                 return
             }
-            if (lastWriteNs != 0L) longestGapNs = maxOf(longestGapNs, now - lastWriteNs)
+            val prior = lastWriteNs
+            if (prior != 0L) {
+                val gap = now - prior
+                longestGapNs = maxOf(longestGapNs, gap)
+                if (gap >= 20_000_000L && AudioTrace.enabled)
+                    AudioTrace.record(AudioTrace.Event.WRITE_GAP, segmentStarted, gap / 1000)
+            }
             lastWriteNs = now
             if (boundaryNs != 0L) {
+                AudioTrace.record(AudioTrace.Event.HANDOFF_WRITE, segmentStarted, (now - boundaryNs) / 1000)
                 Log.i(TAG, "USB boundary first write segment=$segmentStarted handoffUs=${(now - boundaryNs) / 1000} bytes=$count")
                 boundaryNs = 0L
             }
@@ -548,6 +563,20 @@ object UsbDirectPlayer {
                             "positionMs=$positionMs event=${event ?: "sample"} played=$played accepted=$acceptedBytes " +
                             "readMaxUs=${intervalReadNs / 1000} bufferMs=$bufferMs underruns=$underruns lost=$lostFrames " +
                             "locked=$feedbackLocked stale=$feedbackStale errors=$feedbackErrors timeouts=$feedbackTimeouts clipped=$clipped")
+                    }
+                    if (AudioTrace.enabled && current === this@Playback) {
+                        val tag = when {
+                            sample.underruns > (prev?.underruns ?: 0) || sample.lostFrames > (prev?.lostFrames ?: 0) -> AudioTrace.Event.XRUN
+                            sample.errors > (prev?.errors ?: 0) || sample.timeouts > (prev?.timeouts ?: 0) -> AudioTrace.Event.FEEDBACK_ERROR
+                            !paused && prev?.lockConfirmed == true && !sample.lockConfirmed -> AudioTrace.Event.UNLOCK
+                            clipped > lastSampleClips -> AudioTrace.Event.CLIP
+                            intervalReadNs >= 20_000_000L -> AudioTrace.Event.SLOW_READ
+                            else -> AudioTrace.Event.SAMPLE
+                        }
+                        AudioTrace.record(tag, segmentStarted, stats = AudioTrace.Stats(sample, positionMs,
+                            clipped, intervalReadNs / 1000, decodedQueue?.peakDecodeNs?.div(1000L),
+                            decodedQueue?.queuedBlocks, peakWriteNs / 1000, longestGapNs / 1000,
+                            zeroWrites, retireSources.queue.size))
                     }
                     lastSampleClips = clipped
                     intervalReadNs = 0L
@@ -593,6 +622,24 @@ object UsbDirectPlayer {
             if (elapsed > intervalReadNs) intervalReadNs = elapsed
             if (elapsed > longestReadNs) longestReadNs = elapsed
             if (elapsed >= 20_000_000L) slowReads++
+            if (AudioTrace.enabled && !paused && running && !seeks.pending) {
+                if (result == 0) {
+                    if (waitingSinceNs == 0L) waitingSinceNs = start
+                    val wait = start + elapsed - waitingSinceNs
+                    if (!starvationNoted && wait >= 20_000_000L) {
+                        AudioTrace.record(AudioTrace.Event.STARVED, segmentStarted, wait / 1000)
+                        starvationNoted = true
+                    }
+                } else {
+                    if (starvationNoted && result > 0)
+                        AudioTrace.record(AudioTrace.Event.REFILLED, segmentStarted, (start + elapsed - waitingSinceNs) / 1000)
+                    waitingSinceNs = 0L
+                    starvationNoted = false
+                }
+            } else {
+                waitingSinceNs = 0L
+                starvationNoted = false
+            }
             return result
         }
 
@@ -605,6 +652,8 @@ object UsbDirectPlayer {
         fun startOrResume() {
             if (!running || !paused) return
             try {
+                lastWriteNs = 0L
+                AudioTrace.record(AudioTrace.Event.RESUME, segmentStarted)
                 output?.play()
             } catch (_: Exception) {
                 interrupt("USB 恢复失败，请检查设备后重试")
@@ -624,6 +673,7 @@ object UsbDirectPlayer {
                 stopRequested = true
                 return
             }
+            AudioTrace.record(AudioTrace.Event.PAUSE, segmentStarted)
             val wasPaused = paused
             paused = true
             SpectrumStore.reset()
@@ -651,6 +701,7 @@ object UsbDirectPlayer {
             val dur = track.durationMs.coerceAtLeast(0L)
             val clamped = if (dur > 0) positionMs.coerceIn(0L, dur) else positionMs.coerceAtLeast(0L)
             val target = DirectControl.frameAt(clamped, rate)
+            if (AudioTrace.enabled) AudioTrace.record(AudioTrace.Event.SEEK, segmentStarted, clamped)
             if (!seeks.offer(target)) return
             SpectrumStore.reset()
             update {
@@ -789,6 +840,7 @@ object UsbDirectPlayer {
                 upcoming = prepareDsd()
                 if (!running || seeks.pending) return false
                 val stream = s.openStream(fmt)
+                AudioTrace.record(AudioTrace.Event.OPEN, segmentStarted, fmt.sampleRate.toLong())
                 Log.i(TAG, "USB stream opened segment=$segmentStarted enc=${fmt.encoding} if=${fmt.interfaceNumber}/alt=${fmt.altSetting}")
                 val dsdOutput: PcmOutput = if (native) {
                     NativeDsdOutput(stream, ch, fmt.subslotBytes)
@@ -855,6 +907,7 @@ object UsbDirectPlayer {
                     if (n < 0) {
                         val plan = upcoming ?: break
                         val ready = plan.claim() ?: run {
+                            AudioTrace.record(AudioTrace.Event.PREFETCH_MISS, segmentStarted)
                             Log.i(TAG, "DSD prefetch unavailable, normal drain")
                             null
                         } ?: break
@@ -920,6 +973,7 @@ object UsbDirectPlayer {
                             if (accepted % ch != 0) {
                                 throw IllegalStateException("$transportLabel 写入非整字节帧（$accepted 字节）")
                             }
+                            if (acceptedBytes == 0L) AudioTrace.record(AudioTrace.Event.FIRST_WRITE, segmentStarted, accepted.toLong())
                             if (acceptedBytes == 0L) Log.i(TAG, "USB first write segment=$segmentStarted elapsedMs=${android.os.SystemClock.elapsedRealtime() - segmentStarted} bytes=$accepted")
                             totalBytesWritten += accepted
                             acceptedBytes = totalBytesWritten
@@ -1098,6 +1152,7 @@ object UsbDirectPlayer {
                 }
                 meter?.advance(stream.playedFrames)
                 if (stream.isDrained) {
+                    AudioTrace.record(AudioTrace.Event.DRAIN, segmentStarted)
                     Log.i(TAG, "USB drained segment=$segmentStarted elapsedMs=${android.os.SystemClock.elapsedRealtime() - segmentStarted} played=${stream.playedFrames}")
                     return true
                 }
@@ -1146,6 +1201,7 @@ object UsbDirectPlayer {
             } catch (t: Throwable) {
                 ended = false
                 if (!stopRequested) {
+                    AudioTrace.record(AudioTrace.Event.ERROR, segmentStarted)
                     val msg = if (t is DacException) {
                         Log.w(TAG, "DAC rejected playback code=${t.code} message=${t.message}")
                         val reason = when (t.code.toString()) {
@@ -1259,6 +1315,7 @@ object UsbDirectPlayer {
         private fun commitNext(plan: Upcoming<*>, description: String, mode: DsdOutputMode? = null,
                                duration: Long = 0L, switching: Boolean = false): Boolean {
             if (!queueGate.tryLock()) {
+                AudioTrace.record(AudioTrace.Event.CONTROL_BUSY, segmentStarted)
                 Log.i(TAG, "USB boundary: control busy, draining")
                 return false
             }
@@ -1269,6 +1326,7 @@ object UsbDirectPlayer {
                     if (DspStore.state.value.enabled) return false
                 } else if (UsbDirectStore.snapshot().dsdMode != mode.key) return false
                 val item = plan.next.selected ?: return false
+                AudioTrace.record(if (switching) AudioTrace.Event.SWITCH else AudioTrace.Event.GAPLESS, segmentStarted)
                 boundaryNs = System.nanoTime()
                 if (switching) playRate = 0 // No seek conversion using the old clock.
                 track = item
@@ -1310,9 +1368,12 @@ object UsbDirectPlayer {
                 crc.reset()
                 crcHex = ""
                 segmentStarted = android.os.SystemClock.elapsedRealtime()
+                AudioTrace.record(AudioTrace.Event.SEGMENT, segmentStarted)
                 previousHealth = null
                 acceptedBytes = 0L
                 lastWriteNs = 0L
+                waitingSinceNs = 0L
+                starvationNoted = false
                 longestGapNs = 0L
                 peakWriteNs = 0L
                 zeroWrites = 0L
@@ -1330,6 +1391,7 @@ object UsbDirectPlayer {
                 deviceWatch = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
                     s.state.first { it == dev.usbdac.DacState.LOST }
                     if (current === this@Playback && session === s) {
+                        AudioTrace.record(AudioTrace.Event.DETACH)
                         setDevice(context, null)
                     }
                 }
@@ -1426,6 +1488,7 @@ object UsbDirectPlayer {
                 if (dspSnapshot == null) upcoming = prepareNext(src)
                 if (!running || seeks.pending) return false
                 val stream = s.openStream(fmt)
+                AudioTrace.record(AudioTrace.Event.OPEN, segmentStarted, fmt.sampleRate.toLong())
                 Log.i(TAG, "USB stream opened segment=$segmentStarted enc=${fmt.encoding} if=${fmt.interfaceNumber}/alt=${fmt.altSetting}")
                 driver = stream
                 output = stream
@@ -1487,6 +1550,7 @@ object UsbDirectPlayer {
                     if (n < 0) {
                         val plan = upcoming ?: break
                         val prepared = plan.claim() ?: run {
+                            AudioTrace.record(AudioTrace.Event.PREFETCH_MISS, segmentStarted)
                             Log.i(TAG, "PCM prefetch unavailable, normal drain")
                             null
                         } ?: break
@@ -1588,6 +1652,7 @@ object UsbDirectPlayer {
                             if (accepted % wireFrameBytes != 0) {
                                 throw IllegalStateException("usbdac 写入了非整帧数据（$accepted 字节）")
                             }
+                            if (acceptedBytes == 0L) AudioTrace.record(AudioTrace.Event.FIRST_WRITE, segmentStarted, accepted.toLong())
                             if (acceptedBytes == 0L) Log.i(TAG, "USB first write segment=$segmentStarted elapsedMs=${android.os.SystemClock.elapsedRealtime() - segmentStarted} bytes=$accepted")
                             totalBytesWritten += accepted
                             acceptedBytes = totalBytesWritten

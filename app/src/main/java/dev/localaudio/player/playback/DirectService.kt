@@ -1,5 +1,7 @@
 package dev.localaudio.player.playback
 
+import dev.localaudio.player.audio.AudioTrace
+
 import android.app.*
 import android.content.Context
 import android.content.Intent
@@ -58,6 +60,7 @@ class DirectService : Service() {
             .setWillPauseWhenDucked(true)
             .setOnAudioFocusChangeListener { change ->
                 if (focus === request && change < 0) {
+                    AudioTrace.record(AudioTrace.Event.FOCUS_LOSS, value = change.toLong())
                     // Pause even for ducking. A later gain never starts USB playback.
                     releaseFocus()
                     endLease()
@@ -70,6 +73,7 @@ class DirectService : Service() {
             Log.w("DirectService", "Focus request failed", e)
             false
         }
+        AudioTrace.record(if (granted) AudioTrace.Event.FOCUS_GAIN else AudioTrace.Event.FOCUS_DENIED)
         if (granted) focus = request
         return granted
     }

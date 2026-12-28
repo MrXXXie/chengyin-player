@@ -1468,6 +1468,7 @@ private fun PlayerScreen(
         Spacer(Modifier.height(8.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            TraceMarkers()
             ListeningActions(snapshot.mediaId.toLongOrNull() ?: -1L)
             SmallActionChip(
                 icon = Icons.Rounded.Subtitles,
@@ -1764,6 +1765,7 @@ private fun UsbDirectPlayerScreen(
         Spacer(Modifier.height(8.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            TraceMarkers()
             ListeningActions(state.trackId)
             SmallActionChip(
                 icon = Icons.Rounded.Subtitles,

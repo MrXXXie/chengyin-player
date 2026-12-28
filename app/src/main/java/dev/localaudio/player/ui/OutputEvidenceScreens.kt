@@ -167,6 +167,8 @@ fun EvidenceScreen(context: Context, outputState: OutputState) {
             }
         }
 
+        TracePanel()
+
         // Live output mode summary
         Surface(
             shape = RoundedCornerShape(16.dp),
