@@ -165,6 +165,7 @@ internal fun SettingsScreen(
                     Text("CHENGYIN · 本地高保真音乐播放器")
                     Text(credit, style = MaterialTheme.typography.titleMedium)
                     Text("版本 v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                    Text("源码 ${BuildConfig.SOURCE_SHA.take(12)} · 诊断 v${BuildConfig.SCHEMA_VERSION}")
                     Text("GPL-3.0-only", style = MaterialTheme.typography.bodySmall)
                     Text("喜欢澄音？欢迎在 GitHub 上点个 Star。")
                     SelectionContainer {

@@ -73,6 +73,8 @@ internal data class AiffLayout(
                         }
                         if (aifc) bigEndian = when (buf.getInt(18)) {
                             0x4e4f4e45, 0x74776f73 -> true // NONE, twos
+                            0x696e3234 -> { require(bits == 24) { "in24 位宽不符" }; true }
+                            0x696e3332 -> { require(bits == 32) { "in32 位宽不符" }; true }
                             0x736f7774 -> false // sowt
                             else -> error("AIFC 仅支持整数 PCM，已拒绝按原始采样读取压缩数据")
                         }

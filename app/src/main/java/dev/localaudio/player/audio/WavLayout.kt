@@ -57,7 +57,7 @@ internal data class WavLayout(
                 require(bytes.size >= 40 && word(16) in 22..(bytes.size - 18)) { "WAV 扩展格式块不完整" }
                 require(bytes.copyOfRange(28, 40).contentEquals(guidTail)) { "不支持的 WAV 子格式" }
                 tag = buffer.getInt(24)
-                valid = word(18)
+                valid = word(18).takeUnless { it == 0 } ?: container
             }
             require(tag == 1 || tag == 3) { "WAV 仅支持 PCM 或 IEEE 浮点" }
             require(rate > 0 && channels > 0) { "WAV 采样率或声道数无效" }

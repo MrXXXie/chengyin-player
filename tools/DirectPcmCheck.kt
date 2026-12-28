@@ -28,6 +28,7 @@ fun main() {
     for (bits in listOf(16,24,32)) {
         val normal = WavLayout.parse(format(bits,bits,extended=false))
         check(normal == WavLayout.parse(format(bits,bits)))
+        check(normal == WavLayout.parse(format(bits,0)))
         check(normal.channels == 2 && normal.rate == 96000 && normal.frameBytes == bits/4)
         val layout = WavLayout.parse(format(32,bits))
         check(layout.bits == bits && layout.frameBytes == 8)

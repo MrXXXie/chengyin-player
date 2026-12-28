@@ -4,7 +4,6 @@ import java.io.Closeable
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
@@ -36,7 +35,11 @@ internal class DecodeAhead(
             free.add(ByteBuffer.allocateDirect(frames * stride).order(ByteOrder.LITTLE_ENDIAN))
         }
         // Saturation must fail before ownership transfers, never run on the USB thread.
-        pool.execute { produce() }
+        try {
+            pool.execute { produce() }
+        } catch (e: java.util.concurrent.RejectedExecutionException) {
+            throw IllegalStateException("旧解码器仍被存储阻塞，预读队列已满，请稍后重试", e)
+        }
     }
 
     private fun produce() {
@@ -110,7 +113,7 @@ internal class DecodeAhead(
     override fun close() { cancelled = true }
 
     private companion object {
-        val pool = ThreadPoolExecutor(0, 4, 15, TimeUnit.SECONDS, SynchronousQueue<Runnable>(),
-            java.util.concurrent.ThreadFactory { task -> Thread(task, "UsbDecodeAhead").apply { isDaemon = true } })
+        val pool = ThreadPoolExecutor(4, 4, 15, TimeUnit.SECONDS, ArrayBlockingQueue<Runnable>(16),
+            java.util.concurrent.ThreadFactory { task -> Thread(task, "UsbDecodeAhead").apply { isDaemon = true } }).apply { allowCoreThreadTimeOut(true) }
     }
 }

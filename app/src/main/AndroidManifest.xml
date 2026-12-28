@@ -18,6 +18,9 @@
         android:label="${appLabel}"
         android:supportsRtl="true"
         android:theme="@style/Theme.LocalAudioPlayer">
+        <meta-data android:name="source_sha" android:value="${traceRevision}" />
+        <meta-data android:name="versionCode" android:value="${traceCode}" />
+        <meta-data android:name="schema_version" android:value="1" />
         <activity
             android:name=".MainActivity"
             android:exported="true">

@@ -554,6 +554,9 @@ typedef struct
     drflac_uint16 crc16;
     drflac_cache_t crc16Cache;              /* A cache for optimizing CRC calculations. This is filled when when the L1 cache is reloaded. */
     drflac_uint32 crc16CacheIgnoredBytes;   /* The number of bytes to ignore when updating the CRC-16 from the CRC-16 cache. */
+    /* CHENGYIN: strict only during sequential reads, never during seek sync probes. */
+    drflac_bool32 cyReading;
+    drflac_bool32 cyCorrupt;
 } drflac_bs;
 
 typedef union
@@ -5517,6 +5520,10 @@ static drflac_bool32 drflac__read_next_flac_frame_header(drflac_bs* bs, drflac_u
 
 #ifndef DR_FLAC_NO_CRC
         if (header->crc8 != crc8) {
+            if (bs->cyReading) {
+                bs->cyCorrupt = DRFLAC_TRUE;
+                return DRFLAC_FALSE;
+            }
             continue;    /* CRC mismatch. Loop back to the top and find the next sync code. */
         }
 #endif
@@ -5908,6 +5915,10 @@ static drflac_bool32 drflac__read_and_decode_next_flac_frame(drflac* pFlac)
         if (result != DRFLAC_SUCCESS) {
             DRFLAC_ZERO_MEMORY(pFlac->currentFLACFrame.subframes, sizeof(pFlac->currentFLACFrame.subframes));
             if (result == DRFLAC_CRC_MISMATCH) {
+                if (pFlac->bs.cyReading) {
+                    pFlac->bs.cyCorrupt = DRFLAC_TRUE;
+                    return DRFLAC_FALSE;
+                }
                 continue;   /* CRC mismatch. Skip to the next frame. */
             } else {
                 return DRFLAC_FALSE;

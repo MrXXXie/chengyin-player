@@ -62,5 +62,26 @@ fun main() {
     resume.countDown()
     check(closed.await(2, TimeUnit.SECONDS) && count.get() == 1)
     check(pipe.read(ByteBuffer.allocate(64)) == -1)
+    val busy = CountDownLatch(4)
+    val unblock = CountDownLatch(1)
+    val finished = CountDownLatch(5)
+    val group = List(4) {
+        DecodeAhead(Closeable { finished.countDown() }, 2, 32, 48000) {
+            busy.countDown()
+            unblock.await(3, TimeUnit.SECONDS)
+            -1
+        }
+    }
+    check(busy.await(2, TimeUnit.SECONDS))
+    var first = true
+    val fifth = DecodeAhead(Closeable { finished.countDown() }, 2, 32, 48000) {
+        if (first) { first = false; it.putShort(1); 2 } else -1
+    }
+    group.forEach { it.close() }
+    unblock.countDown()
+    check(fifth.awaitFirst { false })
+    fifth.close()
+    check(finished.await(2, TimeUnit.SECONDS))
+    cases++
     println("DecodeAhead PASS: ${cases + 1} ordering, alignment, error and close cases")
 }

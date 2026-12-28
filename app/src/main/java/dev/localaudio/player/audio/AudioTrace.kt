@@ -1,6 +1,7 @@
 package dev.localaudio.player.audio
 
 import android.os.SystemClock
+import dev.localaudio.player.BuildConfig
 import java.io.OutputStream
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReferenceArray
@@ -20,7 +21,8 @@ internal object AudioTrace {
     data class Stats(
         val health: DirectHealth, val positionMs: Long, val clips: Long,
         val readUs: Long, val decoderPeakUs: Long?, val blocks: Int?,
-        val writeUs: Long, val gapUs: Long, val zeros: Long, val backlog: Int
+        val writeUs: Long, val gapUs: Long, val zeros: Long, val backlog: Int,
+        val writes: Long, val p50: Int, val p95: Int
     )
 
     private data class Point(
@@ -109,7 +111,7 @@ internal object AudioTrace {
         val lost = (end - CAP).coerceAtLeast(0)
         val points = (lost until end).map { checkNotNull(s.ring.get(it % CAP)) }.sortedBy { it.mono }
         stream.bufferedWriter(Charsets.UTF_8).use { out ->
-            out.write("seq,epoch_ms,elapsed_us,wall_observed_ms,wall_shift_ms,event,segment_ms,value,source_hz,source_bits,channels,wire_hz,wire_bits,transport,dsp,position_ms,accepted_bytes,played_frames,buffer_ms,feedback_active,locked,stale,feedback_hz,feedback_age_ms,underruns,lost_frames,feedback_errors,timeouts,clips,read_window_us,decoder_peak_us,ready_blocks,write_peak_us,accept_gap_peak_us,zero_writes,close_backlog,overwritten\n")
+            out.write("seq,epoch_ms,elapsed_us,wall_observed_ms,wall_shift_ms,event,segment_ms,value,source_hz,source_bits,channels,wire_hz,wire_bits,transport,dsp,position_ms,accepted_bytes,played_frames,buffer_ms,feedback_active,locked,stale,feedback_hz,feedback_age_ms,underruns,lost_frames,feedback_errors,timeouts,clips,read_window_us,decoder_peak_us,ready_blocks,write_peak_us,accept_gap_peak_us,zero_writes,close_backlog,overwritten,source_sha,versionCode,schema_version,write_count,write_p50_us,write_p95_us\n")
             for (p in points) {
                 val us = (p.mono - s.origin) / 1000
                 val epoch = s.wall + us / 1000
@@ -121,7 +123,8 @@ internal object AudioTrace {
                     h?.acceptedBytes, h?.playedCount, h?.bufferMs, h?.active, h?.locked, h?.stale,
                     h?.rateHz?.takeIf { it.isFinite() }, h?.ageMs, h?.underruns, h?.lostFrames,
                     h?.errors, h?.timeouts, t?.clips, t?.readUs, t?.decoderPeakUs, t?.blocks,
-                    t?.writeUs, t?.gapUs, t?.zeros, t?.backlog, lost)
+                    t?.writeUs, t?.gapUs, t?.zeros, t?.backlog, lost, BuildConfig.SOURCE_SHA, BuildConfig.VERSION_CODE,
+                    BuildConfig.SCHEMA_VERSION, t?.writes, t?.p50, t?.p95)
                 out.write(row.joinToString(",") { it?.toString().orEmpty() })
                 out.newLine()
             }
