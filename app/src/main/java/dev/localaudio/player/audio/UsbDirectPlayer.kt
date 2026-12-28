@@ -387,9 +387,12 @@ object UsbDirectPlayer {
 
     // Never block the USB producer on storage for the next song. Keep just one
     // prepared source, and close it even if a cancellation races the file open.
-    private val prefetcher = java.util.concurrent.Executors.newSingleThreadExecutor {
-        Thread(it, "UsbNextSource").apply { isDaemon = true }
-    }
+    private val prefetcher = java.util.concurrent.ThreadPoolExecutor(
+        0, 2, 15L, TimeUnit.SECONDS, java.util.concurrent.SynchronousQueue<Runnable>(),
+        java.util.concurrent.ThreadFactory { job -> Thread(job, "UsbNextSource").apply { isDaemon = true } },
+        // A speculative task owns no handle until started. Saturation falls back to normal EOF.
+        java.util.concurrent.ThreadPoolExecutor.DiscardPolicy()
+    )
 
     // Single playback worker, one candidate at a time. Stop speculative
     // opens at the high-water mark. Never run a provider close inline.
@@ -825,6 +828,7 @@ object UsbDirectPlayer {
                 val native = fmt.encoding == StreamEncoding.DSD_NATIVE
                 val byteRate = dsdRate / 8
                 val startFrame = DirectControl.frameAt(if (requested < 0) initialMs else requested, byteRate)
+                    .coerceAtMost(src.totalByteFrames.takeIf { it > 0 }?.minus(1) ?: Long.MAX_VALUE)
                 posRateOverride = byteRate
                 baseFrameOffset = startFrame
                 if (startFrame > 0) {
@@ -1306,31 +1310,27 @@ object UsbDirectPlayer {
         private fun nearBoundary(plan: Upcoming<*>, out: PcmOutput, end: Long, rate: Int,
                                  meter: SpectrumStore.Meter? = null): Boolean {
             val start = android.os.SystemClock.elapsedRealtime()
-            var advanced = start
             var played = out.playedFrames
             val initial = played
             // Native can queue almost a second in one burst. Only time *without*
             // counter progress is a stall. The counter is in DSD bytes per channel.
-            val budget = 700L + (end - played).coerceAtLeast(0) * 1000L / rate
+            val clock = BoundaryClock(end, initial, rate)
             var activeMs = 0L
             var last = start
             while (running && !seeks.pending && playlist.value === plan.original) {
                 if (paused) {
                     waitWhilePaused()
                     last = android.os.SystemClock.elapsedRealtime()
-                    advanced = last
                     continue
                 }
                 if (meter == null) out.writableBytes else meter.advance(played)
                 val now = android.os.SystemClock.elapsedRealtime()
                 activeMs += now - last
                 last = now
-                val counter = out.playedFrames
-                if (counter > played) advanced = now
-                played = counter
-                val ready = played > 0 && end - played <= rate / 10L
-                if (ready || now - advanced >= 700L || activeMs >= budget) {
-                    Log.i(TAG, "USB boundary ready=$ready initial=$initial played=$played end=$end rate=$rate waitedMs=$activeMs budgetMs=$budget")
+                played = out.playedFrames
+                val ready = clock.poll(played, activeMs)
+                if (ready != null) {
+                    Log.i(TAG, "USB boundary ready=$ready initial=$initial played=$played end=$end rate=$rate waitedMs=$activeMs budgetMs=${clock.budget}")
                     return ready
                 }
                 publish()
@@ -1449,6 +1449,7 @@ object UsbDirectPlayer {
                 source = src
                 stagedPcm = null
                 val startFrame = DirectControl.frameAt(if (requested < 0) initialMs else requested, src.sampleRate)
+                    .coerceAtMost(src.frameLimit.takeIf { it > 0 }?.minus(1) ?: Long.MAX_VALUE)
                 baseFrameOffset = startFrame
                 if (startFrame > 0) {
                     val located = when (src) {
@@ -1821,6 +1822,7 @@ object UsbDirectPlayer {
 
     private interface PcmSource : Closeable {
         val sampleRate: Int
+        val frameLimit: Long get() = 0L
         val channels: Int
         /** Target integer PCM bit depth requested from the DAC (16/24/32). */
         val bits: Int
@@ -2000,6 +2002,7 @@ object UsbDirectPlayer {
         override val channels = info[1].toInt()
         override val bits = info[2].toInt()
         private val frames = info[3]
+        override val frameLimit get() = frames
         override val rawIsFloat = false
         override val rawLeftJustified32 = true
         override val rawSampleBytes = 4
@@ -2151,6 +2154,7 @@ object UsbDirectPlayer {
         override val rawLeftJustified32 = layout.leftAligned32
         override val rawSampleBytes = layout.containerBits / 8
         private val frameBytes = layout.frameBytes
+        override val frameLimit get() = dataBytes / frameBytes
         private val containerName = if (aiff == null) "WAV" else "AIFF"
         override val description: String =
             if (aiff != null) "AIFF/AIFC 整数 PCM 直读（保留原位深与采样率）"
@@ -2343,6 +2347,7 @@ object UsbDirectPlayer {
         override val rawSampleBytes: Int = 4
         private var closed = false
         private var framesRead = 0L
+        override val frameLimit get() = totalFrames
 
         override fun read(into: ByteBuffer, maxBytes: Int): Int {
             if (closed) return -1
@@ -2491,6 +2496,7 @@ object UsbDirectPlayer {
         override val description = "$codec · MediaCodec → PCM ${bits}bit（解码精度未独立验证）"
         private var scratch = ByteBuffer.allocate(16384)
         private var confirmed = false
+        private var trimBeforeUs = -1L
         private val info = MediaCodec.BufferInfo()
         private var inputDone = false
         private var eos = false
@@ -2500,7 +2506,8 @@ object UsbDirectPlayer {
             if (frame < 0) return false
             val us = frame * 1_000_000L / sampleRate
             return try {
-                extractor.seekTo(us, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                extractor.seekTo(us, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                trimBeforeUs = us
                 decoder.flush()
                 inputDone = false
                 eos = false
@@ -2567,6 +2574,18 @@ object UsbDirectPlayer {
                             outBuf.limit(info.offset + info.size)
                             copy.put(outBuf)
                             copy.flip()
+                            if (trimBeforeUs >= 0L) {
+                                val delta = (trimBeforeUs - info.presentationTimeUs).coerceAtLeast(0)
+                                val stride = rawSampleBytes * channels
+                                val trim = ((delta * sampleRate + 500_000L) / 1_000_000L)
+                                    .coerceIn(0L, (info.size / stride).toLong()).toInt()
+                                copy.position(trim * stride)
+                                if (!copy.hasRemaining()) {
+                                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) eos = true
+                                    continue
+                                }
+                                trimBeforeUs = -1L
+                            }
                             pending = copy
                         }
                         if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) eos = true

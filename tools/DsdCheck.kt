@@ -10,7 +10,9 @@ private class Sink: PcmOutput {
     val bytes=ByteArrayOutputStream()
     override fun write(buffer:ByteBuffer):Int {
         val n=buffer.remaining()
-        repeat(n) { bytes.write(buffer.get().toInt()) }
+        val block = ByteArray(n)
+        buffer.get(block)
+        bytes.write(block)
         return n
     }
     override val writableBytes=32768
@@ -21,7 +23,8 @@ private class Sink: PcmOutput {
     override fun play() {}
     override fun pause() {}
     override fun flush() {}
-    override fun drain() {}
+    var drains = 0
+    override fun drain() { drains++ }
     override fun close() {}
 }
 
@@ -32,6 +35,35 @@ fun main() {
     val file=Files.createTempFile("LocalAudioProbe",".dsf")
     try {
         for(rate in listOf(2822400,5644800,11289600,22579200)) {
+            val hz = rate / 8
+            val clock = BoundaryClock(hz + 1L, 0L, hz)
+            check(clock.poll(0, 0) == null)
+            check(clock.poll(hz * 7L / 10, 700) == null)
+            check(clock.poll(hz * 91L / 100, 910) == true)
+            check(BoundaryClock(hz.toLong(), 0, hz).poll(0, 700) == false)
+            val sink = Sink()
+            val adapter = NativeDsdOutput(sink, 2, 4)
+            val expected = ByteArrayOutputStream()
+            for ((i, tail) in listOf(1,3,4).withIndex()) {
+                val bytes = ByteArray((hz + tail) * 2) { 0x69 }
+                if (rate == 2822400) {
+                    val path = System.getenv("CY_IDLE_DIR")?.let { File(it, "idle-${i+1}.dsf") }
+                    if (path != null) RandomAccessFile(path, "r").use { f ->
+                        val src = parseDsf(f.channel, emptyList(), 0, f.length())
+                        val out = ByteBuffer.wrap(bytes)
+                        while(out.hasRemaining()) check(src.read(out,4096)>0)
+                    }
+                    check(CRC32().apply { update(bytes) }.value == listOf(0x458DE451L,0xF5FCDD8AL,0xF88630B9L)[i])
+                }
+                val part = ByteBuffer.wrap(bytes)
+                while (part.hasRemaining()) check(adapter.write(part)>0)
+                expected.write(bytes)
+                check(sink.drains == 0 && sink.bytes.size() == expected.size() / 8 * 8)
+            }
+            adapter.drain()
+            check(sink.drains == 1 && sink.bytes.toByteArray().contentEquals(expected.toByteArray()))
+            println("SIMULATED native rate=$rate bytes=${expected.size()} drains=${sink.drains} crc=%08X".format(CRC32().apply { update(expected.toByteArray()) }.value))
+            adapter.close()
             for (bitOrder in listOf(1, 8)) {
                 val planar=ByteArray(raw.size) { i ->
                     val index=i/8192*8192 + i%4096*2 + (i/4096)%2

@@ -157,3 +157,22 @@ internal class NativeDsdOutput(
 
 /** ALSA's DSD idle byte (silence pattern) used only to complete a drained native wire word. */
 private const val DSD_IDLE: Byte = 0x69
+
+/** Both quantities are PCM frames or DSD byte frames per channel, never USB wire words. */
+internal class BoundaryClock(end: Long, initial: Long, rate: Int) {
+    private val threshold = end - rate / 10L
+    val budget = 700L + (end - initial).coerceAtLeast(0) * 1000L / rate
+    private var peak = initial
+    private var lastAdvance = 0L
+
+    /** null means keep pumping. activeMs excludes user pauses. */
+    fun poll(played: Long, activeMs: Long): Boolean? {
+        if (played > 0 && played >= threshold) return true
+        if (played > peak) {
+            peak = played
+            lastAdvance = activeMs
+        }
+        if (activeMs - lastAdvance >= 700L || activeMs >= budget) return false
+        return null
+    }
+}

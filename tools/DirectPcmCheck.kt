@@ -76,7 +76,7 @@ fun main() {
     val good = format(32,24)
     for (bad in listOf(good.copyOf(15),good.copyOf(39),good.clone().apply { this[39]=0 },
         good.clone().apply { this[12]=6 }, good.clone().apply { this[16]=80 },
-        format(32,24,3),format(32,0),format(32,20),format(16,24),format(24,24,7))) {
+        format(32,24,3),format(32,33),format(32,20),format(16,24),format(24,24,7))) {
         check(runCatching { WavLayout.parse(bad) }.isFailure)
     }
     val layout = WavLayout.parse(good)

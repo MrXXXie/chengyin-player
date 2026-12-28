@@ -72,6 +72,12 @@ fun main() {
             n++
         }
     }
+    for (width in listOf(24, 32)) {
+        withLayout(aiff(true, "AIFC", bits = width.toShort(), compression = "in$width")) {
+            check(it.bigEndian && it.pcm.bits == width)
+            n++
+        }
+    }
     val bigForm = aiff(false)
     be(4).putInt(99999).array().copyInto(bigForm, 4)
     val bads = listOf(
@@ -79,6 +85,8 @@ fun main() {
         aiff(false).copyOf(aiff(false).size - 1),
         aiff(false, frames = 5, dataBytes = 24),
         bigForm,
+        aiff(true, "AIFC", bits = 16, compression = "in24"),
+        aiff(true, "AIFC", bits = 24, compression = "in32"),
         aiff(true, formType = "AIFC", compression = "fl32"),
         aiff(true, formType = "AIFC", compression = "ulaw"),
         aiff(false, frames = 0),
@@ -96,5 +104,5 @@ fun main() {
             n++
         } finally { Files.deleteIfExists(p) }
     }
-    println("AiffLayoutCheck PASS: $n cases (AIFF/AIFC NONE/twos/sowt, 16/24/32-bit, SSND offset, odd chunk padding, truncation/compression rejection)")
+    println("AiffLayoutCheck PASS: $n cases (AIFF/AIFC NONE/twos/sowt/in24/in32, 16/24/32-bit, SSND offset, odd chunk padding, truncation/compression rejection)")
 }
