@@ -914,7 +914,8 @@ object UsbDirectPlayer {
                         val next = ready.first
                         var adopted = false
                         try {
-                            if (next.dsdRate != dsdRate || next.channels != ch || dsdOutput.playedFrames == 0L) {
+                            Log.i(TAG, "DSD boundary mode=${mode.key} rate=$dsdRate nextRate=${next.dsdRate} ch=$ch nextCh=${next.channels} played=${dsdOutput.playedFrames} end=${totalBytesWritten / ch}")
+                            if (next.dsdRate != dsdRate || next.channels != ch) {
                                 dsdOutput.drain()
                                 if (!awaitDrain(dsdOutput, 4000L)) return false
                                 publish(force = true)
@@ -938,7 +939,7 @@ object UsbDirectPlayer {
                             boundary = end
                             baseFrameOffset = -end
                             // No drain, flush, idle byte or marker reset inside a DSD stream.
-                            Log.i(TAG, "DSD gapless enc=${fmt.encoding} byteFrame=$end crc=${crc.value.toString(16)}")
+                            Log.i(TAG, "DSD gapless enc=${fmt.encoding} byteFrame=$end crc=${"%08X".format(crc.value)}")
                             crc.reset()
                             crcHex = ""
                             longestReadNs = 0
@@ -1294,20 +1295,38 @@ object UsbDirectPlayer {
 
         private fun nearBoundary(plan: Upcoming<*>, out: PcmOutput, end: Long, rate: Int,
                                  meter: SpectrumStore.Meter? = null): Boolean {
-            val deadline = android.os.SystemClock.elapsedRealtime() + 700L
-            // Callers route unstarted clips through drain before advancing ownership.
-            while (running && !paused && !seeks.pending && playlist.value === plan.original &&
-                end - out.playedFrames > rate / 10L && android.os.SystemClock.elapsedRealtime() < deadline) {
-                if (meter == null) {
-                    // Native/DoP can still have complete words waiting in the adapter.
-                    // Polling writableBytes pumps those words without padding a partial word.
-                    out.writableBytes
-                } else meter.advance(out.playedFrames)
+            val start = android.os.SystemClock.elapsedRealtime()
+            var advanced = start
+            var played = out.playedFrames
+            val initial = played
+            // Native can queue almost a second in one burst. Only time *without*
+            // counter progress is a stall. The counter is in DSD bytes per channel.
+            val budget = 700L + (end - played).coerceAtLeast(0) * 1000L / rate
+            var activeMs = 0L
+            var last = start
+            while (running && !seeks.pending && playlist.value === plan.original) {
+                if (paused) {
+                    waitWhilePaused()
+                    last = android.os.SystemClock.elapsedRealtime()
+                    advanced = last
+                    continue
+                }
+                if (meter == null) out.writableBytes else meter.advance(played)
+                val now = android.os.SystemClock.elapsedRealtime()
+                activeMs += now - last
+                last = now
+                val counter = out.playedFrames
+                if (counter > played) advanced = now
+                played = counter
+                val ready = played > 0 && end - played <= rate / 10L
+                if (ready || now - advanced >= 700L || activeMs >= budget) {
+                    Log.i(TAG, "USB boundary ready=$ready initial=$initial played=$played end=$end rate=$rate waitedMs=$activeMs budgetMs=$budget")
+                    return ready
+                }
                 publish()
                 Thread.sleep(4)
             }
-            // If the output clock stalled, never report a track we have not reached.
-            return end - out.playedFrames <= rate / 10L
+            return false
         }
 
         // No Handler round trip on the supply thread. If an edit wins, drain
@@ -1579,7 +1598,7 @@ object UsbDirectPlayer {
                             boundaryFrames = totalBytesWritten / wireFrameBytes
                             // The wire clock and FFT frame numbers never restart at a gapless boundary.
                             baseFrameOffset = -boundaryFrames
-                            Log.i(TAG, "USB gapless boundaryFrames=$boundaryFrames crc=${crc.value.toString(16)}")
+                            Log.i(TAG, "USB gapless boundaryFrames=$boundaryFrames crc=${"%08X".format(crc.value)}")
                             crc.reset()
                             crcHex = ""
                             longestReadNs = 0
