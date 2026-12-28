@@ -15,6 +15,15 @@ private fun format(container: Int, valid: Int, tag: Int = 1, extended: Boolean =
 }
 
 fun main() {
+    val ds64 = ByteBuffer.allocate(28).order(LITTLE_ENDIAN).putLong(5_000_000_128L).putLong(5_000_000_000L)
+    check(WavLayout.largeDataBytes(ds64.array()) == 5_000_000_000L)
+    check(runCatching { WavLayout.largeDataBytes(ds64.putLong(8, -1L).array()) }.isFailure)
+    val cookie = ByteBuffer.allocate(24).put(5, 24).put(9, 2).putInt(20, 96000)
+    check(AlacConfig.bitDepth(cookie, 96000, 2) == 24)
+    check(runCatching { AlacConfig.bitDepth(cookie, 48000, 2) }.isFailure)
+    val atom = ByteBuffer.allocate(36).putInt(36).putInt(0x616c6163).putInt(0).put(cookie)
+    atom.flip()
+    check(AlacConfig.bitDepth(atom, 96000, 2) == 24)
     val rng = Random(140)
     for (bits in listOf(16,24,32)) {
         val normal = WavLayout.parse(format(bits,bits,extended=false))
@@ -41,6 +50,26 @@ fun main() {
             raw.put(0,1)
             check(runCatching { layout.checkPadding(raw,0,4) }.isFailure)
         }
+    }
+    // 24-bit integer samples left-aligned in a 32-bit USB slot: zero low byte, no double shift.
+    check(PcmWirePlan.requestDepths(24) == listOf(24, 32))
+    check(PcmWirePlan.requestDepths(16) == listOf(16) && PcmWirePlan.requestDepths(32) == listOf(32))
+    check(PcmWirePlan.accepts(24, 24, 24, 3) && PcmWirePlan.accepts(24, 24, 24, 4))
+    check(PcmWirePlan.accepts(24, 32, 32, 4))
+    check(!PcmWirePlan.accepts(24, 24, 32, 4))
+    check(!PcmWirePlan.accepts(24, 32, 32, 3) && !PcmWirePlan.accepts(24, 32, 24, 4))
+    check(!PcmWirePlan.accepts(16, 32, 32, 4) && !PcmWirePlan.accepts(32, 24, 24, 4))
+    val hard24 = listOf(-8388608, -8388607, -1, 0, 1, 8388606, 8388607) + List(1000) { rng.nextInt(-8388608, 8388608) }
+    val left32 = ByteBuffer.allocateDirect(hard24.size * 4).order(LITTLE_ENDIAN)
+    for (x in hard24) left32.putInt(x shl 8)
+    left32.flip()
+    val slot4 = ByteBuffer.allocateDirect(hard24.size * 4).order(LITTLE_ENDIAN)
+    packLeftAlignedPcm(left32, hard24.size, 24, 4, slot4)
+    slot4.flip()
+    for (x in hard24) {
+        val wire = slot4.getInt()
+        check(wire == (x shl 8)) { "24-in-32 mismatch: $x -> $wire" }
+        check((wire and 0xFF) == 0) { "24-in-32 low byte must be zero" }
     }
     check(WavLayout.parse(format(32,32,3)).floating)
     val good = format(32,24)

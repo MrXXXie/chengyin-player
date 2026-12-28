@@ -31,22 +31,27 @@ fun main(args:Array<String>) {
     data.putInt(510*2048+64,520)
     tag(520,"TWOCHTOC")
     val area=520*2048
-    data.putShort(area+10,2)
+    data.putShort(area+10,3)
     data.put(area+20,4).put(area+21,2).put(area+32,2).put(area+69,2)
     data.putInt(area+72,530).putInt(area+76,539)
     tag(521,"SACDTRL1")
+    tag(522,"SACDTRL2")
+    for(track in 0..1) {
+        data.put(522*2048+8+track*4+2, track.toByte())
+        data.put(522*2048+1028+track*4+2, 1)
+    }
     val expected=ByteArray(9408) { if(it%2==0) 0x69 else 0x66 }
+    val stream=ByteArray(5*2016).also { expected.copyInto(it) }
     for(track in 0..1) {
         val first=530+track*5
         data.putInt(521*2048+8+track*4,first)
         data.putInt(521*2048+1028+track*4,5)
         for(k in 0..4) {
-            val n=if(k==4) 1408 else 2000
             data.position((first+k)*2048)
             data.put(if(k==0) 36 else 32)
-            data.putShort(((if(k==0) 0x9000 else 0x1000)+n).toShort())
+            data.putShort(((if(k==0) 0x9000 else 0x1000)+2016).toShort())
             if(k==0) data.position(data.position()+3)
-            data.put(expected,k*2000,n)
+            data.put(stream,k*2016,2016)
         }
     }
     val file=Files.createTempFile("LocalAudioProbe",".iso")
@@ -68,7 +73,8 @@ fun main(args:Array<String>) {
             }
             f.seek(530L*2048)
             f.writeByte(37)
-            check(runCatching { image.Audio(tracks.first()) }.isFailure)
+            val damaged=image.Audio(tracks.first())
+            check(runCatching { damaged.read(ByteBuffer.allocate(8),4) }.isFailure)
             f.seek((area+21).toLong()); f.writeByte(0)
             check(runCatching { image.stereo() }.isFailure)
             f.setLength(520L*2048)

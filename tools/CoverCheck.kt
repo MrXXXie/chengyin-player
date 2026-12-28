@@ -14,6 +14,12 @@ internal suspend fun checkCoverRepair(context: Context) = withContext(Dispatcher
         val bytes = ByteArrayOutputStream().apply {
             check(bmp.compress(Bitmap.CompressFormat.JPEG,95,this))
         }.toByteArray()
+        val cancelled = launch(start = CoroutineStart.UNDISPATCHED) {
+            cancel()
+            cacheCover(dir, 43, bytes)
+        }
+        cancelled.join()
+        check(cancelled.isCancelled && dir.listFiles().orEmpty().isEmpty())
         val copies = (1..12).map { async { cacheCover(dir,42,bytes) } }.awaitAll()
         val first = copies.distinct().single()
         check(validCoverFile(first))

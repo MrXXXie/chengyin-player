@@ -8,7 +8,7 @@ internal data class LocalPlanEntry(val id: Long, val folder: String)
 
 internal object LocalArtworkPlan {
     private val extensions = setOf("jpg", "jpeg", "png", "webp", "bmp")
-    private val names = listOf("cover", "folder", "front", "albumart", "albumartsmall", "albumartlarge", "thumb")
+    private val names = listOf("cover", "folder", "front", "albumart", "albumartsmall", "albumartlarge", "thumb", "封面", "专辑封面", "ジャケット")
 
     /** Lower is preferred; -1 means not a cover-like image name. Only cover/folder/front/albumArt etc. are considered. */
     fun priority(name: String): Int {
@@ -16,6 +16,68 @@ internal object LocalArtworkPlan {
         val ext = name.substringAfterLast('.', "").lowercase()
         if (ext !in extensions) return -1
         return names.indexOf(base)
+    }
+
+    fun isImage(name: String) = name.substringAfterLast('.', "").lowercase() in extensions
+
+    /** Images in a track folder or in a direct subfolder of it (e.g. Artwork/folder.jpg). */
+    fun candidateFolder(folder: String, trackFolders: Set<String>): Boolean {
+        val f = folder.trim('/').lowercase()
+        return f in trackFolders || f.substringBeforeLast('/', "") in trackFolders
+    }
+
+    fun paths(t: TrackEntity): List<String> {
+        val dir = t.folder.trim('/').lowercase()
+        if (dir.isBlank() || dir == "单独导入") return emptyList()
+        return if (LocalFallbacks.looksLikeDisc(dir) && dir.count { it == '/' } >= 2)
+            listOf(dir, dir.substringBeforeLast('/')) else listOf(dir)
+    }
+
+    /** Keep volume identities. Only exact names can disambiguate a shared album directory. */
+    fun scopedPlan(tracks: List<TrackEntity>, eligible: Set<Long>, images: List<LocalImage>): Map<String,List<Long>> {
+        val named = mutableMapOf<String,MutableMap<String,LocalImage>>()
+        val generic = mutableMapOf<String,LocalImage>()
+        val childCover = mutableMapOf<String,LocalImage>()
+        val trackFolders = tracks.flatMapTo(hashSetOf()) { paths(it) }
+        val tie = compareBy<LocalImage>({ priority(it.name) }, { it.name.lowercase() }, { it.uri })
+        for (image in images) {
+            if (!isImage(image.name)) continue
+            val dir = image.folder.trim('/').lowercase()
+            val stem = image.name.substringBeforeLast('.').trim().lowercase()
+            if (stem.isBlank()) continue
+            val choices = named.getOrPut(dir) { mutableMapOf() }
+            if (choices[stem]?.let { tie.compare(it, image) <= 0 } != true) choices[stem] = image
+            if (isCoverName(image.name)) {
+                if (generic[dir]?.let { tie.compare(it, image) <= 0 } != true) generic[dir] = image
+                val parent = dir.substringBeforeLast('/', "")
+                if (parent.isNotEmpty() && parent != dir && dir !in trackFolders &&
+                    childCover[parent]?.let { tie.compare(it, image) <= 0 } != true) childCover[parent] = image
+            }
+        }
+        val identities = mutableMapOf<String,MutableSet<Pair<String,String>>>()
+        for (track in tracks) for (dir in paths(track)) {
+            if (dir in named || dir in childCover) identities.getOrPut(dir) { mutableSetOf() }
+                .add(track.album.trim().lowercase() to track.albumArtist.trim().lowercase())
+        }
+        val out = linkedMapOf<String,MutableList<Long>>()
+        for (track in tracks) {
+            if (track.id !in eligible) continue
+            for (dir in paths(track)) {
+                val choices = named[dir]
+                val album = track.album.trim().lowercase()
+                val disc = if (track.mimeType == "audio/x-dsd-iso")
+                    track.displayName.substringBeforeLast('.').trim().lowercase() else ""
+                val single = identities[dir]?.size == 1
+                // Own-folder cover names win; one-level Artwork-like subfolder is only a fallback
+                // for a single-album folder so mixed albums are never cross-assigned.
+                val best = choices?.get(disc)
+                    ?: (if (single) choices?.get(album) ?: generic[dir] ?: childCover[dir] else null)
+                    ?: continue
+                out.getOrPut(best.uri) { mutableListOf() }.add(track.id)
+                break
+            }
+        }
+        return out
     }
 
     fun isCoverName(name: String): Boolean = priority(name) >= 0

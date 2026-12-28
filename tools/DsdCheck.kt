@@ -31,38 +31,66 @@ fun main() {
     val raw=ByteArray(16384) { i -> ((i*71+i/13) and 255).toByte() }
     val file=Files.createTempFile("LocalAudioProbe",".dsf")
     try {
-        for(rate in listOf(2822400,5644800,11289600)) {
-            val planar=ByteArray(raw.size) { i ->
-                val index=i/8192*8192 + i%4096*2 + (i/4096)%2
-                (Integer.reverse(raw[index].toInt() and 255) ushr 24).toByte()
-            }
-            val dsf=ByteBuffer.allocate(92+raw.size).order(ByteOrder.LITTLE_ENDIAN)
-                .put("DSD ".toByteArray()).putLong(28).putLong(92L+raw.size).putLong(0)
-                .put("fmt ".toByteArray()).putLong(52).putInt(1).putInt(0).putInt(2).putInt(2)
-                .putInt(rate).putInt(1).putLong(65536).putInt(4096).putInt(0)
-                .put("data".toByteArray()).putLong(raw.size+12L).put(planar).array()
-            val props="SND ".toByteArray()+chunk("FS  ",ByteBuffer.allocate(4).putInt(rate).array())+
-                chunk("CHNL",byteArrayOf(0,2)+"SLFTSRGT".toByteArray())+
-                chunk("CMPR","DSD ".toByteArray()+byteArrayOf(0,0))
-            val dff=chunk("FRM8","DSD ".toByteArray()+chunk("PROP",props)+chunk("DSD ",raw))
-            for ((index,data) in listOf(dsf,dff).withIndex()) {
-                Files.write(file,data)
-                RandomAccessFile(file.toFile(),"rw").use { f ->
-                    fun parse(): DsdSource = if(index==0) parseDsf(f.channel,emptyList(),0,f.length())
-                        else parseDff(f.channel,emptyList(),0,f.length())
-                    val src=parse()
-                    val out=ByteBuffer.allocate(raw.size)
-                    check(src.channels==2 && src.dsdRate==rate)
-                    while(out.hasRemaining()) check(src.read(out,173)>0)
-                    check(out.array().contentEquals(raw))
-                    check(src.seekToByteFrame(4095))
-                    out.clear()
-                    check(src.read(out,4)==8 && out.array().take(8)==raw.drop(8190).take(8))
-                    check(!src.seekToByteFrame(8193))
-                    f.setLength(f.length()-1)
-                    check(runCatching { parse() }.isFailure)
+        for(rate in listOf(2822400,5644800,11289600,22579200)) {
+            for (bitOrder in listOf(1, 8)) {
+                val planar=ByteArray(raw.size) { i ->
+                    val index=i/8192*8192 + i%4096*2 + (i/4096)%2
+                    if (bitOrder == 8) raw[index] else (Integer.reverse(raw[index].toInt() and 255) ushr 24).toByte()
+                }
+                val dsf=ByteBuffer.allocate(92+raw.size).order(ByteOrder.LITTLE_ENDIAN)
+                    .put("DSD ".toByteArray()).putLong(28).putLong(92L+raw.size).putLong(0)
+                    .put("fmt ".toByteArray()).putLong(52).putInt(1).putInt(0).putInt(2).putInt(2)
+                    .putInt(rate).putInt(bitOrder).putLong(65536).putInt(4096).putInt(0)
+                    .put("data".toByteArray()).putLong(raw.size+12L).put(planar).array()
+                val props="SND ".toByteArray()+chunk("FS  ",ByteBuffer.allocate(4).putInt(rate).array())+
+                    chunk("CHNL",byteArrayOf(0,2)+"SLFTSRGT".toByteArray())+
+                    chunk("CMPR","DSD ".toByteArray()+byteArrayOf(0,0))
+                val dff=chunk("FRM8","DSD ".toByteArray()+chunk("PROP",props)+chunk("DSD ",raw))
+                for ((index,data) in listOf(dsf,dff).withIndex()) {
+                    Files.write(file,data)
+                    RandomAccessFile(file.toFile(),"rw").use { f ->
+                        fun parse(): DsdSource = if(index==0) parseDsf(f.channel,emptyList(),0,f.length())
+                            else parseDff(f.channel,emptyList(),0,f.length())
+                        val src=parse()
+                        val out=ByteBuffer.allocate(raw.size)
+                        check(src.channels==2 && src.dsdRate==rate)
+                        while(out.hasRemaining()) check(src.read(out,173)>0)
+                        check(out.array().contentEquals(raw))
+                        check(src.seekToByteFrame(4095))
+                        out.clear()
+                        check(src.read(out,4)==8 && out.array().take(8)==raw.drop(8190).take(8))
+                        check(!src.seekToByteFrame(8193))
+                        if (index == 0) {
+                            val odd = data.clone()
+                            ByteBuffer.wrap(odd).order(ByteOrder.LITTLE_ENDIAN).putLong(64, 65528)
+                            f.seek(0)
+                            f.write(odd)
+                            val tail = parse()
+                            check(tail.totalByteFrames == 8191L && tail.seekToByteFrame(8190))
+                            out.clear()
+                            check(tail.read(out, 4) == 2 && out.get(0) == raw[16380] && out.get(1) == raw[16381])
+                        }
+                        f.setLength(f.length()-1)
+                        check(runCatching { parse() }.isFailure)
+                    }
                 }
             }
+        }
+        for (word in listOf(1, 2, 4, 8)) {
+            val sink = Sink()
+            val native = NativeDsdOutput(sink, 2, word)
+            val input = ByteBuffer.wrap(raw, 0, raw.size - 2)
+            while (input.hasRemaining()) {
+                val end = input.limit()
+                input.limit(minOf(end, input.position() + 346))
+                check(native.write(input) > 0)
+                check(sink.bytes.size() % (2 * word) == 0)
+                input.limit(end)
+            }
+            native.drain()
+            val expected = raw.copyOf(raw.size - 2) + ByteArray(if (word == 1) 0 else 2) { 0x69 }
+            check(native.isDrained && sink.bytes.toByteArray().contentEquals(expected))
+            native.close()
         }
         for(slot in listOf(3,4)) {
             val sink=Sink()
@@ -80,6 +108,6 @@ fun main() {
             }
             dop.close()
         }
-        println("DSF+DFF 64/128/256, seek, truncation, DoP 3/4 byte slots passed CRC=%08X".format(CRC32().apply {update(raw)}.value))
+        println("DSF+DFF 64/128/256/512, DSF bit orders, native adapter, seek, truncation, DoP 3/4 byte slots passed CRC=%08X".format(CRC32().apply {update(raw)}.value))
     } finally { Files.deleteIfExists(file) }
 }

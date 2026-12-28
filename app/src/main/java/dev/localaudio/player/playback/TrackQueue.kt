@@ -12,6 +12,9 @@ data class TrackQueue<T>(
     private val history: List<T> = emptyList(),
     private val upcoming: List<T> = emptyList()
 ) {
+    fun previousItems(): List<T> = history.toList()
+    fun remainingItems(): List<T> = upcoming.toList()
+
     fun select(item: T) = if (item !in items) this else
         TrackQueue(items, item, mode, upcoming = if (mode == PlayMode.SHUFFLE)
             items.filterNot { it == item }.shuffled() else emptyList())

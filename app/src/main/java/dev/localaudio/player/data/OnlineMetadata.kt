@@ -2,6 +2,8 @@ package dev.localaudio.player.data
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -172,7 +174,7 @@ object EnrichmentStore {
      */
     private suspend fun applyArt(members: List<TrackEntity>, path: String, url: String, originLabel: String): Int {
         awaitReady()
-        require(originLabel.isNotBlank() && validCoverFile(path))
+        require(originLabel.isNotBlank() && kotlinx.coroutines.withContext(Dispatchers.IO) { validCoverFile(path) })
         return mutex.withLock {
             val changed = members.mapNotNull { t ->
                 val old = get(t.id) ?: TrackEnrichment(t.id)
@@ -180,6 +182,7 @@ object EnrichmentStore {
                 old.copy(coverFile = path, coverUrl = url, source = old.origins(art = originLabel),
                     updatedAt = System.currentTimeMillis())
             }
+            currentCoroutineContext().ensureActive()
             if (changed.isNotEmpty()) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                 dao.saveAlbumArt(changed)
                 _items.value = _items.value + changed.associateBy { it.trackId }
@@ -293,6 +296,7 @@ object EnrichmentStore {
         )
         return mutex.withLock {
             if (get(clean.trackId) != expected) return@withLock false
+            currentCoroutineContext().ensureActive()
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                 dao.saveCorrection(clean)
                 _items.value = _items.value + (clean.trackId to clean)

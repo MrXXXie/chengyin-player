@@ -33,6 +33,17 @@ internal data class WavLayout(
         // KSDATAFORMAT_SUBTYPE_PCM and IEEE_FLOAT differ only in Data1.
         private val guidTail = byteArrayOf(0, 0, 16, 0, -128, 0, 0, -86, 0, 56, -101, 113)
 
+        fun largeDataBytes(ds64: ByteArray): Long {
+            require(ds64.size >= 28) { "ds64 不完整" }
+            val b = ByteBuffer.wrap(ds64).order(ByteOrder.LITTLE_ENDIAN)
+            val riff = b.getLong(0)
+            val data = b.getLong(8)
+            require(data > 0 && data < riff && b.getInt(24) in 0..((ds64.size - 28) / 12)) {
+                "ds64 数据长度异常"
+            }
+            return data
+        }
+
         fun parse(bytes: ByteArray): WavLayout {
             require(bytes.size >= 16) { "WAV 格式块不完整" }
             val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
@@ -59,5 +70,21 @@ internal data class WavLayout(
             require(word(12) == result.frameBytes) { "WAV 块对齐与声道、容器位宽不一致" }
             return result
         }
+    }
+}
+
+/** Apple Lossless config is 24 bytes, optionally enclosed in an alac full box. */
+internal object AlacConfig {
+    fun bitDepth(data: ByteBuffer, rate: Int, channels: Int): Int {
+        val b = data.slice().order(ByteOrder.BIG_ENDIAN)
+        val offset = when (b.remaining()) {
+            24 -> 0
+            36 -> if (b.getInt(0) == 36 && b.getInt(4) == 0x616c6163) 12 else return 0
+            else -> return 0
+        }
+        check(b.getInt(offset + 20) == rate && (b.get(offset + 9).toInt() and 255) == channels) {
+            "ALAC 配置与音轨规格不一致"
+        }
+        return b.get(offset + 5).toInt() and 255
     }
 }

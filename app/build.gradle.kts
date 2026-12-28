@@ -26,6 +26,8 @@ val releaseSigning: Map<String, String> = if (!hasReleaseSigning) emptyMap() els
             ?: error("keystore.properties 缺少必填项：$key（该文件禁止提交到仓库）")
     }
 
+val fullLossless = providers.gradleProperty("losslessCodecs").orNull == "true"
+
 android {
     namespace = "dev.localaudio.player"
     compileSdk = 36
@@ -35,14 +37,23 @@ android {
         applicationId = "dev.localaudio.player"
         minSdk = 34
         targetSdk = 36
-        versionCode = 17
-        versionName = "1.5.0-alpha.1"
+        versionCode = 21
+        versionName = "1.5.0-alpha.5"
         manifestPlaceholders["appLabel"] = "澄音"
         ndk {
-            abiFilters += "arm64-v8a"
+            val qaAbi = providers.gradleProperty("qaAbi").orNull
+            require(qaAbi == null || (providers.gradleProperty("qa").orNull == "true" &&
+                qaAbi in setOf("arm64-v8a", "x86_64"))) { "qaAbi 仅用于 arm64-v8a 或 x86_64 独立验收构建" }
+            if (qaAbi == "x86_64") {
+                require(listOf("liboboe.so", "libc++_shared.so").all {
+                    project.file("src/main/jniLibs/x86_64/$it").isFile
+                }) { "请按 docs/CODECS.md 在隔离构建副本准备 x86_64 运行库" }
+            }
+            abiFilters += (qaAbi ?: "arm64-v8a")
         }
         externalNativeBuild {
             cmake {
+                arguments += "-DCHENGYIN_REQUIRE_CODECS=" + (if (fullLossless) "ON" else "OFF")
                 cppFlags += "-std=c++17"
             }
         }
@@ -97,11 +108,12 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {
         resources {
-            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            merges += setOf("META-INF/AL2.0", "META-INF/LGPL2.1")
         }
     }
 }
@@ -159,3 +171,13 @@ gradle.taskGraph.whenReady {
         logger.warn("A1 lineage 模式：Gradle 只产出未签名 release APK（app-release-unsigned.apk），发布前必须执行受控 apksigner --lineage 步骤。")
     }
 }
+
+// Keep the corresponding notices available offline even when the optional codecs are linked.
+val syncLegalAssets by tasks.registering(Sync::class) {
+    from(rootProject.projectDir) {
+        include("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "licenses/**", "docs/CODECS.md")
+    }
+    into(layout.buildDirectory.dir("generated/legalAssets/legal"))
+}
+android.sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/legalAssets"))
+tasks.named("preBuild").configure { dependsOn(syncLegalAssets) }

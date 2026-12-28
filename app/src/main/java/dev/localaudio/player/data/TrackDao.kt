@@ -26,6 +26,22 @@ interface TrackDao {
         rows.forEach { saveCorrection(it) }
     }
 
+    @Query("SELECT * FROM tracks WHERE mimeType = 'audio/x-dsd-iso' AND tagSource = '' AND location != ''")
+    suspend fun legacySacd(): List<TrackEntity>
+
+    @Query("SELECT * FROM tracks WHERE id = :id")
+    suspend fun trackById(id: Long): TrackEntity?
+
+    @androidx.room.Update
+    suspend fun updateSacdRows(rows: List<TrackEntity>)
+
+    @Transaction
+    suspend fun refreshSacdIfUnchanged(before: List<TrackEntity>, after: List<TrackEntity>) {
+        if (before.size != after.size || before.indices.any { before[it].id != after[it].id }) return
+        for (row in before) if (trackById(row.id) != row) return
+        updateSacdRows(after)
+    }
+
     @Query("SELECT id FROM tracks")
     suspend fun indexedIds(): List<Long>
 

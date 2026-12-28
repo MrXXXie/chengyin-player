@@ -41,7 +41,14 @@ object LocalTagReader {
             val channel = fis.channel
             try {
                 when {
-                    mimeLower.contains("wav") || mimeLower.contains("wave") || nameLower.endsWith(".wav") ->
+                    mimeLower.contains("aiff") || mimeLower.contains("aifc") ||
+                        nameLower.endsWith(".aif") || nameLower.endsWith(".aiff") || nameLower.endsWith(".aifc") -> {
+                        val info = dev.localaudio.player.audio.AiffLayout.parse(channel, 0, channel.size())
+                        LocalAudioTags(codec = "AIFF", sampleRate = info.pcm.rate, bitDepth = info.pcm.bits,
+                            channels = info.pcm.channels, durationMs = info.durationMs)
+                    }
+
+                    (mimeLower.contains("wav") && !mimeLower.contains("wavpack")) || nameLower.endsWith(".wav") ->
                         readWav(channel)
 
                     mimeLower.contains("flac") || nameLower.endsWith(".flac") ->
@@ -118,7 +125,11 @@ object LocalTagReader {
 
     private fun readWav(channel: FileChannel): LocalAudioTags {
         val src = Source(channel)
-        if (src.readString(4) != "RIFF") return LocalAudioTags(codec = "WAV")
+        val container = src.readString(4)
+        val large = container == "RF64" || container == "BW64"
+        var largeData = 0L
+        var blockAlign = 0
+        if (!large && container != "RIFF") return LocalAudioTags(codec = "WAV")
         src.skip(4)
         if (src.readString(4) != "WAVE") return LocalAudioTags(codec = "WAV")
         var sampleRate = 0
@@ -133,10 +144,20 @@ object LocalTagReader {
             val hdr = src.read(8) ?: break
             val id = String(hdr, 0, 4, StandardCharsets.US_ASCII)
             val size = le32(hdr, 4)
+            if (large && id == "ds64") {
+                if (size !in 28L..65536L) break
+                val body = src.read(size.toInt()) ?: break
+                largeData = ByteBuffer.wrap(body).order(java.nio.ByteOrder.LITTLE_ENDIAN).getLong(8)
+                if (largeData !in 1..channel.size()) break
+                if (size % 2 == 1L) src.skip(1)
+                continue
+            }
             if (id == "data") {
-                if (dataBytes == 0L) dataBytes = size.coerceAtLeast(0L)
+                val length = if (large) largeData else size
+                if (length <= 0) break
+                if (dataBytes == 0L) dataBytes = length
                 // LIST/INFO and ID3 can follow a multi-gigabyte audio payload.
-                src.skip(size + (size and 1L))
+                src.skip(length + (length and 1L))
                 continue
             }
             if (size < 0 || size > 64L * 1024 * 1024) break
@@ -147,6 +168,7 @@ object LocalTagReader {
                         var tag = le16(d, 0)
                         channels = le16(d, 2)
                         sampleRate = le32(d, 4).toInt()
+                        blockAlign = le16(d, 12)
                         val containerBits = le16(d, 14)
                         bits = containerBits
                         if (tag == 0xFFFE && d.size >= 26) {
@@ -208,7 +230,7 @@ object LocalTagReader {
             lyrics = id3?.lyrics.orEmpty(),
             hasEmbeddedArt = id3?.hasArt ?: false,
             durationMs = if (sampleRate > 0 && channels > 0 && bits > 0 && dataBytes > 0L) {
-                val frameBytes = channels * ((bits + 7) / 8).coerceAtLeast(1)
+                val frameBytes = blockAlign.takeIf { it > 0 } ?: (channels * ((bits + 7) / 8))
                 dataBytes / frameBytes * 1000L / sampleRate
             } else 0L
         )

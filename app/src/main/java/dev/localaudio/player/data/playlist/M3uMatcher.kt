@@ -97,6 +97,24 @@ object M3uMatcher {
         return M3uImportPlan(matches, matchedIds.toList(), unresolved)
     }
 
+    /** MediaStore IDs are scoped to a device. Portable imports need independent evidence. */
+    fun portable(plan: M3uImportPlan): M3uImportPlan {
+        val checked = plan.matches.map { match ->
+            val t = match.track ?: return@map match
+            val entry = match.entry
+            val path = entry.location.trim()
+            if (path.toLongOrNull() == null && !(isContentUri(path) &&
+                    (path.substringAfterLast('/').toLongOrNull() != null ||
+                     contentKeys(path)?.numericId != null))) return@map match
+            val title = fold(entry.title)
+            if (title.isNotEmpty() && title == fold(t.title) &&
+                (entry.artist.isBlank() || fold(entry.artist) == fold(t.artist)) &&
+                durationVerdict(entry.durationSec, t.durationMs) != DurationVerdict.MISMATCH) match
+            else match.copy(track=null, candidates=emptyList())
+        }
+        return M3uImportPlan(checked,checked.mapNotNull { it.track?.id }.distinct(),checked.count { it.track==null })
+    }
+
     /**
      * 文件名/显示名归一化：NFKC + 小写 + 空白折叠 + 取路径最后一段 + 去掉最后一段扩展名
      * （以点开头的隐藏文件名如 ".nomedia" 保留原样）。用于规则 ④ 的相等比较。

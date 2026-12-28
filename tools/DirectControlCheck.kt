@@ -1,6 +1,12 @@
 import dev.localaudio.player.audio.*
 
 fun main() {
+    for (rate in listOf(44100, 48000, 96000, 192000)) {
+        DirectControl.validateDecoder(rate, 2, rate, 2)
+        check(runCatching { DirectControl.validateDecoder(rate, 2, rate / 2, 2) }.isFailure)
+        check(runCatching { DirectControl.validateDecoder(rate, 2, rate, 1) }.isFailure)
+    }
+    check(runCatching { DirectControl.validateDecoder(0, 0, 0, 0) }.isFailure)
     val control = DirectControl()
     check(!control.consume(0))
     val first = control.request()
@@ -24,6 +30,24 @@ fun main() {
     check(DirectControl.volumeLimit(-8.0) == null)
     check(DirectControl.volumeLimit(Double.NaN) == null)
     check(DirectControl.volumeLimit(0.0) == -8.0)
+    val writes = mutableListOf<Double>()
+    var polls = 0
+    check(DirectControl.confirmVolume({ -40.0 }, writes::add, { false }) { error("no wait") })
+    check(writes.isEmpty())
+    check(DirectControl.confirmVolume({ if (polls < 3) 0.0 else -9.0 }, writes::add, { false }) { polls++ })
+    check(polls == 3 && writes == listOf(-8.0))
+    for (invalid in listOf(Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY)) {
+        check(runCatching { DirectControl.confirmVolume({ invalid }, writes::add, { false }) {} }.isFailure)
+    }
+    check(writes.size == 1)
+    polls = 0
+    check(runCatching { DirectControl.confirmVolume({ -7.5 }, writes::add, { false }) { polls++ } }.isFailure)
+    check(polls == 25 && writes.size == 2)
+    var cancelled = false
+    check(!DirectControl.confirmVolume({ 0.0 }, writes::add, { cancelled }) { cancelled = true })
+    check(!DirectControl.confirmVolume({ error("cancelled before open") }, writes::add, { true }))
+    check(writes.size == 3)
+    println("Hardware volume read-back, lower gain, missing value, rounding and cancellation passed")
     println("Stale/cancelled focus grants, selected DAC detach, recovery frame and hardware volume cap passed")
 
     val progress = WriteProgress()
@@ -46,6 +70,13 @@ fun main() {
     check(!stream.copy(outputRate=0).streamReady)
     check(!stream.copy(isError=true).driverVerified && !stream.copy(active=false).driverVerified)
     check(!stream.copy(health=null).driverVerified)
+    check(!stream.copy(paused=true).driverVerified)
+    check(!stream.copy(focusHeld=false).driverVerified)
+    check(!stream.copy(focusRequest=4).driverVerified)
+    check(stream.transportLabel == "96000 Hz · 24 bit · 2 ch PCM")
+    check(stream.copy(active=false).transportLabel.isEmpty())
+    check(DirectSourceFormat(2822400, 2, 1, dsd=true).label == "2822400 Hz · 2 ch · DSD 1 bit")
+    check(DirectSourceFormat(192000, 2, 32, floating=true).label.contains("浮点"))
     check(!stream.copy(health=stats.copy(stale=true)).driverVerified)
     check(!stream.copy(health=stats.copy(locked=false)).driverVerified)
     check(!stream.copy(health=stats.copy(lostFrames=1)).driverVerified)

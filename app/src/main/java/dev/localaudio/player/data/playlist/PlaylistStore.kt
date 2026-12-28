@@ -14,6 +14,12 @@ enum class ImportMode { MERGE, REPLACE }
  */
 data class ImportResult(val name: String, val added: Int, val skipped: Int, val total: Int)
 
+/** 带写入成功标志的导入结果；ok=false 时不得向用户报告成功。 */
+data class ImportOutcome(val ok: Boolean, val result: ImportResult)
+
+/** 一次批量的歌单写入结果；单次 commit，失败时不会留下半写状态。 */
+data class PlaylistBatchResult(val written: Int, val failed: Int, val removed: Int, val ok: Boolean = true)
+
 /**
  * 歌单存储的唯一 Android 依赖入口：直接操作既有的 `SharedPreferences("playlists")`。
  *
@@ -48,6 +54,7 @@ object PlaylistStore {
      * - 非 String 值（不属于歌单格式）跳过；
      * - 形似「收藏」（忽略大小写/空白后相同）却不是精确 `"收藏"` 的历史 key 跳过（不展示、不删除、不改名）。
      */
+    @Synchronized
     fun readAll(prefs: SharedPreferences): LinkedHashMap<String, List<Long>> {
         val all = prefs.all
         val result = LinkedHashMap<String, List<Long>>()
@@ -67,8 +74,25 @@ object PlaylistStore {
      * 已存在的旧 key（哪怕含历史遗留字符）原样写回，不迁移；新名称先归一化并复用折叠重名的已有 key。
      * 「收藏」永远只写精确的 `"收藏"` key。不触碰任何其他 key。
      */
+    @Synchronized
     fun write(prefs: SharedPreferences, name: String, ids: List<Long>): Boolean {
         val key = resolveKey(prefs, name) ?: return false
+        return prefs.edit().putString(key, encodeIds(ids)).commit()
+    }
+
+    /** Compare and write under the same lock as import, restore and relinking.
+     * null means a new key, never reuse an existing folded alias in that case.
+     */
+    @Synchronized
+    fun writeIfUnchanged(prefs: SharedPreferences, name: String, ids: List<Long>, expected: List<Long>?): Boolean {
+        val key = resolveKey(prefs, name) ?: return false
+        val all = prefs.all
+        if (expected == null) {
+            if (key in all || key == FAVORITES) return false
+        } else {
+            if (key != name || (key != FAVORITES && key !in all)) return false
+            if (parseIds(all[key] as? String) != expected) return false
+        }
         return prefs.edit().putString(key, encodeIds(ids)).commit()
     }
 
@@ -76,6 +100,7 @@ object PlaylistStore {
      * 重命名歌单：一次 commit 内 remove 旧 key + putString 新 key；保留原 id 串。
      * 禁止改名「收藏」（含形似名）；新名称非法、折叠重名、目标 key 被占用或不存在旧 key 时返回 false。
      */
+    @Synchronized
     fun rename(prefs: SharedPreferences, old: String, new: String): Boolean {
         if (old.isEmpty() || PlaylistNames.isFavorites(old)) return false
         val map = prefs.all
@@ -90,10 +115,12 @@ object PlaylistStore {
     }
 
     /** 删除歌单。禁止删除「收藏」（含形似名）；key 不存在或不是歌单值时返回 false。 */
-    fun remove(prefs: SharedPreferences, name: String): Boolean {
+    @Synchronized
+    fun remove(prefs: SharedPreferences, name: String, expected: List<Long>? = null): Boolean {
         if (name.isEmpty() || PlaylistNames.isFavorites(name)) return false
         val map = prefs.all
-        if (map[name] !is String) return false
+        val raw = map[name] as? String ?: return false
+        if (expected != null && parseIds(raw) != expected) return false
         return prefs.edit().remove(name).commit()
     }
 
@@ -101,6 +128,7 @@ object PlaylistStore {
      * 把播放队列保存为歌单：歌单已存在（含折叠重名）则追加其中没有的曲目，不存在则新建。
      * 返回本次新增的曲目数；名称非法、队列为空或没有新增时返回 0（不写空歌单、不重写未变化的歌单）。
      */
+    @Synchronized
     fun saveFromQueue(prefs: SharedPreferences, name: String, ids: List<Long>): Int {
         val key = resolveKey(prefs, name) ?: return 0
         val current = readAll(prefs)[key] ?: emptyList()
@@ -120,28 +148,40 @@ object PlaylistStore {
      * - 保留歌单「收藏」允许 MERGE 追加，但 REPLACE 一律拒绝（等同于清空收藏），返回 added=0；
      * - 提交失败时返回 added=0、skipped=输入总数、total=原曲目数。
      */
+    @Synchronized
     fun importPlanToPlaylist(
         prefs: SharedPreferences,
         name: String,
         ids: List<Long>,
         mode: ImportMode = ImportMode.MERGE,
-    ): ImportResult {
+    ): ImportResult = importPlanToPlaylistDetailed(prefs, name, ids, mode).result
+
+    @Synchronized
+    fun importPlanToPlaylistDetailed(
+        prefs: SharedPreferences,
+        name: String,
+        ids: List<Long>,
+        mode: ImportMode = ImportMode.MERGE,
+        expected: Map<String,List<Long>>? = null,
+    ): ImportOutcome {
+        if (expected != null && expected != readAll(prefs))
+            return ImportOutcome(false, ImportResult(name, 0, ids.size, 0))
         val inputCount = ids.size
         val requested = ids.distinct()
         val normalized = normalizeName(name)
         if (normalized.isEmpty() || normalized.contains('/') || normalized.contains('\\')) {
-            return ImportResult(normalized, 0, inputCount, 0)
+            return ImportOutcome(false, ImportResult(normalized, 0, inputCount, 0))
         }
         val existing = readAll(prefs)
         val folded = PlaylistNames.key(normalized)
         val key = existing.keys.firstOrNull { PlaylistNames.key(it) == folded } ?: normalized
         if (!existing.containsKey(key)) {
             val occupied = prefs.all[key]
-            if (occupied != null && occupied !is String) return ImportResult(key, 0, inputCount, 0)
+            if (occupied != null && occupied !is String) return ImportOutcome(false, ImportResult(key, 0, inputCount, 0))
         }
         val old = existing[key] ?: emptyList()
         if (mode == ImportMode.REPLACE && PlaylistNames.isFavorites(key)) {
-            return ImportResult(key, 0, inputCount, old.size)
+            return ImportOutcome(false, ImportResult(key, 0, inputCount, old.size))
         }
         val result: List<Long>
         val added: Int
@@ -157,10 +197,49 @@ object PlaylistStore {
                 result = requested
             }
         }
-        if (added == 0) return ImportResult(key, 0, inputCount, old.size)
+        if (added == 0) return ImportOutcome(true, ImportResult(key, 0, inputCount, old.size))
         val ok = prefs.edit().putString(key, encodeIds(result)).commit()
-        return if (ok) ImportResult(key, added, inputCount - added, result.size)
-        else ImportResult(key, 0, inputCount, old.size)
+        return if (ok) ImportOutcome(true, ImportResult(key, added, inputCount - added, result.size))
+        else ImportOutcome(false, ImportResult(key, 0, inputCount, old.size))
+    }
+
+    /**
+     * 批量写入/删除歌单，全部改动在同一个 Editor 中一次 commit。
+     * 名称解析、折叠重名、保留名与历史 key 兼容规则与 [write]/[remove] 一致；
+     * 某个更新名无法解析时计入 failed，其余仍会在同一次提交中写入。
+     */
+    @Synchronized
+    fun applyChanges(
+        prefs: SharedPreferences,
+        updates: Map<String, List<Long>>,
+        removals: List<String> = emptyList(),
+        expected: Map<String,List<Long>>? = null,
+    ): PlaylistBatchResult {
+        if (expected != null && expected != readAll(prefs))
+            return PlaylistBatchResult(0, updates.size, 0, ok = false)
+        val map = prefs.all
+        val pending = ArrayList<Pair<String, List<Long>>>()
+        var failed = 0
+        for ((rawName, ids) in updates) {
+            val key = resolveKey(prefs, rawName)
+            if (key == null) failed++ else pending += key to ids.distinct()
+        }
+        // Restore must reject the whole replacement before scheduling any removals.
+        if (expected != null && (failed > 0 || pending.map { it.first }.distinct().size != pending.size))
+            return PlaylistBatchResult(0, updates.size, 0, ok = false)
+        val editor = prefs.edit()
+        var removed = 0
+        for (name in removals) {
+            if (name.isEmpty() || PlaylistNames.isFavorites(name)) continue
+            if (map[name] !is String) continue
+            if (pending.any { it.first == name }) continue
+            editor.remove(name)
+            removed++
+        }
+        for ((key, ids) in pending) editor.putString(key, encodeIds(ids))
+        if (pending.isEmpty() && removed == 0) return PlaylistBatchResult(0, failed, 0)
+        if (!editor.commit()) return PlaylistBatchResult(0, failed + pending.size, 0, ok = false)
+        return PlaylistBatchResult(pending.size, failed, removed)
     }
 
     // ---------------------------------------------------------------------------------------------

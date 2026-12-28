@@ -164,6 +164,7 @@ internal fun ArtistDetailScreen(
                         onShuffle = { if (playable) onShuffle(songs) },
                         enabled = playable
                     )
+                    AddSongsButton(songs, playable)
                 }
             }
 

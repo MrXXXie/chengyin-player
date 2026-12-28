@@ -4,6 +4,8 @@ import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
 import android.provider.MediaStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -30,42 +32,50 @@ internal object LocalArtwork {
     suspend fun importFromLocal(
         context: Context,
         tracks: List<TrackEntity>,
-        corrections: Map<Long, TrackEnrichment>
+        corrections: Map<Long, TrackEnrichment>,
+        documents: List<LocalImage> = emptyList(),
+        includeMedia: Boolean = true
     ): LocalCoverResult? = withContext(Dispatchers.IO) {
         EnrichmentStore.awaitReady()
+        val eligible = tracks.filter { needsCover(it, corrections[it.id]) }
+        if (eligible.isEmpty()) return@withContext LocalCoverResult(0, 0, 0)
+        val folders = eligible.flatMapTo(hashSetOf()) { LocalArtworkPlan.paths(it) }
         val resolver = context.contentResolver
         val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-        val images = ArrayList<LocalImage>()
-        try {
+        val images = documents.filterTo(arrayListOf()) { LocalArtworkPlan.candidateFolder(it.folder, folders) }
+        if (includeMedia) try {
             resolver.query(
                 collection,
-                arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME, MediaStore.Images.Media.RELATIVE_PATH),
+                arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME, MediaStore.Images.Media.RELATIVE_PATH, MediaStore.MediaColumns.VOLUME_NAME),
                 null, null, null
             )?.use { c ->
                 val idAt = c.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
                 val nameAt = c.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
                 val relAt = c.getColumnIndexOrThrow(MediaStore.Images.Media.RELATIVE_PATH)
                 while (c.moveToNext()) {
+                    ensureActive()
                     val name = c.getString(nameAt) ?: continue
-                    if (!isCoverName(name)) continue
+                    if (!LocalArtworkPlan.isImage(name)) continue
                     val folder = (c.getString(relAt) ?: "").trim('/')
                     if (folder.isEmpty()) continue
-                    images += LocalImage(folder, name, ContentUris.withAppendedId(collection, c.getLong(idAt)).toString())
+                    val volume = c.getString(3) ?: continue
+                    val disk = if (volume == "external_primary") "primary" else volume.lowercase()
+                    if (!LocalArtworkPlan.candidateFolder("$disk/$folder", folders)) continue
+                    images += LocalImage("$disk/$folder", name, ContentUris.withAppendedId(MediaStore.Images.Media.getContentUri(volume), c.getLong(idAt)).toString())
                 }
             }
-        } catch (_: SecurityException) {
-            return@withContext null
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
-            return@withContext null
+            if (documents.isEmpty()) return@withContext null
         }
-        val eligible = tracks.filter { needsCover(it, corrections[it.id]) }
-        if (eligible.isEmpty()) return@withContext LocalCoverResult(0, 0, images.size)
-        val plan = LocalArtworkPlan.plan(eligible.map { LocalPlanEntry(it.id, it.folder) }, images)
+        val plan = LocalArtworkPlan.scopedPlan(tracks, eligible.mapTo(hashSetOf()) { it.id }, images)
         val byId = tracks.associateBy { it.id }
         val coversDir = File(context.filesDir, "covers")
         var applied = 0
         var used = 0
         for ((uriText, ids) in plan) {
+            ensureActive()
             val bytes = try {
                 resolver.openInputStream(Uri.parse(uriText))?.use { it.readNBytes(8388609) }
             } catch (_: Exception) {
@@ -74,11 +84,14 @@ internal object LocalArtwork {
             if (bytes.size !in 257..8388608) continue
             val path = try {
                 cacheCover(coversDir, ids.first(), bytes)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 null
             } ?: continue
             if (!validCoverFile(path)) continue
             val members = ids.mapNotNull { byId[it] }
+            ensureActive()
             val n = EnrichmentStore.localAlbumArt(members, path)
             if (n > 0) {
                 applied += n

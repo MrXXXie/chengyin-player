@@ -64,3 +64,17 @@ __pycache__/
 *.flac
 *.dsf
 *.dff
+
+/.lossless/
+
+# Local playback fixtures and captures (keep deterministic generators in tools/)
+*.aiff
+*.aifc
+*.m4a
+*.wv
+*.wvc
+*.ape
+*.iso
+*.pcapng
+*.perfetto-trace
+/app/src/main/jniLibs/x86_64/

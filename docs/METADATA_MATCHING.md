@@ -1,14 +1,16 @@
+> 历史记录，状态仅对应文内版本。最新验收范围见 [整合矩阵](ACCEPTANCE_155.md)。
+
 # 澄音 · 音乐资料匹配与顺序保护设计（v1.3.0）
 
 > 状态：**v1.3.0 文档定稿（对应工作树，未提交、未构建、未跑门禁/真机）**。本文描述设计与当前代码实现；凡标注「待验证 / `[待填]`」的结论尚未执行。
-> 关联：[ADR-001](adr/ADR-001-album-local-order.md) · [DESIGN-v1.3.0](DESIGN-v1.3.0.md) · [RELEASE_CHECKLIST](RELEASE_CHECKLIST.md) · [CHENGYIN_PROGRESS](../CHENGYIN_PROGRESS.md) · [v1.3.0-TEST-PLAN](v1.3.0-TEST-PLAN.md)
+> 关联：[ADR-001](adr/ADR-001-album-local-order.md) · [DESIGN-v1.3.0](DESIGN-v1.3.0.md) · [RELEASE_CHECKLIST](RELEASE_CHECKLIST_130.md) · [CHENGYIN_PROGRESS](../CHENGYIN_PROGRESS.md) · [v1.3.0-TEST-PLAN](v1.3.0-TEST-PLAN.md)
 
 ---
 
 ## 1. 目的与范围
 
 - **覆盖**：专辑在线核验与顺序（`AlbumRules` / `AlbumControl` / `OnlineMetadataService.lookupAlbum`）、专辑分组（`AlbumGrouping`）、单曲资料补全（`AutoMatch` / `enrich`）、人工校正（`MetadataDialog` / `EnrichmentStore`）、封面缓存与下载（`CoverCache` / `downloadCover`）、远端字段清洗（`MatchRules.cleanMetadataField/cleanLyrics`）、顺序保护（ADR-001 / D4-R1）、安全检查（S1/S2/S3），以及音乐资料管理页面中匹配相关部分的规格引用。
-- **不覆盖**：音频解码 / USB DAC 直通 / DSP / 播放队列算法（见 `docs/VERIFICATION.md`）；音乐资料管理页面 UI 实现（**产品规格已定稿，UI 未实现**，见 §6.8）；签名流程（见 `RELEASE_CHECKLIST.md` §9）。
+- **不覆盖**：音频解码 / USB DAC 直通 / DSP / 播放队列算法（见 `docs/VERIFICATION.md`）；音乐资料管理页面 UI 实现（**产品规格已定稿，UI 未实现**，见 §6.8）；签名流程（见 `RELEASE_CHECKLIST_130.md` §9）。
 - **读者**：主开发、测试、安全、后续维护者。
 - **最后核对快照**：2026-12-27，`v1.3.0` / versionCode 15 工作树（基线 `v1.2.4` / `aaf8028`；v1.3.0 改动未提交）。
 
@@ -187,7 +189,7 @@
 
 ## 10. 验收与回归映射
 
-> 状态以 `CHENGYIN_PROGRESS.md` 与 `docs/RELEASE_CHECKLIST.md` 为准；本表只做映射。**当前所有动态项均未执行（NOT RUN / 待运行）。**
+> 状态以 `CHENGYIN_PROGRESS.md` 与 `docs/RELEASE_CHECKLIST_130.md` 为准；本表只做映射。**当前所有动态项均未执行（NOT RUN / 待运行）。**
 
 | 验收主题 | 用例编号（独立测试目录 / 仓库） | 证据路径 | 当前状态（v1.3.0 工作树） |
 |---|---|---|---|
@@ -221,7 +223,7 @@
 | ADR-001 | 未核验专辑的本地顺序口径（D4） | 已采用（方案 A），待回归 | [ADR-001-album-local-order.md](adr/ADR-001-album-local-order.md) |
 | （规划） | 跨地区容错与错误模型（D1/D2/D3） | 实现于 `OnlineMetadataService.lookupAlbum`，未单独立 ADR | 本文 §4 |
 | （规划） | 外部服务信任边界与字段约束（S2/S3） | 实现于 `MatchRules` / `OnlineMetadataService.fetchBytes`，未单独立 ADR | 本文 §7–§8 |
-| （规划） | 发布签名 A1/A2 | 待维护者核对指纹后决定 | [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) §9 |
+| （规划） | 发布签名 A1/A2 | 待维护者核对指纹后决定 | [RELEASE_CHECKLIST_130.md](RELEASE_CHECKLIST_130.md) §9 |
 
 ## 12. 变更记录
 

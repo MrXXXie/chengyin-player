@@ -26,6 +26,14 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.rounded.PlaylistPlay
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
@@ -48,10 +56,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.MoreVert
@@ -71,6 +77,7 @@ import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -136,13 +143,13 @@ import dev.localaudio.player.audio.SpectrumStore
 import dev.localaudio.player.audio.UsbDirectPlayer
 import dev.localaudio.player.audio.UsbDirectState
 import dev.localaudio.player.audio.streamReady
+import dev.localaudio.player.audio.transportLabel
 import dev.localaudio.player.audio.focusLabel
 import dev.localaudio.player.audio.processingLabel
 import dev.localaudio.player.audio.driverVerified
 import dev.localaudio.player.audio.UsbDirectStore
 import dev.localaudio.player.data.LibraryRepository
 import dev.localaudio.player.data.EnrichmentStore
-import dev.localaudio.player.data.LocalTagReader
 import dev.localaudio.player.data.TrackEntity
 import dev.localaudio.player.data.TrackEnrichment
 import dev.localaudio.player.data.looksLikeDsd
@@ -172,7 +179,9 @@ import java.util.Locale
 private val LocalCovered = androidx.compose.runtime.staticCompositionLocalOf { false }
 
 private enum class MainTab(val label: String) {
-    LIBRARY("曲库"), PLAYER("播放"), OUTPUT("输出"), DIAG("诊断")
+    LIBRARY("曲库"), LISTS("歌单"), PLAYER("播放"), MIX("调音台"),
+    FOLDERS("文件夹"), ARTISTS("歌手"), ALBUMS("专辑"), QUEUE("队列"),
+    OUTPUT("输出"), DIAG("诊断"), SETTINGS("设置")
 }
 
 /* v1.5 详情路由：专辑 / 歌手二级页留在 Scaffold 内，返回时保留曲库滚动位置与迷你条。 */
@@ -192,7 +201,14 @@ private fun initSystemTheme(look: Look, systemDark: Boolean) {
 
 private const val UI_PREFS = "ui_prefs"
 private const val KEY_BOTTOM_TABS = "bottom_tabs"
-private val DEFAULT_BOTTOM_TABS = listOf(MainTab.LIBRARY, MainTab.PLAYER)
+private val DEFAULT_BOTTOM_TABS = listOf(MainTab.LIBRARY, MainTab.LISTS, MainTab.PLAYER, MainTab.MIX)
+private val shortcuts: Map<MainTab, LibraryTab> = mapOf(
+    MainTab.LIBRARY to LibraryTab.SONGS,
+    MainTab.FOLDERS to LibraryTab.FOLDERS,
+    MainTab.ARTISTS to LibraryTab.ARTISTS,
+    MainTab.ALBUMS to LibraryTab.ALBUMS,
+    MainTab.LISTS to LibraryTab.PLAYLISTS,
+)
 
 private fun loadBottomTabs(context: Context): List<MainTab> {
     val raw = context.getSharedPreferences(UI_PREFS, Context.MODE_PRIVATE)
@@ -200,12 +216,13 @@ private fun loadBottomTabs(context: Context): List<MainTab> {
     val saved = raw?.split(',')?.mapNotNull { name ->
         MainTab.entries.firstOrNull { it.name == name }
     }?.distinct().orEmpty()
-    return saved.ifEmpty { DEFAULT_BOTTOM_TABS }
+    if(saved.isEmpty()) return DEFAULT_BOTTOM_TABS
+    return if (saved.size < 2) DEFAULT_BOTTOM_TABS else saved.take(5)
 }
 
 private fun saveBottomTabs(context: Context, tabs: List<MainTab>) {
     context.getSharedPreferences(UI_PREFS, Context.MODE_PRIVATE)
-        .edit().putString(KEY_BOTTOM_TABS, tabs.joinToString(",") { it.name }).apply()
+        .edit().putString(KEY_BOTTOM_TABS, tabs.joinToString(",") { it.name }).commit()
 }
 
 @Composable
@@ -226,6 +243,13 @@ private fun iconForTab(tab: MainTab): ImageVector = when (tab) {
     MainTab.PLAYER -> Icons.Rounded.Headphones
     MainTab.OUTPUT -> Icons.Rounded.Usb
     MainTab.DIAG -> Icons.Rounded.Verified
+    MainTab.MIX -> Icons.Rounded.Tune
+    MainTab.LISTS -> Icons.Rounded.PlaylistPlay
+    MainTab.FOLDERS -> Icons.Rounded.Folder
+    MainTab.ARTISTS -> Icons.Rounded.Person
+    MainTab.ALBUMS -> Icons.Rounded.Album
+    MainTab.QUEUE -> Icons.Rounded.QueueMusic
+    MainTab.SETTINGS -> Icons.Rounded.Settings
 }
 
 private fun tabDescription(tab: MainTab): String = when (tab) {
@@ -233,6 +257,13 @@ private fun tabDescription(tab: MainTab): String = when (tab) {
     MainTab.PLAYER -> "播放控制、歌词与进度"
     MainTab.OUTPUT -> "输出方式、USB DAC 与设备"
     MainTab.DIAG -> "AAudio 探测、直连证据与完整报告"
+    MainTab.MIX -> "均衡器与耳机预设"
+    MainTab.LISTS -> "收藏和自建歌单"
+    MainTab.FOLDERS -> "音乐文件夹"
+    MainTab.ARTISTS -> "歌手索引"
+    MainTab.ALBUMS -> "专辑网格"
+    MainTab.QUEUE -> "当前播放顺序"
+    MainTab.SETTINGS -> "全部设置"
 }
 
 data class PlayerSnapshot(
@@ -261,9 +292,12 @@ internal fun formatLabel(mime: String): String = when (mime.lowercase(Locale.US)
     "audio/x-wav", "audio/wav", "audio/wave" -> "WAV"
     "audio/mp4", "audio/m4a", "audio/x-m4a" -> "M4A"
     "audio/aac" -> "AAC"
-    "audio/ogg", "audio/opus" -> "OGG"
+    "audio/ogg" -> "OGG"
+    "audio/opus" -> "Opus"
     "audio/alac" -> "ALAC"
-    "audio/x-ape" -> "APE"
+    "audio/x-ape", "audio/ape" -> "APE"
+    "audio/x-aiff", "audio/aiff", "audio/aifc" -> "AIFF"
+    "audio/x-wavpack", "audio/wavpack", "audio/wv" -> "WavPack"
     "audio/x-dsd-iso", "audio/x-dsf", "audio/dsf", "audio/x-dff", "audio/dff", "audio/dsd" -> "DSD"
     "" -> "—"
     else -> mime.substringAfter('/').uppercase(Locale.US).take(6)
@@ -297,7 +331,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
         var look by remember { mutableStateOf(Look.load(context)) }
         var showAuto by remember { mutableStateOf(false) }
         var showTools by rememberSaveable { mutableStateOf(false) }
-        var legacyAppearance by rememberSaveable { mutableStateOf(false) }
+        var appearanceOpen by rememberSaveable { mutableStateOf(false) }
         var detail by rememberSaveable { mutableStateOf<String?>(null) }
         val systemDark = isSystemInDarkTheme()
         val scope = rememberCoroutineScope()
@@ -307,13 +341,17 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
             bottomTabs.mapNotNull { name -> MainTab.entries.firstOrNull { it.name == name } }
                 .ifEmpty { initialTabs }
         }
+        val home = tabs.firstNotNullOfOrNull { shortcuts[it] } ?: LibraryTab.SONGS
+        var request by remember { mutableStateOf<Pair<LibraryTab,String>?>(null) }
+        var libraryPage by rememberSaveable { mutableStateOf(home.id) }
         var showBottomNav by rememberSaveable { mutableStateOf(false) }
         var tabName by rememberSaveable {
-            mutableStateOf((if (MainTab.LIBRARY in tabs) MainTab.LIBRARY else tabs.first()).name)
+            mutableStateOf(MainTab.LIBRARY.name)
         }
         val tab = MainTab.entries.firstOrNull { it.name == tabName } ?: MainTab.LIBRARY
         fun selectTab(next: MainTab) { tabName = next.name }
         val tracks by repository.tracks.collectAsStateWithLifecycle(initialValue = emptyList())
+        LaunchedEffect(repository) { repository.refreshLegacySacd() }
         LaunchedEffect(tracks) { dev.localaudio.player.data.AutoMatch.restore(context, tracks) }
         val outputState by OutputStateStore.state.collectAsStateWithLifecycle()
         val usbState by UsbDirectStore.state.collectAsStateWithLifecycle()
@@ -322,6 +360,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
             initialValue = emptyMap<Long, TrackEnrichment>()
         )
         val enrichments = remember(tracks, corrections) {
+            if (corrections.isEmpty()) return@remember corrections
             val byId = tracks.associateBy { it.id }
             corrections.mapValues { (id, info) ->
                 val local = byId[id]
@@ -333,6 +372,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
         }
         val transport = rememberTransport(controller, usbState, enrichments, tracks)
         val resolvedData = remember(tracks, enrichments) {
+            if (enrichments.isEmpty()) return@remember tracks
             tracks.map { t ->
                 val e = enrichments[t.id]
                 if (e == null) t else t.copy(title = e.title.ifBlank { t.title }, artist = e.artist.ifBlank { t.artist },
@@ -420,6 +460,18 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
         var lyricsTrackId by rememberSaveable { mutableStateOf<Long?>(null) }
         var showEq by rememberSaveable { mutableStateOf(false) }
         var matching by remember { mutableStateOf<TrackEntity?>(null) }
+        var moreTrack by remember { mutableStateOf<TrackEntity?>(null) }
+        var addTrack by remember { mutableStateOf<Long?>(null) }
+        moreTrack?.let { track ->
+            androidx.compose.material3.AlertDialog(onDismissRequest={moreTrack=null},
+                title={Text(track.title)}, text={
+                    Column {
+                        TextButton({addTrack=track.id;moreTrack=null}) { Text("加入歌单") }
+                        TextButton({matching=track;moreTrack=null}) { Text("校正资料与在线匹配") }
+                    }
+                },confirmButton={TextButton({moreTrack=null}) { Text("关闭") }})
+        }
+        addTrack?.let { PlaylistDestination(listOf(it)) { addTrack=null } }
         val enrichTrack: (TrackEntity) -> Unit = { matching = it }
         if (showAuto) AutoMatchDialog(tracks, { matching=it }, {showAuto=false})
         matching?.let { selected -> MetadataDialog(tracks.firstOrNull { it.id == selected.id } ?: selected) { matching = null } }
@@ -430,7 +482,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
             }
         }
         BackHandler(enabled = tab != MainTab.LIBRARY) {
-            selectTab(if (MainTab.LIBRARY in tabs) MainTab.LIBRARY else tabs.first())
+            selectTab(MainTab.LIBRARY)
         }
 
         Box(
@@ -492,7 +544,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
                     snackbarHost = { SnackbarHost(snackbar) },
                     topBar = {
-                        if (tab != MainTab.PLAYER && detail == null) {
+                        if (tab != MainTab.PLAYER && tab != MainTab.LIBRARY && detail == null) {
                             AppTopBar(
                                 accent = accent,
                                 usbActive = uacActive,
@@ -553,7 +605,24 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                 }
                             }
                             if (tab != MainTab.PLAYER && detail == null) {
-                                AppBottomBar(tab, tabs) { selectTab(it) }
+                                val selected = if(tab==MainTab.LIBRARY)
+                                    tabs.firstOrNull { shortcuts[it]?.id==libraryPage } ?: MainTab.LIBRARY else tab
+                                AppBottomBar(selected, tabs, {showBottomNav=true}) { item ->
+                                    when(item) {
+                                        MainTab.MIX -> showEq=true
+                                        MainTab.QUEUE -> transport.show()
+                                        MainTab.SETTINGS -> settingsOpen=true
+                                        MainTab.LIBRARY -> {
+                                            if (tab == MainTab.LIBRARY) request = LibraryTab.SONGS to ""
+                                            else selectTab(MainTab.LIBRARY)
+                                        }
+                                        MainTab.OUTPUT, MainTab.DIAG, MainTab.PLAYER -> selectTab(item)
+                                        else -> {
+                                            request = shortcuts.getValue(item) to ""
+                                            selectTab(MainTab.LIBRARY)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -583,7 +652,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                     val chosen = list.getOrNull(idx)
                                     if (chosen != null && chosen.looksLikeDsd() && !UsbDirectStore.snapshot().enabled) {
                                         scope.launch {
-                                            snackbar.showSnackbar("DSD 需通过 USB DAC 直连（DoP）播放，请先在「输出」页启用 USB DAC 直连")
+                                            snackbar.showSnackbar("DSD 需通过 USB DAC 直连（Native/DoP）播放，请先在「输出」页启用 USB DAC 直连")
                                         }
                                     } else if (UsbDirectStore.snapshot().enabled) {
                                         controller?.pause()
@@ -627,7 +696,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                         onPlay = playList,
                                         onShuffle = shuffleList,
                                         onOpenArtist = { artist -> detail = "artist:$artist" },
-                                        onTrackMore = { track -> matching = track },
+                                        onTrackMore = { track -> moreTrack = track },
                                         albumAction = { verified.action() }
                                     )
                                 } else {
@@ -650,7 +719,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                             onOpenAlbum = { albumKey ->
                                                 detail = "album:" + albumKey.encode()
                                             },
-                                            onTrackMore = { track -> matching = track }
+                                            onTrackMore = { track -> moreTrack = track }
                                         )
                                     } else {
                                         LaunchedEffect(route) { detail = null }
@@ -659,8 +728,10 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                             } else
                             when (current) {
                                 MainTab.LIBRARY -> libraryState.SaveableStateProvider("library") { LibraryScreen(
-                                    tracks = tracks,
+                                    initialPage = libraryPage, tracks = resolvedData, albumIndex = resolvedAlbumIndex,
                                     enrichments = enrichments,
+                                    onSettings={settingsOpen=true},
+                                    request=request, consumeRequest={request=null}, onPage={libraryPage=it.id},
                                     onMatch = enrichTrack,
                                     onOnline = { showAuto=true },
                                     onNext = { song ->
@@ -718,7 +789,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                         val chosen = list[index]
                                         if (chosen.looksLikeDsd() && !UsbDirectStore.snapshot().enabled) {
                                             scope.launch {
-                                                snackbar.showSnackbar("DSD 需通过 USB DAC 直连（DoP）播放，请先在「输出」页启用 USB DAC 直连")
+                                                snackbar.showSnackbar("DSD 需通过 USB DAC 直连（Native/DoP）播放，请先在「输出」页启用 USB DAC 直连")
                                             }
                                         } else if (UsbDirectStore.snapshot().enabled) {
                                             controller?.pause()
@@ -778,6 +849,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                     context = context,
                                     outputState = outputState
                                 )
+                                else -> Unit // Bottom-bar shortcuts open a library page or overlay.
                             }
                         }
                     }
@@ -809,7 +881,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                             scope.launch { transport.show() }
                         },
                         onOpenTools = { settingsOpen = false; showTools = true },
-                        onOpenAppearance = { settingsOpen = false; legacyAppearance = true },
+                        onOpenAppearance = { settingsOpen = false; appearanceOpen = true },
                         onOpenBottomNav = { settingsOpen = false; showBottomNav = true },
                         onSleep = { settingsOpen = false; sleepMenu = true },
                         onEq = { settingsOpen = false; showEq = true },
@@ -822,24 +894,34 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                 }
             }
             if (showTools) {
-                FullScreenOverlay(onDismiss = { showTools = false }) {
+                var writing by remember { mutableStateOf(false) }
+                FullScreenOverlay(onDismiss = {
+                    if (writing) notifyPlaylist(context, "正在写入，请完成后再离开")
+                    else showTools = false
+                }) {
                     V15ToolsScreen(
+                        onWriting = { writing = it },
                         tracks = tracks,
                         enrichments = corrections,
                         onBack = { showTools = false; playbackMemo = null },
                         onScan = { showTools = false; importing = true },
-                        onOpenPlaylist = { _ ->
+                        onOpenPlaylist = { name ->
+                            request=LibraryTab.PLAYLISTS to name
                             showTools = false
                             selectTab(MainTab.LIBRARY)
                         }
                     )
                 }
             }
-            if (legacyAppearance) AppearanceDialog(
-                sleep = {legacyAppearance=false;sleepMenu=true}, eq={legacyAppearance=false;showEq=true},
-                output={legacyAppearance=false;selectTab(MainTab.OUTPUT)}, imports={legacyAppearance=false;importing=true},
-                auto = {legacyAppearance=false;showAuto=true},original=look,apply= {applyLook(it);legacyAppearance=false},
-                nav={legacyAppearance=false;showBottomNav=true},diagnostics={legacyAppearance=false;selectTab(MainTab.DIAG)},close={legacyAppearance=false})
+            if (appearanceOpen) {
+                FullScreenOverlay(onDismiss = { appearanceOpen = false }) {
+                    AppearanceScreen(
+                        original = look,
+                        apply = { applyLook(it); appearanceOpen = false },
+                        close = { appearanceOpen = false }
+                    )
+                }
+            }
             if (showEq) {
                 EqScreen(onDismiss = { showEq = false })
             }
@@ -881,7 +963,9 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                         if (next.isNotEmpty()) {
                             bottomTabs = next.map { it.name }
                             saveBottomTabs(context, next)
-                            if (tab !in next) selectTab(next.first())
+                            if (tab == MainTab.LIBRARY && next.none { shortcuts[it]?.id == libraryPage }) {
+                                next.firstNotNullOfOrNull { shortcuts[it] }?.let { request = it to "" }
+                            } else if (tab !in next && tab != MainTab.LIBRARY) selectTab(MainTab.LIBRARY)
                         }
                     },
                     onDismiss = { showBottomNav = false }
@@ -1155,6 +1239,7 @@ private fun NowPlayingBar(
 private fun AppBottomBar(
     selected: MainTab,
     tabs: List<MainTab>,
+    edit: ()->Unit,
     onSelect: (MainTab) -> Unit
 ) {
     Column(
@@ -1177,7 +1262,7 @@ private fun AppBottomBar(
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 64.dp)
-                        .clickable { onSelect(tab) },
+                        .combinedClickable(onClick={onSelect(tab)}, onLongClick=edit, onLongClickLabel="自定义底栏"),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
@@ -1197,82 +1282,13 @@ private fun AppBottomBar(
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = tab.label,
+                        text = tab.label, maxLines=1, overflow=TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.labelSmall,
                         color = tint,
                         fontWeight = if (selectedTab) FontWeight.SemiBold else FontWeight.Normal
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-internal fun TrackRow(
-    track: TrackEntity,
-    enrichment: TrackEnrichment?,
-    isCurrent: Boolean,
-    isPlaying: Boolean,
-    more: () -> Unit,
-    onClick: () -> Unit
-) {
-    val prefix = when {
-        track.mimeType == "audio/x-dsd-iso" -> ""
-        track.discNumber>0 && track.trackNumber>0 -> "${track.discNumber}.${track.trackNumber}  "
-        track.trackNumber>0 -> "${track.trackNumber}  "
-        else -> ""
-    }
-    val title = prefix + cleanText(enrichment?.title ?: track.title, LocalTagReader.cleanFilename(track.displayName))
-    val artist = cleanText(dev.localaudio.player.data.MatchRules.artistLabel(enrichment?.artist ?: track.artist,
-        enrichment?.albumArtist.orEmpty().ifBlank { track.albumArtist }), "未知艺术家")
-    val album = cleanText(enrichment?.album ?: track.album, "")
-    val coverFile = enrichment?.coverFile?.takeIf { it.isNotBlank() }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 2.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (isCurrent) Amber.copy(alpha = 0.08f) else Color.Transparent)
-            .clickable { onClick() }
-            .padding(horizontal = 8.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        TrackArtwork(
-            trackId = track.id,
-            uri = LibraryRepository.trackUri(track.id),
-            size = 52.dp,
-            corner = 11.dp,
-            coverFile = coverFile
-        )
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                color = if (isCurrent) Amber else TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.height(3.dp))
-            Text(
-                text = buildString {
-                    append(artist)
-                    if (album.isNotBlank()) {
-                        append(" · ")
-                        append(album)
-                    }
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Spacer(Modifier.width(8.dp))
-        if (isCurrent && isPlaying) PlayingBars(color = Amber)
-        IconButton(onClick = more) {
-            Icon(Icons.Rounded.MoreVert, "曲目详情与歌单", tint = TextSecondary)
         }
     }
 }
@@ -1428,6 +1444,7 @@ private fun PlayerScreen(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            AddPlayingSong(snapshot.mediaId.toLongOrNull())
             IconButton(onClick = onOpenEq, modifier = Modifier.size(48.dp)) {
                 Icon(
                     imageVector = Icons.Rounded.Tune,
@@ -1670,13 +1687,9 @@ private fun UsbDirectPlayerScreen(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            AddPlayingSong(state.trackId)
             IconButton(onClick = onOpenEq, modifier = Modifier.size(48.dp)) {
-                Icon(
-                    imageVector = Icons.Rounded.Tune,
-                    contentDescription = "调音台 / 耳机库",
-                    tint = Amber,
-                    modifier = Modifier.size(21.dp)
-                )
+                Icon(Icons.Rounded.Tune, "调音台 / 耳机库", tint=Amber)
             }
             Row(
                 modifier = Modifier
@@ -1730,8 +1743,9 @@ private fun UsbDirectPlayerScreen(
                 !state.active -> "等待播放"
                 state.focusRequest != 0L -> "等待焦点"
                 !state.streamReady -> if (state.paused) "已暂停" else "正在协商"
-                state.dsd && bpVerified -> "DSD DoP · Verified"
-                state.dsd -> "DSD DoP"
+                state.paused -> "已暂停 · 末次协商"
+                state.dsd && bpVerified -> "DSD ${state.dsdTransport.ifBlank { "DoP" }} · Verified"
+                state.dsd -> "DSD ${state.dsdTransport.ifBlank { "DoP" }}"
                 state.trackId < 0 -> bpText
                 state.dsp -> "DSP · 非源码位精确"
                 state.lossless && bpVerified -> "位深保持 · 驱动已验证"
@@ -1739,7 +1753,7 @@ private fun UsbDirectPlayerScreen(
                 else -> "PCM 转换 · $bpText"
             }
             InfoPill(
-                state.wireInfo.substringAfter("wire=", "").substringBefore(" ").replace("/2ch/", " · ").let { if (it.isEmpty()) statusText else "$it · $statusText" },
+                state.transportLabel.let { if (it.isEmpty()) statusText else "$it · $statusText" },
                 when {
                     bpVerified && (state.lossless || state.dsd) -> Teal
                     state.dsp -> Amber
@@ -1767,7 +1781,7 @@ private fun UsbDirectPlayerScreen(
         Spacer(Modifier.height(8.dp))
         Box(Modifier.fillMaxWidth().height(96.dp), contentAlignment = Alignment.Center) {
             if (state.dsd) {
-                Text("DSD · DoP 原样直通  /  DSP 自动旁路", color = Teal,
+                Text("DSD · ${state.dsdTransport.ifBlank { "DoP" }} 原样直通  /  DSP 自动旁路", color = Teal,
                     style = MaterialTheme.typography.labelMedium)
             } else {
                 SpectrumPanel(active = isPlaying, dsp = state.dsp, modifier = Modifier.fillMaxWidth())
@@ -1885,6 +1899,11 @@ private fun UsbDirectPlayerScreen(
                     if (state.dsp) EvidenceLine("峰", "处理后超限样本 ${state.clipped}",
                         if (state.clipped == 0L) Teal else Amber)
                     EvidenceLine("DAC", state.dacName.ifBlank { "—" }, TextSecondary)
+                    if (state.streamReady) {
+                        state.decoded?.let { EvidenceLine("解码", it.label, TextSecondary) }
+                        EvidenceLine("开流增益", state.hardwareDbAtOpen?.let { "%.2f dB · 硬件回读".format(it) }
+                            ?: "无硬件音量回读", TextSecondary)
+                    }
                     if (state.sourceInfo.isNotBlank()) {
                         EvidenceLine("源", state.sourceInfo, TextSecondary)
                     }
@@ -1897,6 +1916,9 @@ private fun UsbDirectPlayerScreen(
                     } else {
                         EvidenceLine("反馈", (if (state.paused || !state.active) "末次采样 · " else "") + health.clockDetails,
                             if (health.lockConfirmed) Teal else Amber)
+                        EvidenceLine("驱动记录", health.streamEvidence, TextSecondary)
+                        EvidenceLine("读取与解码", "最长 ${health.maxReadMs} ms · ≥20 ms 共 ${health.slowReads} 次", TextSecondary)
+                        if (health.lastEvent.isNotBlank()) EvidenceLine("最近异常", health.lastEvent, Amber)
                         EvidenceLine("报告", "收到 ${health.reports} · 拒绝 ${health.rejected} · 空包 ${health.empty}", TextSecondary)
                         EvidenceLine("异常", "超时 ${health.timeouts} · 错误 ${health.errors}", TextSecondary)
                         EvidenceLine("传输", "缓冲 ${health.bufferMs} ms · 欠载 ${health.underruns} · 丢帧 ${health.lostFrames}",
@@ -1909,7 +1931,8 @@ private fun UsbDirectPlayerScreen(
                     EvidenceLine(
                         "位",
                         when {
-                            state.dsd -> "DSD 原始比特 · DoP 封装无损直通（EQ/DSP 自动旁路）"
+                            !state.streamReady -> "暂无活动传输"
+                            state.dsd -> "DSD 原始比特 · ${state.dsdTransport.ifBlank { "DoP" }} 封装 · EQ/DSP 旁路"
                             state.dsp -> "应用内 PEQ · ${state.dspLabel}（非源码位精确）"
                             state.lossless -> if (bpVerified) "位深保持 · 驱动已验证" else "位深保持 · 驱动未验证"
                             state.sourceInfo.isBlank() -> "等待协商"
@@ -1921,7 +1944,7 @@ private fun UsbDirectPlayerScreen(
                         EvidenceLine(
                             "CRC",
                             when {
-                                state.dsd -> "写入 DoP 的 DSD 数据 CRC32=${state.pcmCrc32}（非环回）"
+                                state.dsd -> "写入 ${state.dsdTransport.ifBlank { "DoP" }} 的 DSD 数据 CRC32=${state.pcmCrc32}（非环回）"
                                 state.dsp -> "写入 DAC 的 DSP PCM CRC32=${state.pcmCrc32}（非环回）"
                                 else -> "写入 usbdac 队列的 PCM CRC32=${state.pcmCrc32}（非环回）"
                             },
@@ -1930,7 +1953,7 @@ private fun UsbDirectPlayerScreen(
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "无损/DSD 与 CRC 为写入 usbdac 的数据流本地校验（跳转后从跳转点重新累计）；DSD 以 DoP 封装直通（不转 PCM）；DSP 开启时 PCM 经应用内 PEQ 处理（不再源码位精确，DSD 自动旁路）；流状态由 usbdac 驱动回读；未做外部环回前不宣称整机 bit-perfect。",
+                        "无损/DSD 与 CRC 为写入 usbdac 的数据流本地校验（跳转后从跳转点重新累计）；DSD 以 Native DSD 或 DoP 直通（不转 PCM）；DSP 开启时 PCM 经应用内 PEQ 处理（不再源码位精确，DSD 自动旁路）；流状态由 usbdac 驱动回读；未做外部环回前不宣称整机 bit-perfect。",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextTertiary
                     )
@@ -2051,119 +2074,44 @@ private fun BottomBarSettingsDialog(
     onChange: (List<MainTab>) -> Unit,
     onDismiss: () -> Unit
 ) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = Surface1,
-            border = BorderStroke(1.dp, Stroke),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .heightIn(max = 640.dp)
-        ) {
-            Column(modifier = Modifier.padding(18.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(Amber.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Settings,
-                            contentDescription = null,
-                            tint = Amber,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            "底部导航",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = TextPrimary,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            "选择要放在底部栏的页面",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary
-                        )
-                    }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = TextSecondary)
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                MainTab.entries.forEach { item ->
-                    val checked = item in enabled
-                    val remaining = enabled.filter { it != item }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (checked) Amber.copy(alpha = 0.10f) else Surface2.copy(alpha = 0.5f))
-                            .border(
-                                1.dp,
-                                if (checked) Amber.copy(alpha = 0.30f) else Stroke,
-                                RoundedCornerShape(14.dp)
-                            )
-                            .clickable {
-                                if (checked) {
-                                    if (remaining.isNotEmpty()) onChange(remaining)
-                                } else {
-                                    onChange((enabled + item).sortedBy { it.ordinal })
+    val draft=remember(enabled) { androidx.compose.runtime.mutableStateListOf<MainTab>().apply { addAll(enabled) } }
+    androidx.compose.material3.AlertDialog(onDismissRequest=onDismiss,title={Text("自定义底栏 · ${draft.size}/5")},
+        text={
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("选择 2–5 项，拖动调整顺序。可用文件夹等入口替代曲库。",style=MaterialTheme.typography.bodySmall)
+                draft.toList().forEach { item ->
+                    androidx.compose.runtime.key(item) {
+                        Row(Modifier.height(56.dp),verticalAlignment=Alignment.CenterVertically) {
+                            OrderHandle(item.label, item != draft.first(), item != draft.last()) { dir ->
+                                val i=draft.indexOf(item)
+                                if(i<0 || i+dir !in draft.indices) false else {
+                                    draft.add(i+dir,draft.removeAt(i));true
                                 }
                             }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = iconForTab(item),
-                            contentDescription = null,
-                            tint = if (checked) Amber else TextTertiary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(item.label, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                            Text(
-                                tabDescription(item),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary
-                            )
-                        }
-                        if (checked) {
-                            Icon(
-                                imageVector = Icons.Rounded.CheckCircle,
-                                contentDescription = "已显示",
-                                tint = Amber,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .clip(CircleShape)
-                                    .border(1.5.dp, TextTertiary, CircleShape)
-                            )
+                            Text(item.label,Modifier.weight(1f))
+                            IconButton({draft.remove(item)}) {
+                                Icon(Icons.Rounded.Close,"移除${item.label}")
+                            }
                         }
                     }
                 }
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "至少保留一个页面；「诊断」默认隐藏，可随时在这里开启。",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextTertiary
-                )
+                HorizontalDivider()
+                MainTab.entries.filterNot { it in draft }.forEach { item ->
+                    Row(Modifier.fillMaxWidth().clickable(enabled=draft.size<5) { draft.add(item) }
+                        .heightIn(min=56.dp), verticalAlignment=Alignment.CenterVertically) {
+                        Icon(iconForTab(item),null,tint=TextSecondary)
+                        Column(Modifier.weight(1f).padding(horizontal=12.dp)) {
+                            Text(item.label)
+                            Text(tabDescription(item),style=MaterialTheme.typography.bodySmall,color=TextSecondary)
+                        }
+                        Text("＋",color=if(draft.size<5) Amber else TextSecondary)
+                    }
+                }
+                HorizontalDivider()
+                TextButton({ onChange(DEFAULT_BOTTOM_TABS.toList()); onDismiss() }) { Text("恢复默认") }
             }
-        }
-    }
+        },confirmButton={TextButton({onChange(draft.toList());onDismiss()},enabled=draft.size in 2..5){Text("保存")}},
+        dismissButton={TextButton(onDismiss){Text("取消")}})
 }
 
 private fun playFrom(tracks: List<TrackEntity>, index: Int, controller: MediaController?) {

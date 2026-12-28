@@ -545,7 +545,7 @@ private fun sourceCases() {
         "fun readAll(prefs: SharedPreferences): LinkedHashMap<String, List<Long>>",
         "fun write(prefs: SharedPreferences, name: String, ids: List<Long>): Boolean",
         "fun rename(prefs: SharedPreferences, old: String, new: String): Boolean",
-        "fun remove(prefs: SharedPreferences, name: String): Boolean",
+        "fun remove(prefs: SharedPreferences, name: String, expected: List<Long>? = null): Boolean",
         "fun saveFromQueue(prefs: SharedPreferences, name: String, ids: List<Long>): Int",
         "fun importPlanToPlaylist(",
         "ImportMode.MERGE",
@@ -603,6 +603,13 @@ private fun sourceCases() {
 fun main() {
     codecCases()
     matcherCases()
+    val uri = "content://media/external/audio/media/812"
+    val library = listOf(TrackRef(812, uri, "a.wav", "Test", "Artist", "", 90000))
+    fun checkImport(entry: M3uEntry) = M3uMatcher.portable(M3uMatcher.plan(listOf(entry),library)).matchedIds
+    check(checkImport(M3uEntry(uri)).isEmpty())
+    check(checkImport(M3uEntry(uri,"Other","Artist",90)).isEmpty())
+    check(checkImport(M3uEntry(uri,"Test","Artist",10)).isEmpty())
+    check(checkImport(M3uEntry(uri,"Test","Artist",90))==listOf(812L))
     nameCases()
     sourceCases()
     if (failures.isNotEmpty()) {

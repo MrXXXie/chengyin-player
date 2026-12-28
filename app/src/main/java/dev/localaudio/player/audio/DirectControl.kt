@@ -17,6 +17,35 @@ internal class DirectControl {
         fun volumeLimit(currentDb: Double): Double? =
             if (currentDb.isFinite() && currentDb > -8.0) -8.0 else null
 
+        /** Called on the USB worker, before either PCM or DoP can start.
+         * setDb only enqueues a request. A request alone cannot confirm the cap.
+         */
+        fun confirmVolume(
+            readDb: () -> Double, setDb: (Double) -> Unit, cancelled: () -> Boolean,
+            waitForWrite: () -> Unit = { Thread.sleep(20) }
+        ): Boolean {
+            if (cancelled()) return false
+            val initial = readDb()
+            check(initial.isFinite()) { "无法读取 DAC 硬件音量，已停止开流" }
+            val cap = volumeLimit(initial) ?: return !cancelled()
+            if (cancelled()) return false
+            setDb(cap)
+            repeat(25) {
+                if (cancelled()) return false
+                waitForWrite()
+                if (cancelled()) return false
+                val measured = readDb()
+                if (measured.isFinite() && measured <= cap) return !cancelled()
+            }
+            error("DAC 硬件音量未确认降至 -8 dB 或更低，已停止开流")
+        }
+
+        fun validateDecoder(rate: Int, channels: Int, actualRate: Int, actualChannels: Int) {
+            check(rate > 0 && channels > 0 && rate == actualRate && channels == actualChannels) {
+                "解码输出 ${actualRate}Hz/${actualChannels}ch 与协商 ${rate}Hz/${channels}ch 不符，已停止写入"
+            }
+        }
+
         fun detached(selected: String, removed: String) = selected.isNotBlank() && selected == removed
 
         fun resumePosition(previous: Long, next: Long, position: Long, duration: Long): Long =

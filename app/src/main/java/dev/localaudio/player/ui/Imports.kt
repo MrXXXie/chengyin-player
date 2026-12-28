@@ -74,6 +74,9 @@ internal fun ImportDialog(repository: LibraryRepository, dismiss: () -> Unit) {
         }
         job?.start()
     }
+    val imagePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        message = if (granted) "已授权，开始扫描后将自动查找同目录封面" else "仍可添加专辑目录读取封面"
+    }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         if (it) scan() else { media = false; message = "未授权全库，可单独选择文件夹或文件" }
     }
@@ -96,18 +99,31 @@ internal fun ImportDialog(repository: LibraryRepository, dismiss: () -> Unit) {
                         Text("包含子目录",color=TextPrimary)
                         TextButton({omit.launch(null)},enabled=idle) { Text("排除目录") }
                     }
+                    Text("扫描时自动补齐同目录封面，保留内嵌图和已选封面。", style=MaterialTheme.typography.bodySmall)
+                    if (media && context.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) != PackageManager.PERMISSION_GRANTED) {
+                        TextButton({ imagePermission.launch(Manifest.permission.READ_MEDIA_IMAGES) }, enabled=idle) {
+                            Text("允许读取媒体库图片（可选）")
+                        }
+                    }
                     for (u in roots + exclude) {
                         val uri = Uri.parse(u)
                         val label = if (DocumentsContract.isTreeUri(uri)) DocumentsContract.getTreeDocumentId(uri)
                             else DocumentsContract.getDocumentId(uri)
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text((if (u in exclude) "排除 · " else "") + label, Modifier.weight(1f),color=TextSecondary)
-                            TextButton({ roots=roots-u; exclude=exclude-u; save() },enabled=idle) { Text("移除") }
+                            TextButton({
+                                runCatching {
+                                    context.contentResolver.releasePersistableUriPermission(
+                                        Uri.parse(u), Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                    )
+                                }
+                                roots=roots-u; exclude=exclude-u; save()
+                            },enabled=idle) { Text("移除") }
                         }
                     }
                     SizeField("最小 · 空为不限",min,lo,idle,{min=it},{lo=it})
                     SizeField("最大 · 空为不限",max,hi,idle,{max=it},{hi=it})
-                    Text("按实际字节，含边界。重新扫描会更新曲库索引，保留歌单和源文件。ISO 仅试验支持无保护、整帧双声道 DSD64。DST 不支持。识别不保证能解码。",
+                    Text("按实际字节，含边界。重新扫描会更新曲库索引，保留歌单和源文件。ISO 支持未加密、双声道无压缩 DSD64（自动读取 TOC 分轨与时长）；DST 压缩与纯多声道 ISO 会明确拒播。识别不保证能解码。",
                         color=TextTertiary,style=MaterialTheme.typography.bodySmall)
                 }
                 if (job != null) LinearProgressIndicator(Modifier.fillMaxWidth(),color=Amber)

@@ -155,6 +155,7 @@ private sealed interface M3uImportUi {
         val warnings: List<String>,
         val errors: List<String>,
         val parsedCount: Int,
+        val original: Map<String,List<Long>>,
     ) : M3uImportUi
 }
 
@@ -215,8 +216,15 @@ internal fun V15ToolsScreen(
     onBack: () -> Unit,
     onScan: () -> Unit,
     onOpenPlaylist: ((String) -> Unit)? = null,
+    onWriting: (Boolean) -> Unit,
 ) {
     var section by rememberSaveable { mutableStateOf(0) }
+    var writing by remember { mutableStateOf(false) }
+    val report: (Boolean) -> Unit = { writing = it; onWriting(it) }
+    val host = LocalContext.current
+    fun safeNavigate(action: () -> Unit) {
+        if (!writing) action() else notifyPlaylist(host, "正在写入，请完成后再离开")
+    }
     Surface(color = Obsidian, contentColor = TextPrimary, modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             Row(
@@ -226,7 +234,7 @@ internal fun V15ToolsScreen(
                     .padding(start = 4.dp, end = 16.dp, top = 6.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+                IconButton(onClick = { safeNavigate(onBack) }, modifier = Modifier.size(48.dp)) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = "返回",
@@ -264,7 +272,7 @@ internal fun V15ToolsScreen(
                     ToolsChoiceChip(
                         label = title,
                         selected = section == index,
-                        onClick = { section = index },
+                        onClick = { safeNavigate { section = index } },
                         modifier = Modifier.heightIn(min = 48.dp)
                     )
                 }
@@ -272,9 +280,9 @@ internal fun V15ToolsScreen(
             HorizontalDivider(color = Hairline)
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when (section) {
-                    0 -> PlaylistM3uSection(tracks, enrichments, onOpenPlaylist)
+                    0 -> PlaylistM3uSection(tracks, enrichments, { name -> safeNavigate { onOpenPlaylist?.invoke(name) } }, report)
                     1 -> LibraryCheckSection(tracks, enrichments, onScan)
-                    2 -> BackupRestoreSection(tracks, enrichments)
+                    2 -> BackupRestoreSection(report, tracks, enrichments)
                     else -> PlaybackMemorySection()
                 }
             }
@@ -291,6 +299,7 @@ private fun PlaylistM3uSection(
     tracks: List<TrackEntity>,
     enrichments: Map<Long, TrackEnrichment>,
     onOpenPlaylist: ((String) -> Unit)?,
+    report: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val prefs = remember(context) {
@@ -309,6 +318,7 @@ private fun PlaylistM3uSection(
     var importName by remember { mutableStateOf("") }
     var importMode by remember { mutableStateOf(ImportMode.MERGE) }
     var importBusy by remember { mutableStateOf(false) }
+    androidx.compose.runtime.SideEffect { report(importBusy || exportBusy) }
 
     fun say(text: String, tone: NoticeTone = NoticeTone.NEUTRAL) {
         message = text
@@ -390,7 +400,7 @@ private fun PlaylistM3uSection(
                         } else {
                             val text = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF")
                             val parsed = M3uCodec.parse(text)
-                            val displayName = displayNameOf(context, pickedUri)
+                            val displayName = runCatching { boundedRead { displayNameOf(context.applicationContext, pickedUri) } }.getOrNull()
                             if (parsed.entries.isEmpty()) {
                                 val fallback = if (text.isBlank()) {
                                     "文件内容为空，未找到可导入的曲目"
@@ -413,7 +423,13 @@ private fun PlaylistM3uSection(
                                         sizeBytes = t.sizeBytes
                                     )
                                 }
-                                val plan = M3uMatcher.plan(parsed.entries, refs)
+                                val baseFolder = runCatching {
+                                    if (pickedUri.authority == "com.android.externalstorage.documents") {
+                                        val doc = android.provider.DocumentsContract.getDocumentId(pickedUri)
+                                        doc.substringBeforeLast('/', "").takeIf { it.isNotBlank() }
+                                    } else null
+                                }.getOrNull()
+                                val plan = M3uMatcher.portable(M3uMatcher.plan(parsed.entries, refs, baseFolder))
                                 val fileBase = displayName?.let { name ->
                                     val dot = name.lastIndexOf('.')
                                     val stem = if (dot > 0) name.substring(0, dot) else name
@@ -427,6 +443,7 @@ private fun PlaylistM3uSection(
                                     plan = plan,
                                     warnings = parsed.warnings,
                                     errors = parsed.errors,
+                                    original = PlaylistStore.readAll(prefs),
                                     parsedCount = parsed.entries.size
                                 )
                             }
@@ -479,16 +496,17 @@ private fun PlaylistM3uSection(
             importBusy = true
             val outcome = runCatching {
                 withContext(Dispatchers.IO) {
-                    PlaylistStore.importPlanToPlaylist(prefs, normalized, plan.matchedIds, mode)
+                    PlaylistStore.importPlanToPlaylistDetailed(prefs, normalized, plan.matchedIds, mode, ui.original)
                 }
             }
             importBusy = false
             outcome.onSuccess { r ->
-                if (r.added == 0 && r.total == 0) {
-                    say("导入失败：歌单名称无效或保存失败，未写入任何歌单", NoticeTone.ERROR)
+                if (!r.ok) {
+                    say("导入未完成：歌单已变化、名称无效或保存失败，请重新预览", NoticeTone.ERROR)
                 } else {
+                    val result = r.result
                     say(
-                        "已导入「${r.name}」· ${r.added} 首，跳过重复 ${r.skipped} 首，未匹配 ${plan.unresolvedCount} 首",
+                        "已导入「${result.name}」· ${result.added} 首，跳过重复 ${result.skipped} 首，未匹配 ${plan.unresolvedCount} 首",
                         NoticeTone.SUCCESS
                     )
                     importUi = M3uImportUi.Idle
@@ -756,7 +774,7 @@ private fun PlaylistM3uSection(
                                 ToolsCaption("没有可预览的条目", TextTertiary)
                             }
                         }
-                        ToolsCaption("只导入已唯一匹配的 ${plan.matchedIds.size} 首；歧义与未匹配的条目不会写入歌单。")
+                        ToolsCaption("仅数字 ID 且缺少匹配标题的条目会跳过。只导入已唯一匹配的 ${plan.matchedIds.size} 首；歧义与未匹配的条目不会写入歌单。")
                         if (plan.matchedIds.isEmpty()) {
                             ToolsNotice("没有可导入的曲目：全部条目未匹配或存在歧义。", NoticeTone.ERROR)
                         }
@@ -1204,6 +1222,7 @@ private fun DuplicateGroupCard(
 
 @Composable
 private fun BackupRestoreSection(
+    report: (Boolean) -> Unit,
     tracks: List<TrackEntity>,
     enrichments: Map<Long, TrackEnrichment>,
 ) {
@@ -1221,6 +1240,7 @@ private fun BackupRestoreSection(
     var exportBusy by remember { mutableStateOf(false) }
     var importBusy by remember { mutableStateOf(false) }
     var restoreBusy by remember { mutableStateOf(false) }
+    androidx.compose.runtime.SideEffect { report(restoreBusy || exportBusy) }
     var pendingExportDoc by remember { mutableStateOf<BackupDocument?>(null) }
     var backupPreview by remember { mutableStateOf<BackupImportPreview?>(null) }
     var selectedMode by remember { mutableStateOf(RestoreMode.MERGE) }
@@ -1401,6 +1421,7 @@ private fun BackupRestoreSection(
                         RestoreOutcome(false, "恢复已中止：无法保存恢复前快照，请检查可用存储空间")
                     } else {
                         val appliedPlaylists = applyMergedPlaylists(prefs, localPlaylists, merged.playlists, mode)
+                        if (appliedPlaylists.failed > 0) return@withContext RestoreOutcome(false, "歌单有变更或无法保存，请重新预览；未写入校正")
                         val applyResult = runCatching { EnrichmentStore.applyBackup(merged.corrections, target.localCorrections) }
                         applyResult.fold(
                             onSuccess = { count ->
@@ -1450,6 +1471,7 @@ private fun BackupRestoreSection(
                             val appliedPlaylists = applyMergedPlaylists(
                                 prefs, localPlaylists, snapPlaylists, RestoreMode.REPLACE_PLAYLISTS
                             )
+                            if (appliedPlaylists.failed > 0) return@withContext RestoreOutcome(false, "撤销未完成，请先检查歌单")
                             val snapCorrections = snap.corrections.associate { it.trackId to it.toEnrichment() }
                             val applyResult = runCatching { EnrichmentStore.applyBackup(snapCorrections, enrichments) }
                             applyResult.fold(
@@ -1623,7 +1645,7 @@ private fun BackupRestoreSection(
                     when (snapshotNow) {
                         null -> ToolsLoadingRow("正在检查恢复前快照…")
                         false -> ToolsCaption("尚无恢复前快照（完成一次恢复后可用）", TextTertiary)
-                        true -> ToolsCaption("已找到恢复前快照：将把歌单（按“替换歌单”方式）与人工校正还原为上次恢复前的状态。")
+                        true -> ToolsCaption("已找到恢复前快照：将把歌单（按“替换歌单”方式）与人工校正还原为上次恢复前的状态；恢复后新建的非收藏歌单会被移除。")
                     }
                     if (restoreBusyNow) ToolsLoadingRow("正在写入，请稍候…")
                 }
@@ -1651,7 +1673,7 @@ private fun BackupRestoreSection(
         if (confirmUndo) {
             ToolsConfirmDialog(
                 title = "撤销上次恢复",
-                text = "将替换歌单并写回快照中的校正。同一首歌在快照之后的文字修改可能被覆盖，新增校正及本机封面保留。是否继续？",
+                text = "将替换歌单并写回快照中的校正。恢复后新建的非收藏歌单会被移除；同一首歌在快照之后的文字修改可能被覆盖，新增校正及本机封面保留。是否继续？",
                 confirmLabel = "撤销恢复",
                 danger = true,
                 onDismiss = { confirmUndo = false },
@@ -1705,28 +1727,29 @@ private fun applyMergedPlaylists(
             mergedByFold[fold] = existing.first to union.toList()
         }
     }
-    var written = 0
-    var failed = 0
-    var removed = 0
+    val updates = LinkedHashMap<String, List<Long>>()
+    val removals = ArrayList<String>()
     if (mode == RestoreMode.REPLACE_PLAYLISTS) {
         for ((fold, entry) in localByFold) {
             if (fold in mergedByFold) continue
             if (PlaylistNames.isFavorites(entry.key)) continue
-            if (PlaylistStore.remove(prefs, entry.key)) removed++
+            removals += entry.key
         }
         for ((_, pair) in mergedByFold) {
             val targetName = if (PlaylistNames.isFavorites(pair.first)) PlaylistNames.FAVORITES else pair.first
-            if (PlaylistStore.write(prefs, targetName, pair.second)) written++ else failed++
+            updates[targetName] = pair.second
         }
     } else {
         for ((fold, pair) in mergedByFold) {
             val old = localByFold[fold]?.value
             if (old == pair.second) continue
             val targetName = if (PlaylistNames.isFavorites(pair.first)) PlaylistNames.FAVORITES else pair.first
-            if (PlaylistStore.write(prefs, targetName, pair.second)) written++ else failed++
+            updates[targetName] = pair.second
         }
     }
-    return PlaylistApplyOutcome(written = written, failed = failed, removed = removed)
+    val result = PlaylistStore.applyChanges(prefs, updates, removals, expected=local)
+    if (!result.ok) return PlaylistApplyOutcome(written=0, failed=maxOf(1,result.failed), removed=0)
+    return PlaylistApplyOutcome(written = result.written, failed = result.failed, removed = result.removed)
 }
 
 private fun TrackEnrichment.toCorrectionBackup(): CorrectionBackup = CorrectionBackup(
@@ -1854,7 +1877,7 @@ private fun PlaybackMemorySection() {
                         }
                     }
                     ToolsNotice(
-                        "恢复后为暂停状态，不会自动出声；系统混音队列已恢复，USB 直连仅记录状态。",
+                        "恢复队列后保持暂停。USB 直连需确认设备并手动播放。",
                         NoticeTone.NEUTRAL
                     )
                     ToolsOutlinedButton(
@@ -2194,7 +2217,7 @@ private fun ToolsTextButton(
 // =================================================================================================
 
 /** 把歌单名清洗为 SAF 建议文件名：替换路径分隔符与控制符，去掉首尾点号，空名回退。 */
-private fun m3uFileName(playlistName: String): String {
+internal fun m3uFileName(playlistName: String): String {
     val cleaned = buildString(playlistName.length) {
         for (ch in playlistName) {
             when {
@@ -2211,7 +2234,24 @@ private fun backupFileName(now: Long = System.currentTimeMillis()): String =
     "chengyin-backup-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date(now)) + ".json"
 
 /** 读取 ContentResolver URI 的内容，最多 [maxBytes] 字节；超限抛 [LimitExceededException]。 */
-private fun readBytesLimited(context: Context, uri: Uri, maxBytes: Int): ByteArray? {
+private val providerReaders = java.util.concurrent.ThreadPoolExecutor(
+    0, 2, 15, java.util.concurrent.TimeUnit.SECONDS, java.util.concurrent.SynchronousQueue(),
+    java.util.concurrent.ThreadFactory { task -> Thread(task, "PlaylistDocument").apply { isDaemon=true } }
+)
+
+// A misbehaving document provider can ignore interruption. Bound both the wait and worker count.
+private fun <T> boundedRead(block: () -> T): T {
+    val task = providerReaders.submit(java.util.concurrent.Callable { block() })
+    return try { task.get(12, java.util.concurrent.TimeUnit.SECONDS) }
+    catch (e: java.util.concurrent.ExecutionException) { throw (e.cause ?: e) }
+    finally { task.cancel(true) }
+}
+
+private fun readBytesLimited(context: Context, uri: Uri, maxBytes: Int): ByteArray? = boundedRead {
+    readDocument(context.applicationContext, uri, maxBytes)
+}
+
+private fun readDocument(context: Context, uri: Uri, maxBytes: Int): ByteArray? {
     val input = context.contentResolver.openInputStream(uri) ?: return null
     input.use { stream ->
         val out = ByteArrayOutputStream()
@@ -2220,6 +2260,7 @@ private fun readBytesLimited(context: Context, uri: Uri, maxBytes: Int): ByteArr
         while (true) {
             val read = stream.read(buffer)
             if (read < 0) break
+            if (read == 0 || Thread.currentThread().isInterrupted) throw java.io.IOException("读取已停止")
             total += read
             if (total > maxBytes) throw LimitExceededException()
             out.write(buffer, 0, read)

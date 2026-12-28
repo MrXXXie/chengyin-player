@@ -2,6 +2,15 @@
 
 package dev.localaudio.player.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -52,6 +61,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,12 +75,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import dev.localaudio.player.audio.DspPreset
 import dev.localaudio.player.audio.DspStore
 import dev.localaudio.player.audio.EqBand
@@ -92,7 +101,7 @@ import kotlin.math.pow
 
 /**
  * 调音台：10 段图形 EQ + AutoEq 耳机库（736 款）+ 内置风格。
- * DSP 由应用内 PEQ 在 PCM 写入 USBDAC 之前完成；DSD DoP 自动旁路。
+ * DSP 由应用内 PEQ 在 PCM 写入 USBDAC 之前完成；DSD（Native/DoP）自动旁路。
  */
 @Composable
 fun EqScreen(onDismiss: () -> Unit) {
@@ -103,11 +112,50 @@ fun EqScreen(onDismiss: () -> Unit) {
     var tab by remember { mutableIntStateOf(0) }
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf("全部") }
+    val compactHeight = LocalConfiguration.current.screenHeightDp < 480
+    // 取消平台 Dialog 的上下滑入/滑出窗口动画，改为中心缩放 + 渐显渐隐。
+    val visibility = remember { MutableTransitionState(false).apply { targetState = true } }
+    var entered by remember { mutableStateOf(false) }
+    fun requestClose() {
+        if (visibility.targetState) visibility.targetState = false
+    }
+    LaunchedEffect(visibility) {
+        snapshotFlow { visibility.currentState to visibility.isIdle }.collect { (current, idle) ->
+            if (idle && current) entered = true
+            else if (entered && idle && !current) onDismiss()
+        }
+    }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-    ) {
+    // 直接用应用窗口内的全屏覆盖层，不经过平台 Dialog 窗口动画与遮罩，
+    // 缩放渐显叠在原页面上，退出反向渐隐；同时拦截底层点击与系统返回键。
+    BackHandler { requestClose() }
+    Box(modifier = Modifier.fillMaxSize()) {
+        // 底层拦截层：位于调音台内容之后，只吃掉未被内容子控件处理的点击/拖动，
+        // 不抢占调音台自身的纵向滚动、滑块和图表拖拽。
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            event.changes.forEach { it.consume() }
+                        }
+                    }
+                }
+        )
+        AnimatedVisibility(
+            visibleState = visibility,
+            modifier = Modifier.fillMaxSize(),
+            enter = scaleIn(
+                initialScale = 0.92f,
+                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
+            ) + fadeIn(animationSpec = tween(durationMillis = 240)),
+            exit = scaleOut(
+                targetScale = 0.94f,
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+            ) + fadeOut(animationSpec = tween(durationMillis = 180))
+        ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -120,7 +168,7 @@ fun EqScreen(onDismiss: () -> Unit) {
                     .padding(start = 8.dp, end = 16.dp, top = 6.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onDismiss) {
+                IconButton(onClick = { requestClose() }) {
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
                         contentDescription = "关闭调音台",
@@ -163,14 +211,16 @@ fun EqScreen(onDismiss: () -> Unit) {
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
             ) {
-                EqCurveCard(
-                    label = state.label,
-                    bands = state.bands,
-                    preampDb = state.preampDb,
-                    enabled = state.enabled,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(10.dp))
+                if (!compactHeight) {
+                    EqCurveCard(
+                        label = state.label,
+                        bands = state.bands,
+                        preampDb = state.preampDb,
+                        enabled = state.enabled,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -214,18 +264,21 @@ fun EqScreen(onDismiss: () -> Unit) {
                         else -> StylesTab(state)
                     }
                 }
-                Text(
-                    text = if (state.enabled) {
-                        "USB DAC 直连：应用内 PEQ 在写入 DAC 前处理 PCM（非源码位精确）；DSD DoP 自动旁路保持无损；Android 系统音效无法挂到 UAC 直通链路。"
-                    } else {
-                        "USB DAC 直连：应用内 PEQ 可在写入 DAC 前处理 PCM；开启后不再位精确，DSD DoP 自动旁路。系统混音档不受此处 EQ 影响。"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (state.enabled) TextSecondary else TextTertiary,
-                    modifier = Modifier.padding(top = 6.dp, bottom = 4.dp)
-                )
+                if (!compactHeight) {
+                    Text(
+                        text = if (state.enabled) {
+                            "USB DAC 直连：应用内 PEQ 在写入 DAC 前处理 PCM（非源码位精确）；DSD（Native/DoP）自动旁路；Android 系统音效无法挂到 UAC 直通链路。"
+                        } else {
+                            "USB DAC 直连：应用内 PEQ 可在写入 DAC 前处理 PCM；开启后不再位精确，DSD（Native/DoP）自动旁路。系统混音档不受此处 EQ 影响。"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (state.enabled) TextSecondary else TextTertiary,
+                        modifier = Modifier.padding(top = 6.dp, bottom = 4.dp)
+                    )
+                }
             }
             Spacer(Modifier.navigationBarsPadding())
+        }
         }
     }
 }

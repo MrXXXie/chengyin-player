@@ -48,6 +48,7 @@ object MaintenanceApplier {
             return RelinkApplyResult(ok = false, error = "重关联映射包含无效 ID")
         }
         return try {
+            synchronized(dev.localaudio.player.data.playlist.PlaylistStore) {
             val resolved = resolveMapping(mapping)
             if (resolved.isEmpty()) return RelinkApplyResult(ok = true)
 
@@ -113,6 +114,7 @@ object MaintenanceApplier {
                 rewrittenRefs = rewrittenRefs,
                 removedDuplicates = removedDuplicates
             )
+            }
         } catch (e: Exception) {
             RelinkApplyResult(ok = false, error = e.message?.takeIf { it.isNotBlank() } ?: "重关联写入失败")
         }
@@ -132,6 +134,7 @@ object MaintenanceApplier {
         if (playlistName.isBlank()) return null
         if (invalidIds.isEmpty()) return if (readPlaylistIds(context, playlistName) != null) emptyList() else null
         return try {
+            synchronized(dev.localaudio.player.data.playlist.PlaylistStore) {
             val store = playlists(context)
             val value = store.all[playlistName] as? String ?: return null
             val removed = ArrayList<Long>()
@@ -143,6 +146,7 @@ object MaintenanceApplier {
             if (removed.isEmpty()) return emptyList()
             val committed = store.edit().putString(playlistName, kept.joinToString(",")).commit()
             if (committed) removed else null
+            }
         } catch (e: Exception) {
             null
         }
@@ -155,7 +159,9 @@ object MaintenanceApplier {
     fun restoreIds(context: Context, playlistName: String, ids: List<Long>): Boolean {
         if (playlistName.isBlank()) return false
         return try {
-            playlists(context).edit().putString(playlistName, ids.joinToString(",")).commit()
+            synchronized(dev.localaudio.player.data.playlist.PlaylistStore) {
+                playlists(context).edit().putString(playlistName, ids.joinToString(",")).commit()
+            }
         } catch (e: Exception) {
             false
         }

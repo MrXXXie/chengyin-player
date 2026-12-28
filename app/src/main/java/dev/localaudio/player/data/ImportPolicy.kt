@@ -10,12 +10,15 @@ data class ImportPolicy(val min: Long = 0, val max: Long = Long.MAX_VALUE) {
         }
         fun mime(file: String, reported: String): String? = when (file.substringAfterLast('.').lowercase()) {
             "wav", "wave" -> "audio/wav"
+            "wvc" -> null
+            "wv" -> "audio/x-wavpack"
             "flac" -> "audio/flac"
             "iso" -> "audio/x-dsd-iso"
             "dsf", "dff" -> "audio/x-" + file.substringAfterLast('.').lowercase()
             "mp3" -> "audio/mpeg"
             "m4a","alac" -> "audio/mp4"
-            "aac","aiff","aif","ape","opus","ogg","wma" -> "audio/" + file.substringAfterLast('.').lowercase()
+            "aiff","aif","aifc" -> "audio/x-aiff"
+            "aac","ape","opus","ogg","wma" -> "audio/" + file.substringAfterLast('.').lowercase()
             else -> reported.takeIf { it.startsWith("audio/") }
         }
     }
