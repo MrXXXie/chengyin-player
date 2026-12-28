@@ -63,13 +63,17 @@ fun main() {
     }
     println("Zero progress timeout, pause reset, partial, negative and inconsistent writes passed")
 
-    val stats = DirectHealth(true,true,false,10,1,96000.0,0,0,0,0,300,0,0)
+    val stats = DirectHealth(true,true,false,10,1,96000.0,0,0,0,0,300,0,0,acceptedBytes=4096,playedCount=512,progressSamples=1)
     val stream = UsbDirectState(enabled=true, active=true, outputRate=96000, outputBits=24,
         outputChannels=2, lossless=true, health=stats, bitPerfect="Verified", focusHeld=true)
     check(stream.streamReady && stream.driverVerified && stream.focusLabel=="已获焦点")
     check(!stream.copy(outputRate=0).streamReady)
     check(!stream.copy(isError=true).driverVerified && !stream.copy(active=false).driverVerified)
     check(!stream.copy(health=null).driverVerified)
+    check(!stream.copy(health=stats.copy(acceptedBytes=0)).driverVerified)
+    check(!stream.copy(health=stats.copy(progressSamples=0)).driverVerified)
+    check(!stream.copy(health=stats.copy(timeouts=1)).driverVerified)
+    check(!stream.copy(health=stats.copy(errors=1)).driverVerified)
     check(!stream.copy(paused=true).driverVerified)
     check(!stream.copy(focusHeld=false).driverVerified)
     check(!stream.copy(focusRequest=4).driverVerified)

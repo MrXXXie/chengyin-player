@@ -191,6 +191,8 @@ internal class SacdImage(private val channel: FileChannel, private val base: Lon
     /** Stateful per-track reader. Frame start time and packet count must both agree.
      * A frame is never completed by borrowing a sector from the following track.
      */
+    private data class DstMark(val sector: Int, val packet: Int, val info: Int, val data: Int)
+
     inner class DstPackets(private val track: Track) {
         private var lsn = track.start
         private var packets = 0
@@ -198,6 +200,9 @@ internal class SacdImage(private val channel: FileChannel, private val base: Lon
         private var info = 0
         private var data = 0
         private var nextTime = track.startFrame
+        // Only validated frame boundaries are indexed. A sector can contain
+        // multiple starts, so restoring the LSN alone would duplicate packets.
+        private val marks = java.util.TreeMap<Int, DstMark>()
 
         init { require(track.dst) }
 
@@ -230,11 +235,24 @@ internal class SacdImage(private val channel: FileChannel, private val base: Lon
 
         fun position(frame: Int, cancelled: () -> Boolean): Boolean {
             require(frame in 0..track.lengthFrames)
-            lsn = track.start
-            packets = 0
-            packet = 0
-            nextTime = track.startFrame
-            repeat(frame) {
+            if (cancelled() || Thread.currentThread().isInterrupted) return false
+            val mark = marks.floorEntry(frame)
+            if (mark == null) {
+                lsn = track.start
+                packets = 0
+                packet = 0
+                nextTime = track.startFrame
+            } else {
+                val saved = mark.value
+                lsn = saved.sector
+                load()
+                require(saved.packet <= packets && saved.data <= 2048)
+                packet = saved.packet
+                info = saved.info
+                data = saved.data
+                nextTime = track.startFrame + mark.key
+            }
+            while (nextTime - track.startFrame < frame) {
                 if (cancelled() || Thread.currentThread().isInterrupted) return false
                 next(null)
             }
@@ -271,6 +289,10 @@ internal class SacdImage(private val channel: FileChannel, private val base: Lon
                 size += len
                 if (--left == 0) {
                     nextTime++
+                    val index = nextTime - track.startFrame
+                    if (index % 75 == 0 || index == 1) {
+                        marks[index] = DstMark(lsn - 1, packet, info, data)
+                    }
                     return size
                 }
             }

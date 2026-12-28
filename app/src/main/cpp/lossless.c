@@ -81,6 +81,9 @@ static int next_frame(Input *s) {
                 (bits != 16 && bits != 24 && bits != 32) ||
                 (fmt != AV_SAMPLE_FMT_S32 && !(bits == 16 && fmt == AV_SAMPLE_FMT_S16))) return -2;
             if (s->bits && (s->rate != f->sample_rate || s->channels != ch || s->bits != bits)) return -3;
+            if (s->expected && f->nb_samples > s->expected - s->emitted) return -8;
+            if (!f->extended_data || !f->extended_data[0] ||
+                (av_sample_fmt_is_planar(f->format) && ch == 2 && !f->extended_data[1])) return -4;
             s->bits = bits; s->channels = ch; s->rate = f->sample_rate;
             return 1;
         }
@@ -143,6 +146,7 @@ JNIEXPORT jlong JNICALL JNI(openPcm)(JNIEnv *e, jobject obj, jint fd, jlong base
     if (status != 1) { if (!status) status = -1; goto fail; }
     if (st->duration > 0 && st->time_base.num == 1 && st->time_base.den == s->rate)
         s->expected = st->duration;
+    if (s->expected && s->frame->nb_samples > s->expected) { status = -8; goto fail; }
     jint props[] = {s->rate,s->channels,s->bits};
     (*e)->SetIntArrayRegion(e,info,0,3,props);
     return (jlong)(intptr_t)s;
@@ -182,7 +186,11 @@ JNIEXPORT jint JNICALL JNI(readPcm)(JNIEnv *e, jobject obj, jlong h, jobject out
 JNIEXPORT jlong JNICALL JNI(skipPcm)(JNIEnv *e, jobject obj, jlong h, jlong count) {
     Input *s = (Input *)(intptr_t)h;
     if (!s || count < 0) return -1;
-    if (s->pos >= s->frame->nb_samples && next_frame(s) != 1) return -1;
+    if (s->expected && count > s->expected - s->emitted) return -8;
+    if (s->pos >= s->frame->nb_samples) {
+        int rc = next_frame(s);
+        if (rc != 1) return rc < 0 ? rc : -8;
+    }
     int n = (int)FFMIN(count,s->frame->nb_samples-s->pos);
     s->pos += n; s->emitted += n;
     return n;

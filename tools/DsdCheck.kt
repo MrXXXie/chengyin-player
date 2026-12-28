@@ -95,8 +95,13 @@ fun main() {
         for(slot in listOf(3,4)) {
             val sink=Sink()
             val dop=DsdDopOutput(sink,2,slot,true)
-            val input=ByteBuffer.wrap(raw)
-            while(input.hasRemaining()) check(dop.write(input)>0)
+            // Deliberately end A and B on incomplete DoP words. Only C drains.
+            var start = 0
+            for (end in listOf(2, 8200, raw.size)) {
+                val input = ByteBuffer.wrap(raw, start, end - start).slice()
+                while(input.hasRemaining()) check(dop.write(input)>0)
+                start = end
+            }
             dop.drain()
             val output=sink.bytes.toByteArray()
             check(output.size==raw.size/2*slot)

@@ -91,7 +91,8 @@ static int exact(Decoder *d) {
         !(WavpackGetQualifyMode(d->codec) & QMODE_DSD_AUDIO) &&
         !!(mode & MODE_HYBRID) == d->hybrid && (!d->hybrid || (mode & MODE_WVC)) &&
         d->rate == WavpackGetSampleRate(d->codec) && d->channels == WavpackGetNumChannels(d->codec) &&
-        d->bits == WavpackGetBitsPerSample(d->codec);
+        d->bits == WavpackGetBitsPerSample(d->codec) &&
+        d->total == WavpackGetNumSamples64(d->codec);
 }
 JNIEXPORT jlong JNICALL JNI(open)(JNIEnv *env, jobject self, jint fd, jlong base, jlong size,
                                   jint cfd, jlong cbase, jlong csize, jlongArray info) {

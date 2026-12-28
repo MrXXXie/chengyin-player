@@ -173,11 +173,11 @@ gradle.taskGraph.whenReady {
 }
 
 // Keep the corresponding notices available offline even when the optional codecs are linked.
-val syncLegalAssets by tasks.registering(Sync::class) {
+val syncLegalAssets = tasks.register<Sync>("syncLegalAssets") {
     from(rootProject.projectDir) {
         include("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "licenses/**", "docs/CODECS.md")
     }
     into(layout.buildDirectory.dir("generated/legalAssets/legal"))
 }
-android.sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/legalAssets"))
+android.sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/legalAssets").get().asFile)
 tasks.named("preBuild").configure { dependsOn(syncLegalAssets) }

@@ -493,6 +493,20 @@ object UsbDirectPlayer {
         private var peakWriteNs = 0L
         private var zeroWrites = 0L
         private var boundaryNs = 0L
+        private var decodedQueue: DecodeAhead? = null
+
+        private fun pcmQueue(src: PcmSource, frames: Int): DecodeAhead {
+            val stride = src.channels * src.rawSampleBytes
+            return DecodeAhead(src, stride, frames, src.sampleRate) { src.read(it, frames * stride) }
+        }
+
+        private fun dsdQueue(src: DsdSource, frames: Int) =
+            DecodeAhead(src, src.channels, frames, src.dsdRate / 8) { src.read(it, frames) }
+
+        private fun releaseQueue() {
+            decodedQueue?.close()
+            decodedQueue = null
+        }
 
         // One monotonic timeline for decoder stalls, driver backpressure and
         // handoffs. A long interval alone does not imply an audible discontinuity.
@@ -767,6 +781,13 @@ object UsbDirectPlayer {
                         "dsdBitRate=${fmt.dsdBitRate} if=${fmt.interfaceNumber}/alt=${fmt.altSetting} rateDiffers=${fmt.rateDiffersFromRequest}"
                 )
                 if (!running || seeks.pending) return false
+                val frameChunk = if (dsdRate >= 11289600) 8192 else 4096
+                val preparedDsd = dsdQueue(src, frameChunk)
+                decodedQueue = preparedDsd
+                dsd = null
+                if (warm == null && !preparedDsd.awaitFirst { !running || seeks.pending }) return false
+                upcoming = prepareDsd()
+                if (!running || seeks.pending) return false
                 val stream = s.openStream(fmt)
                 Log.i(TAG, "USB stream opened segment=$segmentStarted enc=${fmt.encoding} if=${fmt.interfaceNumber}/alt=${fmt.altSetting}")
                 val dsdOutput: PcmOutput = if (native) {
@@ -810,12 +831,10 @@ object UsbDirectPlayer {
                     it.copy(message = if (paused) "已暂停" else "正在以 USB DAC 直连播放")
                 }
 
-                val frameChunk = if (dsdRate >= 11289600) 8192 else 4096
                 val raw = ByteBuffer.allocateDirect(frameChunk * ch)
                 val crcView = raw.duplicate()
-                var active = src
                 var prefetched: ByteBuffer? = warm?.second
-                var planned = false
+                var planned = upcoming != null
                 var boundary = 0L
                 while (running) {
                     if (seeks.pending) return false
@@ -832,10 +851,13 @@ object UsbDirectPlayer {
                         raw.put(cached)
                         prefetched = null
                         raw.position()
-                    } else timedRead { active.read(raw, frameChunk) }
+                    } else timedRead { checkNotNull(decodedQueue).read(raw) }
                     if (n < 0) {
                         val plan = upcoming ?: break
-                        val ready = plan.claim() ?: break
+                        val ready = plan.claim() ?: run {
+                            Log.i(TAG, "DSD prefetch unavailable, normal drain")
+                            null
+                        } ?: break
                         val next = ready.first
                         var adopted = false
                         try {
@@ -851,12 +873,11 @@ object UsbDirectPlayer {
                                 return false
                             }
                             val end = totalBytesWritten / ch
-                            nearBoundary(plan, dsdOutput, end, byteRate)
+                            if (!nearBoundary(plan, dsdOutput, end, byteRate)) break
                             val nextDuration = next.totalByteFrames * 1000L / byteRate
                             if (!commitNext(plan, "${next.description} · $transportLabel（$wireLabel）", mode, nextDuration)) break
-                            val old = active
-                            active = next
-                            dsd = next
+                            releaseQueue()
+                            decodedQueue = dsdQueue(next, frameChunk)
                             adopted = true
                             prefetched = ready.second
                             upcoming = null
@@ -870,7 +891,6 @@ object UsbDirectPlayer {
                             longestReadNs = 0
                             slowReads = 0
                             intervalReadNs = 0
-                            retireSources.execute { runCatching { old.close() } }
                         } finally {
                             if (!adopted) retireSources.execute { runCatching { next.close() } }
                         }
@@ -938,6 +958,7 @@ object UsbDirectPlayer {
                 return false
             } finally {
                 upcoming?.close()
+                releaseQueue()
                 runCatching { dsd?.close() }
             }
         }
@@ -1062,6 +1083,7 @@ object UsbDirectPlayer {
                     " timeouts=$feedbackTimeouts errors=$feedbackErrors bufferMs=$bufferMs underruns=$underruns lost=$lostFrames" +
                     " maxReadUs=${longestReadNs / 1000} readsOver20ms=$slowReads" +
                     " peakWriteUs=${peakWriteNs / 1000} maxAcceptGapUs=${longestGapNs / 1000}" +
+                    " decodePeakUs=${(decodedQueue?.peakDecodeNs ?: 0L) / 1000} readyBlocks=${decodedQueue?.queuedBlocks ?: 0}" +
                     " zeroWrites=$zeroWrites closeBacklog=${retireSources.queue.size}"
             }
         }.getOrDefault(" stats=unavailable")
@@ -1215,7 +1237,7 @@ object UsbDirectPlayer {
         }
 
         private fun nearBoundary(plan: Upcoming<*>, out: PcmOutput, end: Long, rate: Int,
-                                 meter: SpectrumStore.Meter? = null) {
+                                 meter: SpectrumStore.Meter? = null): Boolean {
             val deadline = android.os.SystemClock.elapsedRealtime() + 700L
             // Callers route unstarted clips through drain before advancing ownership.
             while (running && !paused && !seeks.pending && playlist.value === plan.original &&
@@ -1228,6 +1250,8 @@ object UsbDirectPlayer {
                 publish()
                 Thread.sleep(4)
             }
+            // If the output clock stalled, never report a track we have not reached.
+            return end - out.playedFrames <= rate / 10L
         }
 
         // No Handler round trip on the supply thread. If an edit wins, drain
@@ -1392,6 +1416,15 @@ object UsbDirectPlayer {
                 check(fmt.subslotBytes in targetBytes..4) {
                     "DAC 槽位 ${fmt.subslotBytes}B 与目标样本 ${src.bits}bit 不兼容"
                 }
+                val rawFrames = 1024
+                if (src.integerDirect() || src is FilePcmSource) {
+                    val preparedPcm = pcmQueue(src, rawFrames)
+                    decodedQueue = preparedPcm
+                    source = null
+                    if (warm == null && !preparedPcm.awaitFirst { !running || seeks.pending }) return false
+                }
+                if (dspSnapshot == null) upcoming = prepareNext(src)
+                if (!running || seeks.pending) return false
                 val stream = s.openStream(fmt)
                 Log.i(TAG, "USB stream opened segment=$segmentStarted enc=${fmt.encoding} if=${fmt.interfaceNumber}/alt=${fmt.altSetting}")
                 driver = stream
@@ -1416,7 +1449,6 @@ object UsbDirectPlayer {
                     it.copy(message = if (paused) "已暂停" else "正在以 UAC 直连播放")
                 }
 
-                val rawFrames = 1024
                 val raw = ByteBuffer.allocateDirect(rawFrames * src.channels * 4).order(ByteOrder.LITTLE_ENDIAN)
                 clipped = 0L
                 val meter = SpectrumStore.Meter(src.sampleRate)
@@ -1428,7 +1460,7 @@ object UsbDirectPlayer {
                 val wireCrcView = wireBuf.duplicate()
                 var activeSource = src
                 var prefetched: ByteBuffer? = warm?.second
-                var planned = false
+                var planned = upcoming != null
                 var boundaryFrames = 0L
                 while (running) {
                     if (seeks.pending) return false
@@ -1451,10 +1483,13 @@ object UsbDirectPlayer {
                         raw.put(cached)
                         prefetched = null
                         raw.position()
-                    } else timedRead { src.read(raw, rawFrames * srcFrameBytes) }
+                    } else timedRead { decodedQueue?.read(raw) ?: src.read(raw, rawFrames * srcFrameBytes) }
                     if (n < 0) {
                         val plan = upcoming ?: break
-                        val prepared = plan.claim() ?: break
+                        val prepared = plan.claim() ?: run {
+                            Log.i(TAG, "PCM prefetch unavailable, normal drain")
+                            null
+                        } ?: break
                         val nextSource = prepared.first
                         var adopted = false
                         try {
@@ -1468,10 +1503,11 @@ object UsbDirectPlayer {
                                 adopted = true
                                 return false
                             }
-                            nearBoundary(plan, stream, totalBytesWritten / wireFrameBytes, src.sampleRate, meter)
+                            if (!nearBoundary(plan, stream, totalBytesWritten / wireFrameBytes, src.sampleRate, meter)) break
                             if (!commitNext(plan, nextSource.description)) break
+                            releaseQueue()
+                            decodedQueue = pcmQueue(nextSource, rawFrames)
                             adopted = true
-                            source = nextSource
                             activeSource = nextSource
                             prefetched = prepared.second
                             planned = false
@@ -1485,8 +1521,6 @@ object UsbDirectPlayer {
                             longestReadNs = 0
                             slowReads = 0
                             intervalReadNs = 0
-                            // Content providers can block on close. Keep those calls out of the handoff.
-                            retireSources.execute { runCatching { src.close() } }
                         } finally {
                             if (!adopted) retireSources.execute { runCatching { nextSource.close() } }
                         }
@@ -1593,6 +1627,7 @@ object UsbDirectPlayer {
                 return false
             } finally {
                 upcoming?.close()
+                releaseQueue()
                 deviceWatch?.cancel()
                 driver = null
                 val previous = output
@@ -1899,7 +1934,7 @@ object UsbDirectPlayer {
             if (frame !in position..frames || handle == 0L) return false
             while (position < frame) {
                 if (cancelled() || Thread.currentThread().isInterrupted) return false
-                val count = WavPackNative.read(handle, null, minOf(frame - position, 1048576L).toInt())
+                val count = WavPackNative.read(handle, null, minOf(frame - position, 32768L).toInt())
                 if (count <= 0) return false
                 position += count
             }
@@ -1931,6 +1966,9 @@ object UsbDirectPlayer {
     private fun archiveError(code: Int) = when (code) {
         -2 -> "仅支持单声道或双声道 16/24/32 位整数 PCM"
         -3 -> "曲目中途改变规格，已停止直连"
+        -4 -> "解码器返回无效帧，已停止输出"
+        -5 -> "音频包损坏或文件读取失败"
+        -7 -> "解码器拒绝音频包"
         -8 -> "解码帧数与容器时长不一致"
         -9 -> "有效位深与解码数据不符"
         else -> "无损文件无法解析或校验失败（$code）"
@@ -1967,8 +2005,8 @@ object UsbDirectPlayer {
             var left = frame
             while (left > 0) {
                 if (cancelled() || Thread.currentThread().isInterrupted) return false
-                val n = LosslessNative.skipPcm(handle, left)
-                if (n !in 1L..left) return false
+                val n = LosslessNative.skipPcm(handle, minOf(left, 32768L))
+                check(n in 1L..left) { archiveError(n.toInt()) }
                 left -= n
             }
             return true
