@@ -1,6 +1,6 @@
 # 澄音 1.5 → 2.0 开发计划
 
-2026-12-28 · 当前为 alpha.5 / 21 整合源码。依据 [当天进度](CHENGYIN_PROGRESS.md)、[M0](docs/M0_INTEGRATION.md)、[UI](docs/UI_150_ALPHA3.md)、[音频](docs/AUDIO_150_ALPHA4.md) 和独立验收记录。按证据推进，不预排发布日期。
+当前 Player 已进入 Beta.1 开发。Windows 诊断台独立演进，见[双端维护计划](docs/companion/README.md)。以下为 2026-12-28 的 alpha.5 / 21 阶段规划。依据 [当天进度](CHENGYIN_PROGRESS.md)、[M0](docs/M0_INTEGRATION.md)、[UI](docs/UI_150_ALPHA3.md)、[音频](docs/AUDIO_150_ALPHA4.md) 和独立验收记录。按证据推进，不预排发布日期。
 
 ## 一、从哪里继续
 

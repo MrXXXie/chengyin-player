@@ -1,0 +1,9 @@
+seq,epoch_ms,elapsed_us,wall_observed_ms,wall_shift_ms,event,segment_ms,value,source_hz,source_bits,channels,wire_hz,wire_bits,transport,dsp,position_ms,accepted_bytes,played_frames,buffer_ms,feedback_active,locked,stale,feedback_hz,feedback_age_ms,underruns,lost_frames,feedback_errors,timeouts,clips,read_window_us,decoder_peak_us,ready_blocks,write_peak_us,accept_gap_peak_us,zero_writes,close_backlog,overwritten
+0,1800000000000,0,1800000000000,0,START,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,0
+1,1800000000100,100000,1800000000100,0,OPEN,7000,48000,,,,,,,,,,,,,,,,,,,,,,,,,,,,,0
+2,1800000000105,105000,1800000000105,0,FIRST_WRITE,7000,8192,,,,,,,,,,,,,,,,,,,,,,,,,,,,,0
+3,1800000000300,300000,1800000000300,0,SAMPLE,7000,,48000,24,2,48000,32,PCM,false,,,,35,,,,,,0,0,,,,,,,,,,,0
+4,1800000000500,500000,1800000000500,0,WRITE_GAP,7000,35000,,,,,,,,,,,,,,,,,,,,,,,,,,,,,0
+5,1800000000520,520000,1800000000520,0,XRUN,7000,,48000,24,2,48000,32,PCM,false,,,,0,,,,,,1,0,,,,,,,,,,,0
+6,1800000000800,800000,1800000000800,0,POP,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,0
+7,1800000001200,1200000,1800000001200,0,STOP,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,0
