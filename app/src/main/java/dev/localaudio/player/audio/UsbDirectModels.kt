@@ -74,7 +74,7 @@ internal val UsbDirectState.streamReady: Boolean
 
 internal val UsbDirectState.driverVerified: Boolean
     get() = streamReady && !paused && focusHeld && focusRequest == 0L && bitPerfect == "Verified" && health?.let {
-        it.transportClean && !it.stale && (!it.active || it.lockConfirmed)
+        it.acceptedBytes > 0 && it.progressSamples > 0 && it.transportClean && !it.stale && (!it.active || it.lockConfirmed)
     } == true
 
 internal val UsbDirectState.transportLabel: String

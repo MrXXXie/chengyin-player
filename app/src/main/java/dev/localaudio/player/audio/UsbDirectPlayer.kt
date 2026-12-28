@@ -137,15 +137,15 @@ object UsbDirectPlayer {
     fun dsdMode(context: Context): DsdOutputMode = readDsdMode(context.applicationContext)
 
     /** Saves the DSD output preference for the currently selected DAC only. */
-    fun setDsdMode(context: Context, mode: DsdOutputMode) {
-        if (mode.experimental && dacIdentity.isBlank()) return
+    fun setDsdMode(context: Context, mode: DsdOutputMode): Unit = queueGate.withLock {
+        if (mode.experimental && dacIdentity.isBlank()) return@withLock
         val app = context.applicationContext
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putString(dsdModePrefKey(), mode.key).apply()
         UsbDirectStore.update { it.copy(dsdMode = mode.key) }
     }
 
-    fun setDevice(context: Context, dac: DacDeviceInfo?) {
+    fun setDevice(context: Context, dac: DacDeviceInfo?): Unit = queueGate.withLock {
         val app = context.applicationContext
         val changed = deviceName != dac?.deviceName.orEmpty()
         if (changed && enabled && (current != null || dac == null)) {
@@ -166,7 +166,7 @@ object UsbDirectPlayer {
         }
     }
 
-    fun setEnabled(context: Context, value: Boolean) {
+    fun setEnabled(context: Context, value: Boolean): Unit = queueGate.withLock {
         val app = context.applicationContext
         enabled = value
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -175,24 +175,24 @@ object UsbDirectPlayer {
         if (!value) stop()
     }
 
-    fun pauseOrResume() {
-        if (current == null) return
+    fun pauseOrResume(): Unit = queueGate.withLock {
+        if (current == null) return@withLock
         if (UsbDirectStore.snapshot().paused) {
             val token = control.request()
             UsbDirectStore.update { it.copy(focusRequest = token, isError = false, message = "等待音频焦点") }
         } else pause()
     }
 
-    internal fun pause(reason: String = "已暂停") {
+    internal fun pause(reason: String = "已暂停"): Unit = queueGate.withLock {
         control.cancel()
         current?.pause(reason)
     }
 
-    internal fun grant(token: Long) {
+    internal fun grant(token: Long): Unit = queueGate.withLock {
         if (control.consume(token)) current?.startOrResume()
     }
 
-    internal fun interrupt(reason: String) {
+    internal fun interrupt(reason: String): Unit = queueGate.withLock {
         control.cancel()
         val old = current
         current = null
@@ -208,11 +208,15 @@ object UsbDirectPlayer {
     }
 
     /** Seek the active UAC playback to [positionMs]; worker reopens the DAC stream at the target frame. */
-    fun seekTo(positionMs: Long) {
+    fun seekTo(positionMs: Long): Unit = queueGate.withLock {
         current?.requestSeek(positionMs)
     }
 
-    // Main-thread queue ownership. Only one worker may hold a DacSession at a time.
+    // Serialize queue edits with an EOF handoff. The USB producer never waits for
+    // a control operation (some controls may need Binder or device enumeration).
+    private val queueGate = ReentrantLock()
+
+    // Only one worker may hold a DacSession at a time.
     private val requests = java.util.concurrent.Executors.newSingleThreadExecutor {
         Thread({
             // Dedicated producer only. The UI, scanner and spectrum worker keep their normal priorities.
@@ -225,7 +229,7 @@ object UsbDirectPlayer {
     private val playlist = MutableStateFlow(TrackQueue<TrackEntity>())
     val queue = playlist.asStateFlow()
 
-    fun stop() {
+    fun stop(): Unit = queueGate.withLock {
         control.cancel()
         SpectrumStore.reset()
         val old = current
@@ -236,13 +240,13 @@ object UsbDirectPlayer {
         }
     }
 
-    fun mode(value: PlayMode) { playlist.value = playlist.value.changeMode(value) }
+    fun mode(value: PlayMode): Unit = queueGate.withLock { playlist.value = playlist.value.changeMode(value) }
 
     /** Rehydrate UI state only. Never attach, authorize, start a worker or request audio focus. */
     internal fun restorePaused(items: List<TrackEntity>, index: Int, position: Long,
-                               past: List<Long>, future: List<Long>): Boolean {
-        if (!enabled || current != null || queue.value.items.isNotEmpty() || UsbDirectStore.snapshot().active) return false
-        val track = items.getOrNull(index) ?: return false
+                               past: List<Long>, future: List<Long>): Boolean = queueGate.withLock {
+        if (!enabled || current != null || queue.value.items.isNotEmpty() || UsbDirectStore.snapshot().active) return@withLock false
+        val track = items.getOrNull(index) ?: return@withLock false
         val lookup = items.associateBy { it.id }
         val mode = queue.value.mode
         val shuffle = mode == PlayMode.SHUFFLE
@@ -256,24 +260,24 @@ object UsbDirectPlayer {
                 durationMs=track.durationMs, positionMs=at, retryPositionMs=at,
                 message="已恢复 USB 队列，确认设备后按播放继续")
         }
-        return true
+        return@withLock true
     }
 
-    fun play(context: Context, list: List<TrackEntity>, index: Int) {
-        val item = list.getOrNull(index) ?: return
+    fun play(context: Context, list: List<TrackEntity>, index: Int): Unit = queueGate.withLock {
+        val item = list.getOrNull(index) ?: return@withLock
         open(context, TrackQueue(list.toList(), mode = queue.value.mode).select(item), false)
     }
 
-    fun step(context: Context, forward: Boolean) {
+    fun step(context: Context, forward: Boolean): Unit = queueGate.withLock {
         val state = UsbDirectStore.snapshot()
         queue.value.step(forward)?.let { open(context, it, state.paused && state.focusRequest == 0L) }
     }
 
-    fun select(context: Context, index: Int) {
+    fun select(context: Context, index: Int): Unit = queueGate.withLock {
         queue.value.items.getOrNull(index)?.let { open(context, queue.value.select(it), false) }
     }
 
-    fun append(tracks: List<TrackEntity>) {
+    fun append(tracks: List<TrackEntity>): Unit = queueGate.withLock {
         val ids = queue.value.items.mapTo(hashSetOf()) { it.id }
         val after = queue.value.append(tracks.filter { ids.add(it.id) })
         if (queue.value.selected == null) after.selected?.let { t ->
@@ -283,25 +287,25 @@ object UsbDirectPlayer {
         playlist.value = after
     }
 
-    fun playNext(track: TrackEntity) {
+    fun playNext(track: TrackEntity): Unit = queueGate.withLock {
         append(listOf(track))
         val q = queue.value
         val index = q.items.indexOfFirst { it.id == track.id }
         if (index >= 0) playlist.value = q.nextUp(q.items[index])
     }
 
-    fun reorder(ids: List<Long>): Boolean {
+    fun reorder(ids: List<Long>): Boolean = queueGate.withLock {
         val before = queue.value
         val items = before.items.associateBy { it.id }
-        if (ids.size != before.items.size || ids.toSet() != items.keys) return false
-        return playlist.compareAndSet(before, before.copy(items=ids.map(items::getValue)))
+        if (ids.size != before.items.size || ids.toSet() != items.keys) return@withLock false
+        return@withLock playlist.compareAndSet(before, before.copy(items=ids.map(items::getValue)))
     }
 
-    fun move(from: Int, to: Int) { playlist.value = queue.value.move(from, to) }
+    fun move(from: Int, to: Int): Unit = queueGate.withLock { playlist.value = queue.value.move(from, to) }
 
-    fun remove(context: Context, index: Int) {
+    fun remove(context: Context, index: Int): Unit = queueGate.withLock {
         val before = queue.value
-        val item = before.items.getOrNull(index) ?: return
+        val item = before.items.getOrNull(index) ?: return@withLock
         val after = before.remove(item)
         if (after.selected == null) {
             stop()
@@ -312,14 +316,14 @@ object UsbDirectPlayer {
         } else playlist.value = after
     }
 
-    fun toggle(context: Context) {
+    fun toggle(context: Context): Unit = queueGate.withLock {
         if (UsbDirectStore.snapshot().active) pauseOrResume()
         else open(context, queue.value, false, retry = true)
     }
 
-    private fun open(context: Context, next: TrackQueue<TrackEntity>, paused: Boolean, retry: Boolean = false) {
-        if (!enabled) return
-        val track = next.selected ?: return
+    private fun open(context: Context, next: TrackQueue<TrackEntity>, paused: Boolean, retry: Boolean = false): Unit = queueGate.withLock {
+        if (!enabled) return@withLock
+        val track = next.selected ?: return@withLock
         control.cancel()
         val previous = UsbDirectStore.snapshot()
         val offset = if (retry) DirectControl.resumePosition(previous.trackId, track.id, previous.retryPositionMs, track.durationMs) else 0L
@@ -342,7 +346,7 @@ object UsbDirectPlayer {
                     isError = true
                 )
             }
-            return
+            return@withLock
         }
         if (!runCatching { UsbDac.hasPermission(app, dac) }.getOrDefault(false)) {
             UsbDirectStore.update {
@@ -352,7 +356,7 @@ object UsbDirectPlayer {
                     isError = true
                 )
             }
-            return
+            return@withLock
         }
         // During rapid manual skips only the last live request should open a USB stream.
         // Natural transitions already release current before invoking open().
@@ -441,7 +445,7 @@ object UsbDirectPlayer {
                 first = null
                 source.also { source = null }
             }
-            runCatching { unused?.close() }
+            if (unused != null) retireSources.execute { runCatching { unused.close() } }
         }
     }
 
@@ -484,6 +488,28 @@ object UsbDirectPlayer {
         private var segmentStarted = 0L
         private var lastSampleClips = 0L
         private var intervalReadNs = 0L
+        private var lastWriteNs = 0L
+        private var longestGapNs = 0L
+        private var peakWriteNs = 0L
+        private var zeroWrites = 0L
+        private var boundaryNs = 0L
+
+        // One monotonic timeline for decoder stalls, driver backpressure and
+        // handoffs. A long interval alone does not imply an audible discontinuity.
+        private fun noteWrite(startNs: Long, count: Int) {
+            val now = System.nanoTime()
+            peakWriteNs = maxOf(peakWriteNs, now - startNs)
+            if (count <= 0) {
+                if (count == 0) zeroWrites++
+                return
+            }
+            if (lastWriteNs != 0L) longestGapNs = maxOf(longestGapNs, now - lastWriteNs)
+            lastWriteNs = now
+            if (boundaryNs != 0L) {
+                Log.i(TAG, "USB boundary first write segment=$segmentStarted handoffUs=${(now - boundaryNs) / 1000} bytes=$count")
+                boundaryNs = 0L
+            }
+        }
 
         private fun health(played: Long, positionMs: Long, now: Long): DirectHealth? {
             val stream = driver ?: return null
@@ -846,7 +872,7 @@ object UsbDirectPlayer {
                             intervalReadNs = 0
                             retireSources.execute { runCatching { old.close() } }
                         } finally {
-                            if (!adopted) runCatching { next.close() }
+                            if (!adopted) retireSources.execute { runCatching { next.close() } }
                         }
                         continue
                     }
@@ -863,7 +889,9 @@ object UsbDirectPlayer {
                         if (!running) return false
                         if (seeks.pending) return false
                         val before = raw.position()
+                        val writeStart = System.nanoTime()
                         val accepted = dsdOutput.write(raw)
+                        noteWrite(writeStart, accepted)
                         writes.record(accepted, raw.position() - before, ch, android.os.SystemClock.elapsedRealtime())
                         if (accepted == 0) {
                             publish()
@@ -949,7 +977,8 @@ object UsbDirectPlayer {
                     }
                     Log.i(TAG, "DoP negotiated: depth=${depth}bit carrier=${fmt.sampleRate}Hz slot=${fmt.subslotBytes}B enc=${fmt.encoding}")
                     return fmt
-                } catch (t: Throwable) {
+                } catch (t: DacException) {
+                    if (t.code.toString() != "UNSUPPORTED") throw t
                     failures.add("${depth}bit 载波：${t.message ?: t.javaClass.simpleName}")
                     Log.i(TAG, "DoP ${depth}bit negotiate failed: ${t.message}")
                 }
@@ -1000,39 +1029,40 @@ object UsbDirectPlayer {
             )
         }
 
-        private fun chooseDsdFormat(s: DacSession, dsdRate: Int, ch: Int, mode: DsdOutputMode): StreamFormat =
-            when (mode) {
+        private fun chooseDsdFormat(s: DacSession, dsdRate: Int, ch: Int, mode: DsdOutputMode): StreamFormat {
+            return when (mode) {
                 DsdOutputMode.K17_RAW -> UsbDacManager.negotiateK17(s, dsdRate, ch)
                 DsdOutputMode.SOURCE_NATIVE, DsdOutputMode.NATIVE -> UsbDacManager.negotiateNative(s, dsdRate, ch)
                 DsdOutputMode.DOP -> negotiateDop(s, dsdRate, ch)
                 DsdOutputMode.AUTO -> {
-                    var nativeError: String? = null
-                    if (s.capabilities.supportsNativeDsd) {
-                        try {
+                    val caps = s.capabilities
+                    val reason = when {
+                        !caps.supportsNativeDsd -> "设备未报告 Native DSD 支持"
+                        caps.nativeDsdBitRates.isNotEmpty() && dsdRate !in caps.nativeDsdBitRates ->
+                            "Native DSD 不支持 ${dsdRate}Hz"
+                        else -> try {
                             return UsbDacManager.negotiateNative(s, dsdRate, ch)
-                        } catch (t: Throwable) {
-                            nativeError = t.message ?: t.javaClass.simpleName
-                            Log.i(TAG, "Native DSD unavailable ($nativeError); trying DoP")
+                        } catch (t: DacException) {
+                            // Only a capability rejection allows AUTO to try another
+                            // transport. Clock, disconnect and descriptor errors are fatal.
+                            if (t.code.toString() != "UNSUPPORTED") throw t
+                            t.message ?: "Native DSD 规格不支持"
                         }
-                    } else {
-                        nativeError = "设备未报告 Native DSD 支持"
                     }
-                    try {
-                        negotiateDop(s, dsdRate, ch)
-                    } catch (t: Throwable) {
-                        throw IllegalStateException(
-                            "Native DSD 不可用（$nativeError）；DoP 不可用（${t.message ?: t.javaClass.simpleName}）"
-                        )
-                    }
+                    Log.i(TAG, "DSD AUTO: $reason, requesting DoP")
+                    negotiateDop(s, dsdRate, ch)
                 }
             }
+        }
 
         private fun feedback(stream: dev.usbdac.DacStream): String = runCatching {
             with(stream.stats()) {
                 " locked=$feedbackLocked active=$feedbackActive stale=$feedbackStale reports=$feedbackReports" +
                     " ageMs=$feedbackAgeMs rateHz=$feedbackRateHz rejected=$feedbackRejected empty=$feedbackEmpty" +
                     " timeouts=$feedbackTimeouts errors=$feedbackErrors bufferMs=$bufferMs underruns=$underruns lost=$lostFrames" +
-                    " maxReadUs=${longestReadNs / 1000} readsOver20ms=$slowReads"
+                    " maxReadUs=${longestReadNs / 1000} readsOver20ms=$slowReads" +
+                    " peakWriteUs=${peakWriteNs / 1000} maxAcceptGapUs=${longestGapNs / 1000}" +
+                    " zeroWrites=$zeroWrites closeBacklog=${retireSources.queue.size}"
             }
         }.getOrDefault(" stats=unavailable")
 
@@ -1045,7 +1075,10 @@ object UsbDirectPlayer {
                     continue
                 }
                 meter?.advance(stream.playedFrames)
-                if (stream.isDrained) return true
+                if (stream.isDrained) {
+                    Log.i(TAG, "USB drained segment=$segmentStarted elapsedMs=${android.os.SystemClock.elapsedRealtime() - segmentStarted} played=${stream.playedFrames}")
+                    return true
+                }
                 check(android.os.SystemClock.elapsedRealtime() < deadline) { "DAC 排空超时，已停止自动切歌" }
                 Thread.sleep(20)
                 publish()
@@ -1130,11 +1163,13 @@ object UsbDirectPlayer {
                     )
                 }
                 main.post {
-                    if (current === this) {
-                        current = null
-                        if (ended && !paused && !stopRequested && enabled) {
-                            queue.value.step(forward = true, automatic = true)?.let {
-                                open(context, it, false)
+                    queueGate.withLock {
+                        if (current === this@Playback) {
+                            current = null
+                            if (ended && !paused && !stopRequested && enabled) {
+                                queue.value.step(forward = true, automatic = true)?.let {
+                                    open(context, it, false)
+                                }
                             }
                         }
                     }
@@ -1195,51 +1230,40 @@ object UsbDirectPlayer {
             }
         }
 
-        // Only the main thread changes queue ownership. A late callback cannot
-        // advance the queue after the worker has already chosen the normal drain path.
+        // No Handler round trip on the supply thread. If an edit wins, drain
+        // normally and let the EOF handler resolve the next item from the live queue.
         private fun commitNext(plan: Upcoming<*>, description: String, mode: DsdOutputMode? = null,
                                duration: Long = 0L, switching: Boolean = false): Boolean {
-            val pending = java.util.concurrent.atomic.AtomicBoolean(true)
-            val done = java.util.concurrent.CountDownLatch(1)
-            var accepted = false
-            if (!main.post {
-                val routeMatches = if (mode == null) !DspStore.state.value.enabled else dsdMode(context) == mode
-                if (!pending.compareAndSet(true, false)) return@post
-                try {
-                    if (current !== this@Playback || !running || paused || seeks.pending ||
-                        playlist.value !== plan.original) return@post
-                    if (!routeMatches) return@post
-                    val item = plan.next.selected ?: return@post
-                    if (switching) playRate = 0 // No seek conversion using the old clock.
-                    track = item
-                    playlist.value = plan.next
-                    update { it.copy(trackId = item.id, title = item.title, artist = item.artist,
-                        mimeType = item.mimeType, durationMs = item.durationMs.takeIf { ms -> ms > 0 } ?: duration, positionMs = 0,
-                        retryPositionMs = 0, pcmCrc32 = "", sourceInfo = description,
-                        outputRate = if (switching) 0 else it.outputRate,
-                        outputBits = if (switching) 0 else it.outputBits,
-                        outputChannels = if (switching) 0 else it.outputChannels,
-                        decoded = if (switching) null else it.decoded,
-                        wireInfo = if (switching) "" else it.wireInfo,
-                        dsdTransport = if (switching) "" else it.dsdTransport,
-                        dsdWireFormat = if (switching) "" else it.dsdWireFormat,
-                        message = if (switching) "正在切换输出规格…" else it.message,
-                        health = null, bitPerfect = "") }
-                    accepted = true
-                } finally {
-                    done.countDown()
-                }
-            }) return false
+            if (!queueGate.tryLock()) {
+                Log.i(TAG, "USB boundary: control busy, draining")
+                return false
+            }
             try {
-                if (!done.await(40, TimeUnit.MILLISECONDS)) {
-                    if (pending.compareAndSet(true, false)) return false
-                    // The main thread already claimed this transition. Never let a hung
-                    // callback starve USB indefinitely or advance twice on natural EOF.
-                    check(done.await(40, TimeUnit.MILLISECONDS)) { "切歌提交超时，已停止直连" }
-                }
-                return accepted
+                if (current !== this || !running || paused || seeks.pending || !enabled ||
+                    playlist.value !== plan.original) return false
+                if (mode == null) {
+                    if (DspStore.state.value.enabled) return false
+                } else if (UsbDirectStore.snapshot().dsdMode != mode.key) return false
+                val item = plan.next.selected ?: return false
+                boundaryNs = System.nanoTime()
+                if (switching) playRate = 0 // No seek conversion using the old clock.
+                track = item
+                playlist.value = plan.next
+                update { it.copy(trackId = item.id, title = item.title, artist = item.artist,
+                    mimeType = item.mimeType, durationMs = item.durationMs.takeIf { ms -> ms > 0 } ?: duration, positionMs = 0,
+                    retryPositionMs = 0, pcmCrc32 = "", sourceInfo = description,
+                    outputRate = if (switching) 0 else it.outputRate,
+                    outputBits = if (switching) 0 else it.outputBits,
+                    outputChannels = if (switching) 0 else it.outputChannels,
+                    decoded = if (switching) null else it.decoded,
+                    wireInfo = if (switching) "" else it.wireInfo,
+                    dsdTransport = if (switching) "" else it.dsdTransport,
+                    dsdWireFormat = if (switching) "" else it.dsdWireFormat,
+                    message = if (switching) "正在切换输出规格…" else it.message,
+                    health = null, bitPerfect = "") }
+                return true
             } finally {
-                pending.set(false)
+                queueGate.unlock()
             }
         }
 
@@ -1264,6 +1288,10 @@ object UsbDirectPlayer {
                 segmentStarted = android.os.SystemClock.elapsedRealtime()
                 previousHealth = null
                 acceptedBytes = 0L
+                lastWriteNs = 0L
+                longestGapNs = 0L
+                peakWriteNs = 0L
+                zeroWrites = 0L
                 lastSampleClips = 0L
                 clipped = 0L
                 intervalReadNs = 0L
@@ -1409,7 +1437,10 @@ object UsbDirectPlayer {
                     val src = activeSource
                     val srcBytes = src.rawSampleBytes
                     val srcFrameBytes = src.channels * srcBytes
-                    val needsConvert = src.rawIsFloat || fmt.subslotBytes != srcBytes
+                    // FilePcmSource has already validated WAV padding. Preserve its
+                    // zero-copy route. Normalize narrow samples from native decoders.
+                    val needsConvert = src.rawIsFloat || fmt.subslotBytes != srcBytes ||
+                        (src !is FilePcmSource && src.rawLeftJustified32 && src.bits < 32)
                     if (!planned && !useDsp && totalBytesWritten / wireFrameBytes > boundaryFrames) {
                         planned = true
                         upcoming = prepareNext(src)
@@ -1457,7 +1488,7 @@ object UsbDirectPlayer {
                             // Content providers can block on close. Keep those calls out of the handoff.
                             retireSources.execute { runCatching { src.close() } }
                         } finally {
-                            if (!adopted) runCatching { nextSource.close() }
+                            if (!adopted) retireSources.execute { runCatching { nextSource.close() } }
                         }
                         continue
                     }
@@ -1511,7 +1542,9 @@ object UsbDirectPlayer {
                         if (!running) return false
                         if (seeks.pending) return false
                         val before = outBuf.position()
+                        val writeStart = System.nanoTime()
                         val accepted = stream.write(outBuf)
+                        noteWrite(writeStart, accepted)
                         writes.record(accepted, outBuf.position() - before, wireFrameBytes, android.os.SystemClock.elapsedRealtime())
                         if (!paused) meter.advance(stream.playedFrames)
                         if (accepted == 0) {

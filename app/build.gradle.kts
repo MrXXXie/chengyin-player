@@ -37,8 +37,8 @@ android {
         applicationId = "dev.localaudio.player"
         minSdk = 34
         targetSdk = 36
-        versionCode = 21
-        versionName = "1.5.0-alpha.5"
+        versionCode = 22
+        versionName = "1.5.0-beta.1-dev"
         manifestPlaceholders["appLabel"] = "澄音"
         ndk {
             val qaAbi = providers.gradleProperty("qaAbi").orNull

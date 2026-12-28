@@ -23,7 +23,7 @@ data class DirectHealth(
         !locked -> "反馈未锁定"
         else -> "反馈已锁定"
     }
-    val transportClean get() = underruns == 0L && lostFrames == 0L
+    val transportClean get() = underruns == 0L && lostFrames == 0L && errors == 0L && timeouts == 0L
     val clockDetails get() = buildString {
         append(clockLabel)
         rateHz?.takeIf { it.isFinite() && it > 0 }?.let { append(" · ").append(it.toLong()).append(" Hz") }
