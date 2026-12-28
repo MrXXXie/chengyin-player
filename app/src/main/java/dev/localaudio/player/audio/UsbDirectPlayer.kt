@@ -2432,13 +2432,15 @@ object UsbDirectPlayer {
         override val rawSampleBytes: Int = 2
         override val description: String = "系统提取器已解码 PCM16（16-bit 回退）"
         private var eof = false
+        private var trimBeforeUs = -1L
         private val sampleBuffer = ByteBuffer.allocateDirect(64 * 1024)
         private var pending: ByteBuffer? = null
         override fun seekToFrame(frame: Long): Boolean {
             if (frame < 0) return false
             val us = frame * 1_000_000L / sampleRate
             return try {
-                extractor.seekTo(us, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                extractor.seekTo(us, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                trimBeforeUs = us
                 eof = false
                 pending = null
                 true
@@ -2468,9 +2470,15 @@ object UsbDirectPlayer {
                     eof = true
                     break
                 }
-                buf.position(0)
+                val stride = channels * rawSampleBytes
+                check(sz % stride == 0) { "提取器 PCM 帧不完整" }
+                val trim = trimLead(trimBeforeUs, extractor.sampleTime, sampleRate, sz / stride)
                 buf.limit(sz)
-                pending = buf
+                buf.position(trim * stride)
+                if (buf.hasRemaining()) {
+                    trimBeforeUs = -1L
+                    pending = buf
+                }
                 if (!extractor.advance()) eof = true
             }
             val written = into.position() - start
@@ -2575,10 +2583,8 @@ object UsbDirectPlayer {
                             copy.put(outBuf)
                             copy.flip()
                             if (trimBeforeUs >= 0L) {
-                                val delta = (trimBeforeUs - info.presentationTimeUs).coerceAtLeast(0)
                                 val stride = rawSampleBytes * channels
-                                val trim = ((delta * sampleRate + 500_000L) / 1_000_000L)
-                                    .coerceIn(0L, (info.size / stride).toLong()).toInt()
+                                val trim = trimLead(trimBeforeUs, info.presentationTimeUs, sampleRate, info.size / stride)
                                 copy.position(trim * stride)
                                 if (!copy.hasRemaining()) {
                                     if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) eos = true

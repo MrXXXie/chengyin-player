@@ -4,6 +4,7 @@ import bisect
 import csv
 import datetime as dt
 import json
+import hashlib
 import math
 from pathlib import Path
 import re
@@ -35,7 +36,7 @@ def calibrate(args):
         readings.append((rtt, before + rtt / 2 - int(result), int(result)))
     best = sorted(readings)[:3]
     estimate = statistics.median(x[1] for x in best)
-    data = dict(phone_ms=best[0][2], pc_minus_phone_ms=estimate,
+    data = dict(phone_ms=next(t for _, off, t in best if off == estimate), pc_minus_phone_ms=estimate,
                 min_rtt_ms=best[0][0], spread_ms=max(x[1] for x in best)-min(x[1] for x in best),
                 samples=readings)
     with args.output.open("x", encoding="utf8") as f:
@@ -45,6 +46,7 @@ def calibrate(args):
 
 def offset_model(args):
     if args.offset_ms is not None:
+        print("警告：手动偏移未经校时，包含偏移为零的情况。")
         return lambda timestamp: args.offset_ms
     points = []
     for file in args.clock:
@@ -78,6 +80,8 @@ def readings(args):
         if min(indexes) < 0 or len(set(indexes)) != 3:
             raise ValueError("列号必须为三个不同的正整数")
         last = None
+        day = 0
+        previous = None
         for line, row in enumerate(reader, args.skip+1):
             if not any(v.strip() for v in row):
                 continue
@@ -92,7 +96,15 @@ def readings(args):
                         raise ValueError("相对时间必须指定 --start 表示上位机零点")
                     if args.unit == "hms":
                         h, m, s = when.split(":")
-                        t = origin + (int(h)*3600 + int(m)*60 + number(s))*1000
+                        hours, minutes, seconds = int(h), int(m), number(s)
+                        if hours < 0 or not 0 <= minutes < 60 or not 0 <= seconds < 60:
+                            raise ValueError("时分秒超出范围")
+                        value = hours*3600 + minutes*60 + seconds
+                        if previous is not None and 23*3600 <= previous < 86400 and value < 3600:
+                            day += 1
+                            print(f"跨日：第 {line} 行进入下一天")
+                        previous = value
+                        t = origin + (day * 86400 + value)*1000
                     else:
                         t = origin + number(when)*{"s":1000, "ms":1, "us":.001}[args.unit]
                 v = number(volts) / (1000 if args.mv else 1)
@@ -105,7 +117,28 @@ def readings(args):
             yield t, v, i
 
 
+def safe(value):
+    if value.lstrip().startswith(("=", "+", "-", "@")):
+        try:
+            number(value)
+        except ValueError:
+            return "'" + value
+    return value
+
+
+def digest(path):
+    result = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            result.update(block)
+    return result.hexdigest()
+
+
 def merge(args):
+    manifest = args.output.with_suffix(args.output.suffix + ".json")
+    if manifest.exists():
+        raise ValueError("清单已存在")
+    simulated = args.simulated or any("SIMULATED" in p.name.upper() for p in (args.phone, args.c2))
     adjust = offset_model(args)
     if args.skip < 0 or not (0 < args.tolerance_ms <= args.window_ms <= 5000):
         raise ValueError("请设置 0 < 匹配容差 ≤ 统计半窗 ≤ 5000 ms，跳过行数不得为负")
@@ -114,7 +147,13 @@ def merge(args):
         columns = reader.fieldnames or []
         if not {"epoch_ms","event","elapsed_us","wall_shift_ms","seq"} <= set(columns):
             raise ValueError("请选择澄音导出的原始诊断 CSV")
-        rows = list(reader)
+        if len(columns) != len(set(columns)) or any(safe(c) != c for c in columns):
+            raise ValueError("重复或无效的列名")
+        rows = []
+        for row in reader:
+            if len(rows) >= 18000 or None in row or None in row.values():
+                raise ValueError("手机 CSV 列数或容量异常")
+            rows.append(row)
     if not rows or len(rows) > 18000:
         raise ValueError("手机记录为空或超过单次录制容量")
     rows.sort(key=lambda row: number(row["elapsed_us"]))
@@ -146,18 +185,30 @@ def merge(args):
             group[3] = max(group[3], i)
     if first is None or not any(near):
         raise ValueError("没有时间匹配。检查上位机起点、时区、单位及校准偏移，未写入输出。")
+    coverage = sum(p is not None for p in near) / len(rows)
+    if coverage < .95:
+        print(f"警告：匹配覆盖率 {coverage:.2%}，缺失 {1-coverage:.2%}，请核对采集区间")
+    if simulated:
+        print("SIMULATED · 模拟数据，禁止作为硬件证据")
     with args.output.open("x",encoding="utf-8-sig",newline="") as f:
         writer = csv.writer(f)
         writer.writerow(columns+["pc_epoch_ms","match","c2_delta_ms","v_V","i_A","p_calc_W",
-                                 "window_half_ms","samples","min_V","max_V","max_A","edge_window"])
+                                 "window_half_ms","samples","min_V","max_V","max_A","edge_window","simulation_marker"])
         for row, t, point, group in zip(rows, times, near, stats):
             matched = ["MISSING","","","",""]
             if point is not None:
                 delta,v,i = point
                 matched = ["NEAREST",round(delta,3),v,i,round(v*i,8)]
             edge = t - args.window_ms < first or t + args.window_ms > last
-            writer.writerow([row[k] for k in columns]+[round(t,3)]+matched+[args.window_ms]+
-                            (group if group[0] else [0,"","",""])+[edge])
+            writer.writerow([safe(row[k]) for k in columns]+[round(t,3)]+matched+[args.window_ms]+
+                            (group if group[0] else [0,"","",""])+[edge, "SIMULATED" if simulated else ""])
+    metadata = dict(tool="c2_align", version=2, simulated=simulated, coverage=coverage,
+                    generated_utc=dt.datetime.now(dt.timezone.utc).isoformat(),
+                    inputs_sha256=[digest(p) for p in (args.phone, args.c2, *(args.clock or []))],
+                    output_sha256=digest(args.output), clock_count=len(args.clock or []),
+                    parameters={k:v for k,v in vars(args).items() if k not in ("phone","c2","clock","output")})
+    with manifest.open("x", encoding="utf8") as f:
+        json.dump(metadata, f, indent=2)
     print(f"已匹配 {sum(p is not None for p in near)}/{len(rows)} 行；未匹配不插值。")
     print("电压和事件的时间相关性不能单独证明故障原因。")
 
@@ -181,6 +232,7 @@ def main():
     m.add_argument("--skip",type=int,default=1)
     for index,column in enumerate(("time","voltage","current"),1):
         m.add_argument("--"+column+"-col",type=int,default=index)
+    m.add_argument("--simulated",action="store_true",help="显式标注模拟输入")
     m.add_argument("--mv",action="store_true")
     m.add_argument("--ma",action="store_true")
     m.add_argument("--tolerance-ms",type=number,default=10)

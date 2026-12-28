@@ -84,6 +84,11 @@ fun main() {
     for (n in listOf(0L,15L,33L,40L)) check(runCatching { layout.audioLength(n,32) }.isFailure)
     println("WAV layouts, invalid headers, truncation, padding and 60030 USB slot conversions passed")
 
+    check(trimLead(-1, -999, 48000, 1000) == 0)
+    check(trimLead(1000000, 990000, 44100, 1024) == 441)
+    check(trimLead(1000000, 950000, 48000, 1024) == 1024)
+    check(trimLead(1000000, 1000001, 48000, 1024) == 0)
+    check(trimLead(1000000, Long.MIN_VALUE, 48000, 1024) == 1024)
     val seek = DirectSeek()
     repeat(10000) { check(seek.offer(it.toLong())) }
     check(seek.nextOrClose()==9999L && !seek.pending)

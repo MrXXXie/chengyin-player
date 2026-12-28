@@ -33,7 +33,7 @@ py -3 tools/c2_align.py merge phone.csv c2.csv aligned.csv --unit iso --clock be
 py -3 tools/c2_align.py merge phone.csv c2.csv aligned.csv --unit ms --start "2026-12-28T21:00:00.000+08:00" --encoding gb18030 --skip 2 --time-col 2 --voltage-col 4 --current-col 5 --mv --ma --clock before.json
 ```
 
-- 支持 iso、unix_s、unix_ms、s、ms、us、hms。hms 指累计时分秒，若列为当天时刻，--start 指定该日零点，跨日拆分。列号从 1 起。默认 UTF-8、逗号、一行表头。其他分隔符选 --delimiter tab 或 semicolon。
+- 支持 iso、unix_s、unix_ms、s、ms、us、hms。hms 指累计时分秒，若列为当天时刻，--start 指定该日零点，23 点到次日 0 点自动跨日并告警，其余倒序拒绝。列号从 1 起。默认 UTF-8、逗号、一行表头。其他分隔符选 --delimiter tab 或 semicolon。
 - 不能用 ADB 时可用 --offset-ms 代替 --clock，符号为电脑时钟减手机时钟。未经校准不要假定为 0。仅有相对时间且没有起点，无法可靠对齐。所有输出文件必须用新名称，防止覆盖。
 - clock 取 9 次往返中最快 3 次的时差中位数，同时报告最短往返和时差离散程度。两次校时可线性估计漂移，范围外使用最近端点。ADB 不对称延迟、PC 缓冲、测量仪时间戳语义和按钮反应时间均会带来误差，不能宣称硬件同步。
 - 默认最近采样容差 ±10 ms、统计半窗 ±250 ms。慢速记录需按实际采样间隔调整 --tolerance-ms 和 --window-ms，并在报告注明。若全部失配则拒绝生成合并结果。局部缺测标 MISSING，不填零、不插值。实际对时偏差看 c2_delta_ms（C2 减事件）。窗口统计包含范围内所有样本，samples 和 edge_window 用于识别数据稀疏或边缘。p_calc_W 是 V×A。
@@ -47,3 +47,15 @@ py -3 tools/c2_align.py merge phone.csv c2.csv aligned.csv --unit ms --start "20
 - value 在 SEEK 为毫秒、OPEN 为线采样率、FIRST_WRITE 为字节、HANDOFF_WRITE / WRITE_GAP / WRITE_BLOCKED / STARVED / REFILLED 为微秒、FOCUS_LOSS / SYSTEM_ERROR 为系统代码。read_window_us 是本窗口读取耗时峰值，decoder_peak_us 是当前解码队列峰值，write_peak_us 与 accept_gap_peak_us 是段峰值。不要把峰值重复当作故障次数。
 - DRAIN、SWITCH、OPEN、FIRST_WRITE、HANDOFF_WRITE 串联换流时间线。GAPLESS 只说明代码走到复用分支。FOCUS_LOSS、DETACH、USB_INTERRUPT 和 SYSTEM_BUFFERING 可筛查外部中断。
 - 电压下降与故障同时发生只能形成线索。K17 独立供电，C2 Pro 观察 USB 接口侧，不能检测其内部供电、USB 等时包、数字位精确或模拟爆音。无回录或听测须保留未测。CSV 不含歌曲名、路径或音频，但时间仍属私人数据。
+
+## QA 23 兼容字段
+
+构建传入 -PsourceSha=<40 位 Git SHA>。缺省标注 unknown，不能据此认定为冻结包。trace-v1 原有列不变，末尾新增 source_sha、versionCode、schema_version、write_count、write_p50_us、write_p95_us。分位数统计同一 USB segment 内所有 write 调用，包含返回 0，按微秒向下取整，4096 表示 ≥4096，真实最大值仍见 write_peak_us。暂停前后重置接受间隔起点。切歌 CRC、IF/Alt、边界等待初值、剩余帧、是否超时查配套 UsbDirectPlayer 日志，禁止单靠 CSV 作物理判定。
+
+合并命令另存 .csv.json 清单。模拟输入使用 SIMULATED 文件名或 --simulated。手动偏移始终标为未校时。录制、合并和分享前检查隐私，设备地址、绝对路径和私人截图不得对外分享。
+
+## 可复跑的离线测试
+
+* python tools/check_c2_align.py 覆盖跨日、偏移、低覆盖、公式前缀、双点与 companion。
+* CY_IDLE_DIR 指向包含三首合成 idle DSF 的 fixtures 目录后运行 tools/check_audio.py。未设置时用等长 0x69 夹具。Native 模拟器只检查适配器和边界时钟，不涉及物理 DAC。
+* 使用 qa=true、qaAbi=x86_64、losslessCodecs=true 构建 assembleDebug 和 assembleDebugAndroidTest，仅向独立模拟器安装这两个 APK。运行 python tools/probe_offline_android.py emulator-端口 fixtures目录 SIMULATED-android.csv --adb adb路径。测试使用合成文件，不播放，不连接 USB，不写曲库。仅 QA 包含 runner 配置。

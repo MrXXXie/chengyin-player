@@ -23,3 +23,12 @@ internal class DirectSeek {
         return target
     }
 }
+
+/** Number of whole PCM frames preceding a requested time in this decoded buffer. */
+internal fun trimLead(targetUs: Long, ptsUs: Long, rate: Int, available: Int): Int {
+    require(available >= 0 && rate > 0)
+    if (targetUs < 0L || ptsUs >= targetUs) return 0
+    val gap = targetUs - ptsUs
+    if (gap < 0 || gap > available * 1_000_000L / rate + 1L) return available
+    return ((gap * rate + 500_000L) / 1_000_000L).coerceAtMost(available.toLong()).toInt()
+}
