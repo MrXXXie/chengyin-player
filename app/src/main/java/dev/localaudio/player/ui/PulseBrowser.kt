@@ -25,12 +25,17 @@ import dev.localaudio.player.ui.theme.*
 
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.focus.focusRequester
 import dev.localaudio.player.data.*
 import kotlinx.coroutines.*
 
-private data class Hits(val songs: List<TrackEntity>, val albums: List<TrackEntity>, val artists: List<ArtistSummary>)
+private data class Hits(val songs: List<TrackEntity>, val albums: List<TrackEntity>, val artists: List<ArtistSummary>,
+    val folders: Map<String,Int>)
+private enum class Group(val label:String) { ALL("全部"), SONG("歌曲"), ALBUM("专辑"), ARTIST("歌手"), FOLDER("文件夹") }
 
 @Composable
 internal fun PulseBrowser(
@@ -38,9 +43,28 @@ internal fun PulseBrowser(
     index: AlbumIndex, lookup: LibraryLookup, tags: Map<Long,TrackEnrichment>,
     close: () -> Unit, search: () -> Unit, category: (LibraryTab) -> Unit, queue: () -> Unit,
     player: () -> Unit, album: (TrackEntity) -> Unit, artist: (String) -> Unit,
+    folder: (String) -> Unit, options:(TrackEntity)->Unit, activeId:Long, transport:Transport,
     play: (List<TrackEntity>, Int) -> Unit
 ) {
     val focus = remember { FocusRequester() }
+    val keyboard=LocalFocusManager.current
+    var filter by rememberSaveable { mutableStateOf(Group.ALL) }
+    var directory by rememberSaveable { mutableStateOf("") }
+    val results=rememberLazyListState()
+    val covers=rememberLazyListState()
+    val chips=rememberScrollState()
+    var autoFocus by rememberSaveable { mutableStateOf(true) }
+    fun resetPosition() { results.requestScrollToItem(0); covers.requestScrollToItem(0) }
+    fun type(text:String) {
+        if(text.isBlank() && directory.isEmpty()) filter=Group.ALL
+        resetPosition()
+        update(text.take(100))
+    }
+    fun selectGroup(group:Group) {
+        keyboard.clearFocus()
+        filter=group
+        resetPosition()
+    }
     val artists by produceState<List<ArtistSummary>?>(null, tracks, index) {
         value = withContext(Dispatchers.Default) { ArtistIndex.build(tracks, index) }
     }
@@ -49,12 +73,22 @@ internal fun PulseBrowser(
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(close) { Icon(Icons.Rounded.Close,"关闭", tint = TextPrimary) }
             if (searching) {
-                OutlinedTextField(query, { update(it.take(100)) }, Modifier.weight(1f).focusRequester(focus),
-                    singleLine = true, shape = CircleShape, placeholder = { Text("歌曲、专辑、歌手或拼音", maxLines = 1) },
-                    trailingIcon = { if (query.isNotEmpty()) IconButton({ update("") }) {
+                OutlinedTextField(query, { type(it) }, Modifier.weight(1f).focusRequester(focus),
+                    singleLine = true, shape = CircleShape, placeholder = { Text("歌名、拼音、文件夹", maxLines = 1) },
+                    trailingIcon = { if (query.isNotEmpty()) IconButton({ type(""); focus.requestFocus() }) {
                         Icon(Icons.Rounded.Backspace, "清空")
                     } })
-                LaunchedEffect(Unit) { focus.requestFocus() }
+                val playing=transport.rows.getOrNull(transport.index)
+                if(playing!=null && WindowInsets.ime.getBottom(LocalDensity.current)==0) {
+                    IconButton({transport.toggle()}) {
+                        Icon(if(transport.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            if(transport.playing) "暂停" else "继续播放",tint=TextPrimary)
+                    }
+                }
+                LaunchedEffect(Unit) {
+                    if(autoFocus || (query.isBlank() && directory.isEmpty())) focus.requestFocus()
+                    autoFocus=false
+                }
             } else {
                 Text("曲库", Modifier.weight(1f), fontSize = 28.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
                 IconButton(search) { Icon(Icons.Rounded.Search, "搜索", tint = TextPrimary) }
@@ -92,7 +126,7 @@ internal fun PulseBrowser(
                     }
                 }
             }
-        } else if (query.isBlank()) {
+        } else if (query.isBlank() && directory.isEmpty()) {
             Text("快速查找", Modifier.padding(18.dp), color = TextSecondary)
             LazyColumn {
                 items(order.size) { i ->
@@ -100,59 +134,123 @@ internal fun PulseBrowser(
                         .padding(horizontal = 22.dp, vertical = 15.dp), color = TextPrimary, fontSize = 18.sp)
                 }
             }
-        } else key(query, tracks, artists) {
-            val hits by produceState<Hits?>(null) {
-                delay(100)
-                value = withContext(Dispatchers.Default) {
-                    val terms = query.trim().split(Regex("\\s+"))
-                    fun matches(vararg fields: String): Boolean {
-                        ensureActive()
-                        return terms.all { q -> fields.any { lookup.matches(it, q) } }
-                    }
-                    Hits(tracks.filter { matches(it.title, it.artist, it.album, it.albumArtist, it.displayName) },
-                        index.keys.mapNotNull { k -> index.members(k).firstOrNull()?.takeIf {
-                            matches(it.album, it.albumArtist, it.artist)
-                        } }, artists.orEmpty().filter { matches(it.name) })
+        } else {
+            val within=directory
+            val input=query
+            if(within.isNotEmpty()) {
+                Row(Modifier.padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
+                    IconButton({ folder(within) }) { Icon(Icons.Rounded.Folder,"打开文件夹",tint=Amber) }
+                    Text(within,Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis,color=TextPrimary)
+                    TextButton({ directory="";selectGroup(Group.ALL) }) { Text("全库") }
                 }
             }
-            val hit = hits
-            if (hit == null) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Amber)
-            else LazyColumn(Modifier.fillMaxSize()) {
-                if (hit.artists.isEmpty() && hit.albums.isEmpty() && hit.songs.isEmpty())
-                    item { Text("没有找到匹配的音乐", Modifier.padding(24.dp), color = TextSecondary) }
-                if (hit.artists.isNotEmpty()) {
-                    item { SectionLabel("歌手", hit.artists.size) }
-                    items(hit.artists.size) { i ->
-                        val person = hit.artists[i]
-                        Text(person.name, Modifier.fillMaxWidth().clickable { artist(person.name) }
-                            .padding(horizontal = 18.dp, vertical = 15.dp), color = TextPrimary)
+            // Keys dispose the old result and its callbacks as soon as input changes.
+            key(input,within,tracks,index,artists) {
+                val hits by produceState<Hits?>(null) {
+                    delay(55)
+                    value=withContext(Dispatchers.Default) {
+                        val terms=input.trim().split(Regex("""\s+""")).filter(String::isNotEmpty)
+                        fun matches(vararg fields:String):Boolean {
+                            ensureActive()
+                            return terms.all { q -> fields.any { lookup.matches(it,q) } }
+                        }
+                        val folders=linkedMapOf<String,Int>()
+                        val songs=tracks.filter { tr ->
+                            ensureActive()
+                            val dir=tr.folder.trim('/')
+                            if(within.isEmpty() && dir.isNotBlank()) folders[dir]=(folders[dir] ?: 0)+1
+                            (within.isEmpty() || dir==within) &&
+                                matches(tr.title,tr.artist,tr.album,tr.albumArtist,tr.displayName)
+                        }
+                        Hits(songs, if(within.isNotEmpty()) emptyList() else index.keys.mapNotNull { k ->
+                            index.members(k).firstOrNull()?.takeIf { matches(it.album,it.albumArtist,it.artist) }
+                        },if(within.isNotEmpty()) emptyList() else artists.orEmpty().filter { matches(it.name) },
+                            folders.filterKeys { matches(it,it.substringAfterLast('/')) })
                     }
                 }
-                if (hit.albums.isNotEmpty()) {
-                    item { SectionLabel("专辑", hit.albums.size) }
-                    item { LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(hit.albums.size) { i ->
-                            val tr = hit.albums[i]
-                            Column(Modifier.width(128.dp).clickable { album(tr) }) {
-                                TrackArtwork(tr.id, LibraryRepository.trackUri(tr.id), 128.dp, coverFile = tags[tr.id]?.coverFile)
-                                Text(tr.album.ifBlank { "未知专辑" }, Modifier.padding(top = 6.dp),
-                                    color = TextPrimary, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val hit=hits
+                if(hit==null || (artists==null && within.isEmpty())) LinearProgressIndicator(Modifier.fillMaxWidth(),color=Amber)
+                else {
+                    val totals=mapOf(Group.SONG to hit.songs.size,Group.ARTIST to hit.artists.size,
+                        Group.ALBUM to hit.albums.size,Group.FOLDER to hit.folders.size)
+                    if(within.isEmpty()) Row(Modifier.horizontalScroll(chips).padding(horizontal=12.dp),
+                        horizontalArrangement=Arrangement.spacedBy(7.dp)) {
+                        Group.entries.forEach { g ->
+                            FilterChip(filter==g,{selectGroup(g)},{Text(g.label+(totals[g]?.let { " · $it" } ?: ""))},shape=CircleShape)
+                        }
+                    }
+                    fun display(g:Group)=filter==Group.ALL || filter==g
+                    val all=filter==Group.ALL
+                    val folders=remember(hit) { hit.folders.entries.toList() }
+                    LaunchedEffect(results.isScrollInProgress) {
+                        if(results.isScrollInProgress) keyboard.clearFocus()
+                    }
+                    LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=results,
+                        contentPadding=PaddingValues(bottom=20.dp)) {
+                        if(totals.none { display(it.key) && it.value>0 }) item {
+                            Column(Modifier.padding(22.dp)) {
+                                Text("没有匹配结果",color=TextSecondary)
+                                TextButton({directory="";selectGroup(Group.ALL);type("");focus.requestFocus()}) { Text("清除条件") }
                             }
                         }
-                    } }
-                }
-                if (hit.songs.isNotEmpty()) item { SectionLabel("歌曲", hit.songs.size) }
-                items(hit.songs.size) { i ->
-                    val tr = hit.songs[i]
-                    Row(Modifier.fillMaxWidth().clickable { play(hit.songs, i) }
-                        .padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        TrackArtwork(tr.id, LibraryRepository.trackUri(tr.id), 48.dp, coverFile = tags[tr.id]?.coverFile)
-                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                            Text(tr.title, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(tr.artist.ifBlank { tr.albumArtist }, color = TextSecondary, fontSize = 13.sp,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if(display(Group.ARTIST) && hit.artists.isNotEmpty()) {
+                            item { SectionLabel("歌手",hit.artists.size) }
+                            items(if(all) minOf(hit.artists.size,2) else hit.artists.size) { i ->
+                                val person=hit.artists[i]
+                                Row(Modifier.fillMaxWidth().clickable { artist(person.name) }.padding(horizontal=18.dp)
+                                    .heightIn(min=52.dp),verticalAlignment=Alignment.CenterVertically) {
+                                    Icon(Icons.Rounded.Person,null,tint=TextSecondary)
+                                    Text(person.name,Modifier.weight(1f).padding(horizontal=12.dp),color=TextPrimary)
+                                    Text("${person.trackIds.size} 首",color=TextSecondary)
+                                }
+                            }
+                            if(all && hit.artists.size>2) item { TextButton({selectGroup(Group.ARTIST)}) { Text("全部歌手 ›") } }
                         }
-                        Text(formatMs(tr.durationMs), color = TextSecondary, fontSize = 12.sp)
+                        if(display(Group.ALBUM) && hit.albums.isNotEmpty()) {
+                            item { SectionLabel("专辑",hit.albums.size) }
+                            item { LazyRow(state=covers,contentPadding=PaddingValues(horizontal=16.dp),
+                                horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                                items(hit.albums.size) { i ->
+                                    val tr=hit.albums[i]
+                                    Column(Modifier.width(126.dp).clickable { album(tr) }) {
+                                        TrackArtwork(tr.id,LibraryRepository.trackUri(tr.id),126.dp,14.dp,coverFile=tags[tr.id]?.coverFile)
+                                        Text(tr.album.ifBlank { "未知专辑" },Modifier.padding(top=5.dp),color=TextPrimary,
+                                            fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                        Text(tr.albumArtist.ifBlank { tr.artist },color=TextSecondary,fontSize=12.sp,
+                                            maxLines=1,overflow=TextOverflow.Ellipsis)
+                                    }
+                                }
+                            } }
+                        }
+                        if(display(Group.FOLDER) && folders.isNotEmpty()) {
+                            item { SectionLabel("文件夹",folders.size) }
+                            items(if(all) minOf(2,folders.size) else folders.size) { i ->
+                                val (path,count)=folders[i]
+                                Row(Modifier.fillMaxWidth().clickable { folder(path) }.padding(horizontal=16.dp)
+                                    .heightIn(min=58.dp),verticalAlignment=Alignment.CenterVertically) {
+                                    Icon(Icons.Rounded.Folder,null,tint=Amber)
+                                    Column(Modifier.weight(1f).padding(horizontal=10.dp)) {
+                                        Text(path.substringAfterLast('/'),color=TextPrimary,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                        Text("$count 首 · $path",color=TextSecondary,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                    }
+                                    TextButton({directory=path;filter=Group.SONG;type("");focus.requestFocus()}) { Text("在此搜") }
+                                }
+                            }
+                        }
+                        if(all && folders.size>2) item { TextButton({selectGroup(Group.FOLDER)}) { Text("全部文件夹 ›") } }
+                        if(display(Group.SONG) && hit.songs.isNotEmpty()) item { SectionLabel("歌曲",hit.songs.size) }
+                        if(display(Group.SONG)) itemsIndexed(hit.songs,key={_,tr->"song-${tr.id}"}) { i,tr ->
+                            Row(Modifier.fillMaxWidth().clickable { play(hit.songs,i) }
+                                .padding(start=16.dp,end=4.dp,top=6.dp,bottom=6.dp),verticalAlignment=Alignment.CenterVertically) {
+                                TrackArtwork(tr.id,LibraryRepository.trackUri(tr.id),48.dp,coverFile=tags[tr.id]?.coverFile)
+                                Column(Modifier.weight(1f).padding(horizontal=12.dp)) {
+                                    Text(tr.title,color=if(activeId==tr.id) Amber else TextPrimary,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                    Text(tr.artist.ifBlank { tr.albumArtist },color=TextSecondary,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                }
+                                Text(formatMs(tr.durationMs),color=TextSecondary,fontSize=12.sp)
+                                IconButton({options(tr)}) { Icon(Icons.Rounded.MoreVert,"曲目操作",tint=TextSecondary) }
+                            }
+                        }
                     }
                 }
             }

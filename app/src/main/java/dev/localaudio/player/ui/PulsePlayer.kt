@@ -66,6 +66,7 @@ internal fun PulsePlayer(
     title: String, artist: String, album: String, summary: String,
     position: Long, duration: Long, accent: Color, dock: @Composable () -> Unit,
     canSeek: Boolean, seek: (Long) -> Unit, back: () -> Unit, lyrics: () -> Unit,
+    albumLink:(()->Unit)?, artistLinks:List<String>, artistLink:(String)->Unit, folderLink:(()->Unit)?,
     usb:Boolean, dsd:Boolean, info: () -> Unit, more: () -> Unit, appearance: () -> Unit
 ) {
     var analysis by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
@@ -87,28 +88,51 @@ internal fun PulsePlayer(
             val live by rememberUpdatedState(t)
             val goBack by rememberUpdatedState(back)
             val goLyrics by rememberUpdatedState(lyrics)
-            var shift by remember(id) { mutableFloatStateOf(0f) }
-            val dx by animateFloatAsState(shift, spring(stiffness = Spring.StiffnessMedium), label = "swipe")
-            Box(cover.size(side).graphicsLayer { translationX = dx }
+            var shift by remember(id) { mutableStateOf(Offset.Zero) }
+            var hint by remember(id) { mutableStateOf("") }
+            val dx by animateFloatAsState(if(reduced) 0f else shift.x, spring(stiffness = Spring.StiffnessMedium), label = "swipe")
+            val dy by animateFloatAsState(if(reduced) 0f else shift.y, spring(stiffness = Spring.StiffnessMedium), label = "pull")
+            Box(cover.size(side).graphicsLayer {
+                translationX=dx
+                translationY=dy
+                scaleX=1f-(abs(dy)/size.height.coerceAtLeast(1f)).coerceAtMost(.09f)
+                scaleY=scaleX
+            }
                 .clip(RoundedCornerShape(18.dp)).background(Color(0xFF252934))
                 .pointerInput(id) {
                     var x = 0f
                     var y = 0f
                     val threshold = 48.dp.toPx()
-                    detectDragGestures(onDragStart = { x = 0f; y = 0f },
-                        onDragCancel = { shift = 0f },
+                    var horizontal:Boolean?=null
+                    fun release() { shift=Offset.Zero; hint="" }
+                    detectDragGestures(onDragStart = { x=0f; y=0f; horizontal=null },
+                        onDragCancel = { release() },
                         onDragEnd = {
-                            shift = 0f
-                            if (abs(x) > abs(y)) {
-                                if (x < -threshold) live.next?.invoke()
-                                else if (x > threshold) live.previous?.invoke()
-                            } else if (y > threshold) goBack()
-                            else if (y < -threshold && id >= 0) goLyrics()
-                        }) { change, delta ->
+                            release()
+                            if(horizontal==true) {
+                                if(x < -threshold) live.next?.invoke()
+                                else if(x > threshold) live.previous?.invoke()
+                            } else if(horizontal==false) {
+                                if(y>threshold) goBack()
+                                else if(y < -threshold && id>=0) goLyrics()
+                            }
+                        }) { change,delta ->
                             change.consume()
-                            x += delta.x
-                            y += delta.y
-                            shift = (x * .23f).coerceIn(-threshold, threshold)
+                            x+=delta.x
+                            y+=delta.y
+                            if(horizontal==null && maxOf(abs(x),abs(y))>viewConfiguration.touchSlop)
+                                horizontal=abs(x)>abs(y)
+                            val distance=if(horizontal==true) x else y
+                            val travel=(distance*.28f).coerceIn(-threshold,threshold)
+                            shift=if(horizontal==true) Offset(travel,0f) else Offset(0f,travel)
+                            hint=when {
+                                horizontal==null || abs(distance)<=threshold -> ""
+                                horizontal==true && x<0 -> if(live.next!=null) "松开 · 下一首" else "已到末尾"
+                                horizontal==true -> if(live.previous!=null) "松开 · 上一首" else "已到开头"
+                                y>0 -> "松开 · 返回"
+                                id>=0 -> "松开 · 歌词"
+                                else -> ""
+                            }
                         }
                 }.combinedClickable(onClick = back, onClickLabel = "返回曲库",
                     onLongClick = appearance, onLongClickLabel = "播放页外观")) {
@@ -130,14 +154,29 @@ internal fun PulsePlayer(
                 }
                 Box(Modifier.matchParentSize().background(Brush.verticalGradient(
                     listOf(Color.Transparent, Color.Transparent, Color.Black.copy(.35f)))))
+                if(hint.isNotEmpty()) Text(hint,Modifier.align(Alignment.TopCenter).padding(top=12.dp)
+                    .background(Ink,CircleShape).padding(horizontal=16.dp,vertical=8.dp),
+                    color=Snow,fontSize=13.sp,fontWeight=FontWeight.Bold)
                 Column(Modifier.align(Alignment.BottomStart).padding(6.dp)) {
                     Text(title.ifBlank { "从曲库选择歌曲" },
                         Modifier.clip(CircleShape).background(Ink).padding(horizontal = 12.dp, vertical = 4.dp),
                         color = Snow, fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(3.dp))
-                    Text(listOf(artist, album).filter { it.isNotBlank() }.joinToString("  –  ").ifBlank { "澄音  /  CHENGYIN" },
-                        Modifier.clip(CircleShape).background(Ink).padding(horizontal = 11.dp, vertical = 3.dp),
-                        color = Snow, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val creditScroll=rememberScrollState()
+                    LaunchedEffect(id) { creditScroll.scrollTo(0) }
+                    Row(Modifier.padding(top=3.dp).clip(RoundedCornerShape(16.dp)).background(Ink)
+                        .horizontalScroll(creditScroll),verticalAlignment=Alignment.CenterVertically) {
+                        if(artistLinks.isNotEmpty()) artistLinks.forEach { name ->
+                            SleeveLink(name,"查看歌手") { artistLink(name) }
+                        } else if(artist.isNotBlank()) SleeveLink(artist,"",null)
+                        if(album.isNotBlank()) {
+                            if(artistLinks.isNotEmpty() || artist.isNotBlank()) Text("·",color=Snow.copy(.7f))
+                            SleeveLink(album,"查看专辑",albumLink)
+                        }
+                        if(folderLink!=null) IconButton(folderLink,Modifier.size(48.dp)) {
+                            Icon(Icons.Rounded.Folder,"打开所在文件夹",Modifier.size(19.dp),tint=Snow)
+                        }
+                    }
                     Row(Modifier.fillMaxWidth().padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                         Row(Modifier.clip(CircleShape).background(if (TextPrimary.luminance() > .5f) Ink else Snow.copy(.95f))) {
                             ListeningActions(id)
@@ -199,6 +238,13 @@ internal fun PulsePlayer(
             }
         }
     }
+}
+
+@Composable
+private fun SleeveLink(name:String, label:String, action:(()->Unit)?) {
+    Text(name,Modifier.then(if(action==null) Modifier else Modifier.clickable(onClickLabel=label,onClick=action))
+        .heightIn(min=48.dp).wrapContentHeight().padding(horizontal=12.dp),
+        color=Snow,fontWeight=FontWeight.SemiBold,fontSize=13.sp,maxLines=1)
 }
 
 @Composable

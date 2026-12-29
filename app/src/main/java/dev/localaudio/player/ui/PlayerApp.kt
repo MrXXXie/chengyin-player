@@ -493,11 +493,56 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
             mutableStateOf(if (nova && tabs == DEFAULT_BOTTOM_TABS) "home" else "")
         }
         var pulseQuery by rememberSaveable { mutableStateOf("") }
+        val browserState=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+        var searchParent by rememberSaveable { mutableStateOf("") }
+        var detailOrigin by rememberSaveable { mutableStateOf("") }
+        var playerOrigin by rememberSaveable { mutableStateOf("") }
+        fun openSearchOverlay() {
+            searchParent=browser.takeIf { it=="home" || it=="library" }.orEmpty()
+            browser="search"
+        }
+        fun closeOverlay() {
+            browser=if(browser=="search") searchParent else ""
+            searchParent=""
+        }
+        fun leaveDetail() {
+            detail=null
+            if(detailOrigin=="player") selectTab(MainTab.PLAYER)
+            else if(detailOrigin.isNotEmpty()) browser=detailOrigin
+            detailOrigin=""
+        }
+        fun leavePlayer() {
+            selectTab(MainTab.LIBRARY)
+            if(playerOrigin.isNotEmpty()) browser=playerOrigin
+            playerOrigin=""
+        }
+        fun browseAlbum(song:TrackEntity,origin:String) {
+            resolvedAlbumIndex.keyOf(song.id)?.let {
+                detailOrigin=origin
+                detail="album:"+it.encode()
+                browser=""
+                selectTab(MainTab.LIBRARY)
+            }
+        }
+        fun browseArtist(name:String,origin:String) {
+            detailOrigin=origin
+            detail="artist:$name"
+            browser=""
+            selectTab(MainTab.LIBRARY)
+        }
+        fun openFolder(path:String) {
+            detailOrigin=""
+            playerOrigin=""
+            detail=null
+            browser=""
+            request=LibraryTab.FOLDERS to path
+            selectTab(MainTab.LIBRARY)
+        }
         val pulseDock: @Composable () -> Unit = {
             PulseDock(
                 library = { browser = if (nova) "home" else "library" },
                 eq = { showEq = true },
-                search = { browser = "search" },
+                search = { openSearchOverlay() },
                 menu = { settingsOpen = true }
             )
         }
@@ -529,7 +574,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
             }
         }
         BackHandler(enabled = tab != MainTab.LIBRARY) {
-            selectTab(MainTab.LIBRARY)
+            if(tab==MainTab.PLAYER && pulse) leavePlayer() else selectTab(MainTab.LIBRARY)
         }
 
         Box(
@@ -768,7 +813,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                         onAlbumAction = null,
                                         currentMediaId = currentMediaId,
                                         isPlaying = playingNow,
-                                        onBack = { detail = null },
+                                        onBack = { leaveDetail() },
                                         onPlay = playList,
                                         onShuffle = shuffleList,
                                         onOpenArtist = { artist -> detail = "artist:$artist" },
@@ -792,7 +837,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                             enrichments = enrichments,
                                             currentMediaId = currentMediaId,
                                             isPlaying = playingNow,
-                                            onBack = { detail = null },
+                                            onBack = { leaveDetail() },
                                             onPlay = playList,
                                             onShuffle = shuffleList,
                                             onOpenAlbum = { albumKey ->
@@ -913,7 +958,18 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                                 else if (!useUacTrack && !live.enabled &&
                                                     controller?.currentMediaItem?.mediaId == snapshot.mediaId) controller?.seekTo(ms)
                                             },
-                                            back = { selectTab(MainTab.LIBRARY) },
+                                            back = { leavePlayer() },
+                                            albumLink = item?.takeIf { album.isNotBlank() }?.let { song ->
+                                                { browseAlbum(song,"player") }
+                                            },
+                                            artistLinks = remember(item?.id,artist) {
+                                                if(item==null) emptyList() else dev.localaudio.player.data.MatchRules.artists(
+                                                    activeEnrichment?.artist?.ifBlank { item.artist } ?: item.artist)
+                                            },
+                                            artistLink = { name -> browseArtist(name,"player") },
+                                            folderLink = item?.folder?.trim('/')?.takeIf { it.isNotBlank() }?.let { path ->
+                                                { openFolder(path) }
+                                            },
                                             lyrics = { if (activeId >= 0) lyricsTrackId = activeId },
                                             usb = useUacTrack, dsd = item?.looksLikeDsd() == true, info = { pulseInfo = true },
                                             more = { item?.let { moreTrack = it } },
@@ -984,53 +1040,53 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                         onOpenEq = { pulseInfo = false; showEq = true })
                 }
             }
-            if (browser.isNotEmpty()) FullScreenOverlay({ browser = "" }) {
+            if (browser.isNotEmpty()) FullScreenOverlay({ closeOverlay() }) {
+              browserState.SaveableStateProvider(browser) {
                 val categoryAction: (LibraryTab) -> Unit = { page ->
+                        playerOrigin=""
+                        detailOrigin=""
                         browser = ""
                         detail = null
                         request = page to ""
                         selectTab(MainTab.LIBRARY)
                 }
-                val albumAction: (TrackEntity) -> Unit = { song ->
-                        resolvedAlbumIndex.keyOf(song.id)?.let {
-                            detail = "album:" + it.encode()
-                            browser = ""
-                            selectTab(MainTab.LIBRARY)
-                        }
-                }
+                val albumAction: (TrackEntity) -> Unit = { song -> browseAlbum(song,browser) }
                 val playAction: (List<TrackEntity>, Int) -> Unit = { list, index ->
                         val song = list[index]
-                        browser = ""
+                        val origin=browser
                         if (UsbDirectStore.snapshot().enabled) {
+                            browser=""
+                            playerOrigin=origin
                             controller?.pause()
                             UsbDirectPlayer.play(context, list, index)
                             selectTab(MainTab.PLAYER)
                         } else if (song.looksLikeDsd()) {
-                            scope.launch { snackbar.showSnackbar("DSD 需要 USB DAC 直连") }
+                            android.widget.Toast.makeText(context,"DSD 需要 USB DAC 直连",android.widget.Toast.LENGTH_SHORT).show()
                         } else if (controller != null) {
+                            browser=""
+                            playerOrigin=origin
                             playFrom(list, index, controller)
                             selectTab(MainTab.PLAYER)
-                        } else scope.launch { snackbar.showSnackbar("正在连接播放服务") }
+                        } else android.widget.Toast.makeText(context,"正在连接播放服务",android.widget.Toast.LENGTH_SHORT).show()
                 }
                 if (browser == "home" && nova) {
                     AfterglowHome(resolvedData, resolvedAlbumIndex, enrichments,
                         remember(resolvedData,activeId) { resolvedData.firstOrNull { it.id == activeId } }, transport, playbackPosition, playbackDuration,
                         library = { browser = "" }, category = categoryAction,
-                        search = { browser = "search" }, settings = { browser = ""; settingsOpen = true },
+                        search = { openSearchOverlay() }, settings = { browser = ""; settingsOpen = true },
                         addMusic = { browser = ""; scanNow() },
-                        player = { browser = ""; selectTab(MainTab.PLAYER) },
+                        player = { playerOrigin=browser; browser = ""; selectTab(MainTab.PLAYER) },
                         lyrics = { browser = ""; if (activeId >= 0) lyricsTrackId = activeId },
                         openAlbum = albumAction, play = playAction)
                 } else PulseBrowser(browser == "search", pulseQuery, { pulseQuery = it },
                     resolvedData, resolvedAlbumIndex, libraryLookup, enrichments,
-                    close = { browser = "" }, search = { browser = "search" },
+                    close = { closeOverlay() }, search = { openSearchOverlay() },
                     category = categoryAction, queue = { browser = ""; transport.show() },
-                    player = { browser = ""; selectTab(MainTab.PLAYER) }, album = albumAction,
-                    artist = { name ->
-                        detail = "artist:$name"
-                        browser = ""
-                        selectTab(MainTab.LIBRARY)
-                    }, play = playAction)
+                    player = { playerOrigin=browser; browser = ""; selectTab(MainTab.PLAYER) }, album = albumAction,
+                    artist = { name -> browseArtist(name,browser) },
+                    folder = { openFolder(it) }, activeId=activeId, transport=transport,
+                    options = { moreTrack=it }, play = playAction)
+              }
             }
             val applyLook: (Look) -> Unit = { next ->
                 val clean = next.copy(themeMode = next.themeMode.takeIf { it == "light" || it == "dark" || it == "system" } ?: "system")
@@ -1325,8 +1381,12 @@ private fun NowPlayingBar(
         label = "npProgress"
     )
     if (LocalLook.current in 3..4) {
+        val reduced=rememberReduceMotion()
+        val wash by animateColorAsState(accent,tween(if(reduced) 0 else 360),label="miniArtwork")
+        val ink=androidx.compose.ui.graphics.lerp(TextPrimary,wash,.23f)
         Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp)
-            .clip(RoundedCornerShape(18.dp)).background(Surface2)
+            .clip(RoundedCornerShape(18.dp)).background(Brush.horizontalGradient(listOf(
+                androidx.compose.ui.graphics.lerp(Surface2,wash,.24f),Surface2)))
             .transportGestures(transport, true, onOpen).clickable(onClick = onOpen)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -1334,10 +1394,10 @@ private fun NowPlayingBar(
                 Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                     Text(title.ifBlank { "未知曲目" }, fontSize = 15.sp, color = TextPrimary,
                         maxLines = 1, fontWeight = FontWeight.Bold, overflow = TextOverflow.Ellipsis)
-                    Text(artist.ifBlank { statusLabel }, fontSize = 12.sp, color = TextSecondary,
+                    Text(artist.ifBlank { statusLabel }, fontSize = 12.sp, color = ink,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                IconButton(onClick = onToggle, enabled = enabled, modifier = Modifier.background(TextPrimary, CircleShape)) {
+                IconButton(onClick = onToggle, enabled = enabled, modifier = Modifier.background(ink, CircleShape)) {
                     Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         if (isPlaying) "暂停" else "播放", tint = Obsidian)
                 }
@@ -1347,7 +1407,7 @@ private fun NowPlayingBar(
                 }
             }
             LinearProgressIndicator(progress = { animatedProgress }, modifier = Modifier.fillMaxWidth().height(2.dp),
-                color = Amber, trackColor = Surface3)
+                color = ink, trackColor = Surface3)
         }
         return
     }

@@ -43,6 +43,17 @@ internal fun AfterglowHome(tracks:List<TrackEntity>, index:AlbumIndex, tags:Map<
                     .distinctBy { index.keyOf(it.id) }.take(14).toList(), ArtistIndex.build(tracks,index).size)
         }
     }
+    val historyPrefs=rememberPrefs("recent")
+    val recentIds=remember(current?.id,t.playing) {
+        historyPrefs.getString("ids","").orEmpty().split(',').mapNotNull(String::toLongOrNull).distinct()
+    }
+    val listened by produceState<List<TrackEntity>>(emptyList(),tracks,recentIds) {
+        value=withContext(Dispatchers.Default) {
+            val byId=tracks.associateBy { it.id }
+            recentIds.mapNotNull { byId[it] }.distinctBy { index.keyOf(it.id) }.take(14)
+        }
+    }
+    var recentMode by rememberSaveable { mutableStateOf(false) }
     val featured = current ?: shelf?.recent?.firstOrNull()
     val uri = featured?.let { LibraryRepository.trackUri(it.id) }
     val art = featured?.let { tags[it.id]?.coverFile }
@@ -154,17 +165,28 @@ internal fun AfterglowHome(tracks:List<TrackEntity>, index:AlbumIndex, tags:Map<
                     }
                 }
             }
-            if (shelf?.recent?.isNotEmpty()==true) item {
-                Text("新近入库",Modifier.padding(start=17.dp,top=20.dp,bottom=10.dp),color=TextPrimary,
-                    fontWeight=FontWeight.Bold,fontSize=19.sp)
-                val recent = shelf?.recent.orEmpty()
-                LazyRow(contentPadding=PaddingValues(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+            if (shelf?.recent?.isNotEmpty()==true) item(key="sleeves") {
+                val history=recentMode && listened.isNotEmpty()
+                val recent = if(history) listened else shelf?.recent.orEmpty()
+                Row(Modifier.fillMaxWidth().padding(start=17.dp,end=8.dp,top=8.dp).heightIn(min=48.dp),
+                    verticalAlignment=Alignment.CenterVertically) {
+                    Text(if(history) "最近听过" else "新近入库",Modifier.weight(1f),color=TextPrimary,
+                        fontWeight=FontWeight.Bold,fontSize=19.sp)
+                    if(listened.isNotEmpty()) TextButton({recentMode=!history}) {
+                        Icon(if(history) Icons.Rounded.Album else Icons.Rounded.History,null,Modifier.size(18.dp),tint=highlight)
+                        Text(if(history) "  新近入库" else "  最近听过",color=highlight)
+                    }
+                }
+                val shelfScroll=rememberLazyListState()
+                val historyScroll=rememberLazyListState()
+                LazyRow(state=if(history) historyScroll else shelfScroll,
+                    contentPadding=PaddingValues(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                     items(recent,key={it.id}) { tr ->
                         Column(Modifier.width(126.dp).clickable { openAlbum(tr) }) {
                             TrackArtwork(tr.id,LibraryRepository.trackUri(tr.id),126.dp,12.dp,coverFile=tags[tr.id]?.coverFile)
                             Text(tr.album.ifBlank { tr.title },Modifier.padding(top=6.dp),color=TextPrimary,
                                 fontWeight=FontWeight.SemiBold,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-                            Text(tr.artist.ifBlank { tr.albumArtist },color=TextSecondary,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                            Text(tr.albumArtist.ifBlank { tr.artist },color=TextSecondary,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
                         }
                     }
                 }
