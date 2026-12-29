@@ -8,7 +8,8 @@
 |---|---|
 | 已公开版本 | [稳定版 v1.2.4](https://github.com/MrXXXie/chengyin-player/releases/tag/v1.2.4) · [独立 QA 预发布版 v1.5.0-rc.5 / 31](https://github.com/MrXXXie/chengyin-player/releases/tag/v1.5.0-rc.5) |
 | 可复现起点 | RC5 公开标签指向 `51c43a0`，对应[验收摘要](docs/RC5.md)。开发前检查最新 main、目标分支和未提交修改，不强行退回旧标签 |
-| 下一项 | **UI-F1，修复歌手详情返回偏移**。随后处理 UI-F2、UI-F3，再进入 U1–U4。尚未开始这一轮改造 |
+| 本轮候选 | `fix/rc5-audio-reliability` · `9ec403f`。UI-F1–F3 已有[模拟器对照](docs/RC5_NAVIGATION.md)。按用户优先级先做 A05 / V07–11 的[音频可靠性修复](docs/RC5_AUDIO_RELIABILITY.md)，未发布 |
+| 下一项 | **A05：播放中 8.5 秒实物断开**，跟进多规格换流、Native 连播与外部回录，按[真机清单](docs/RC5_AUDIO_DEVICE.md)逐项记录。无设备可继续 C1 的 SAF 校正文件与异常输入、UI 真机无障碍复核和 1.6 独立原型 |
 | 并行保留 | 1.5 正式签名、旧正式包保数据升级、实物音频验收。设备不可用时继续独立软件项 |
 | 产品顺序 | 先让用户快速找到音乐并流畅操作，再优化 Android 内存，随后扩展解码兼容性，最后整合到 2.0 |
 
