@@ -1,5 +1,7 @@
 # 澄音 CHENGYIN 长期开发计划与接手指南
 
+> [Preview 6 余韵](docs/UI160P6.md) · 43879ca / 38 · feature/160-motion。U1–U4、M2 封面过渡、专注歌词、实时点阵与绘制优化。仅源码实现，构建及全部验收待 DeepSeek Harness。
+
 > [Preview 5 流光](docs/UI160P5.md) · 721b0cc / 37。本地分支 feature/160-flow，U1–U4 交互增量。仅完成源码，独立验收待 DeepSeek，未沿用 P4 的验收结论。
 
 > [Preview 4 双声道源码交接](docs/UI160P4.md) · 9950c5e / 36。U4、U3、M2、歌词校准增量。按用户分工仅实现，构建、测试和验收交 DeepSeek Harness，所有新增断言均 NOT RUN。
