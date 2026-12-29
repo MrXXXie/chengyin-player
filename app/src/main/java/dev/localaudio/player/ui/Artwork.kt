@@ -172,6 +172,18 @@ private suspend fun <T:Any> cachedArt(cache:LruCache<String,T>,key:String,load:s
     }
 }
 
+@Composable
+internal fun rememberSleeveLoader(): suspend (Long, Uri?, String?) -> Bitmap? {
+    val context = LocalContext.current
+    return remember(context) {
+        val loader: suspend (Long, Uri?, String?) -> Bitmap? = { id, uri, file ->
+            if (id < 0 || (uri == null && file.isNullOrBlank())) null
+            else loadArtwork(context, id, uri, file, COVER_PX)
+        }
+        loader
+    }
+}
+
 private suspend fun loadArtwork(
     context: Context,
     trackId: Long,

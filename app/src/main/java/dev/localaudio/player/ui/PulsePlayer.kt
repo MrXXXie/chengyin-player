@@ -67,10 +67,15 @@ internal fun PulsePlayer(
     position: Long, duration: Long, accent: Color, dock: @Composable () -> Unit,
     canSeek: Boolean, seek: (Long) -> Unit, back: () -> Unit, lyrics: () -> Unit,
     albumLink:(()->Unit)?, artistLinks:List<String>, artistLink:(String)->Unit, folderLink:(()->Unit)?,
-    usb:Boolean, dsd:Boolean, info: () -> Unit, more: () -> Unit, appearance: () -> Unit
+    usb:Boolean, dsd:Boolean, unobscured:Boolean, info: () -> Unit, more: () -> Unit, appearance: () -> Unit
 ) {
     var analysis by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    if(analysis) SignalView(id,usb,dsd,t.playing,title,{ TransportBar(t,compact=true) }) { analysis=false }
+    val display=rememberPrefs("signal-view")
+    var pinned by remember { mutableStateOf(display.getBoolean("sleeveDots",false)) }
+    if(analysis) SignalView(id,usb,dsd,t.playing,title,pinned,{ show ->
+        pinned=show
+        display.edit().putBoolean("sleeveDots",show).apply()
+    },{ TransportBar(t,compact=true) }) { analysis=false }
     val reduced=rememberReduceMotion()
     val tint by animateColorAsState(accent, tween(if(reduced) 0 else 500), label = "sleeveTint")
     val ink = if (LocalLook.current==4) rememberSleeveInk(rememberArtworkBitmap(id,uri,coverFile=file)) else null
@@ -141,21 +146,15 @@ internal fun PulsePlayer(
                 val previousIndex=remember { mutableIntStateOf(t.index) }
                 val direction=remember(id) { if(t.index<previousIndex.intValue) -1 else 1 }
                 SideEffect { previousIndex.intValue=t.index }
-                AnimatedContent(Triple(id, uri, file), transitionSpec = {
-                    if(reduced) fadeIn(tween(0)) togetherWith fadeOut(tween(0))
-                    else (slideInHorizontally(tween(340)){ direction*it/4 } +
-                    fadeIn(tween(230)) + scaleIn(tween(340), initialScale = .94f)) togetherWith
-                        (fadeOut(tween(195)) + slideOutHorizontally(tween(270)){ -direction*it/5 })
-                }, label = "sleeve") { src ->
-                    if (src.first >= 0) TrackArtwork(src.first, src.second, side, 18.dp, coverFile = src.third)
-                    else Box(Modifier.size(side).background(Brush.linearGradient(
-                        listOf(Color(0xFF4B6873), Color(0xFF172333), Color(0xFF685343)))),
-                        contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.GraphicEq, null, Modifier.size(side * .36f), Snow.copy(.55f))
-                    }
-                }
+                SleeveMotion(id,uri,file,direction,reduced,glow)
                 Box(Modifier.matchParentSize().background(Brush.verticalGradient(
                     listOf(Color.Transparent, Color.Transparent, Color.Black.copy(.35f)))))
+                if(pinned && !analysis && unobscured && t.playing && !dsd && id>=0 && !reduced && side>=228.dp) {
+                    Box(Modifier.align(Alignment.TopStart).padding(12.dp)
+                        .graphicsLayer { alpha=if(hint.isBlank()) 1f else 0f }) {
+                        SleeveSpectrum(id,usb,glow)
+                    }
+                }
                 if(hint.isNotEmpty()) Text(hint,Modifier.align(Alignment.TopCenter).padding(top=12.dp)
                     .background(Ink,CircleShape).padding(horizontal=16.dp,vertical=8.dp),
                     color=Snow,fontSize=13.sp,fontWeight=FontWeight.Bold)

@@ -37,7 +37,7 @@ import kotlin.math.*
 
 @Composable
 internal fun SignalView(id:Long, usb:Boolean, dsd:Boolean, active:Boolean, title:String,
-    controls:@Composable ()->Unit, close:()->Unit) {
+    pinned:Boolean, pin:(Boolean)->Unit, controls:@Composable ()->Unit, close:()->Unit) {
     Dialog(onDismissRequest=close,properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
         SyncDialogBars()
         var expanded by rememberSaveable { mutableStateOf(false) }
@@ -48,6 +48,11 @@ internal fun SignalView(id:Long, usb:Boolean, dsd:Boolean, active:Boolean, title
                 Column(Modifier.weight(1f)) {
                     Text("信号分析",fontSize=21.sp,fontWeight=FontWeight.Bold,color=TextPrimary)
                     Text(title,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis,color=TextSecondary)
+                }
+                if(!dsd) IconToggleButton(checked=pinned,onCheckedChange=pin,
+                    modifier=Modifier.background(if(pinned) Surface3 else Color.Transparent,CircleShape)) {
+                    Icon(Icons.Rounded.GraphicEq,"在播放封面显示点阵频谱",
+                        tint=if(pinned) TextPrimary else TextSecondary)
                 }
                 IconButton({expanded=!expanded}) {
                     Icon(if(expanded) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
@@ -76,11 +81,19 @@ internal fun SignalView(id:Long, usb:Boolean, dsd:Boolean, active:Boolean, title
 }
 
 private enum class Plot(val title:String) {
-    FFT("频谱"), WATER("瀑布"), WAVE("波形"), PHASE("相位"), METERS("电平")
+    FFT("频谱"), DOTS("点阵"), WATER("瀑布"), WAVE("波形"), PHASE("相位"), METERS("电平")
 }
 
 @Composable
-private fun ScopeReadout(usb:Boolean,expanded:Boolean,chartHeight:Dp) {
+internal fun SleeveSpectrum(id:Long,usb:Boolean,tone:Color) {
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    if(lifecycle.isAtLeast(Lifecycle.State.RESUMED)) key(id,usb) {
+        ScopeReadout(usb,false,38.dp,tone)
+    }
+}
+
+@Composable
+private fun ScopeReadout(usb:Boolean,expanded:Boolean,chartHeight:Dp,sleeve:Color?=null) {
     val prefs=rememberPrefs("signal-view")
     val plots=remember { Plot.values() }
     var mode by remember { mutableStateOf(plots.firstOrNull { it.name==prefs.getString("plot","") } ?: Plot.FFT) }
@@ -90,6 +103,7 @@ private fun ScopeReadout(usb:Boolean,expanded:Boolean,chartHeight:Dp) {
     var settings by remember { mutableStateOf(false) }
     var latest by remember { mutableStateOf<SpectrumStore.Levels?>(null) }
     var bands by remember { mutableStateOf(emptyList<Float>()) }
+    val peaks=remember { FloatArray(SpectrumStore.BAND_COUNT) }
     val history=remember { ArrayDeque<List<Float>>() }
     var highest by remember { mutableFloatStateOf(0f) }
     val ink=if(TextPrimary.luminance()>.5f) Color(0xff72eedb) else Color(0xff00685e)
@@ -99,7 +113,10 @@ private fun ScopeReadout(usb:Boolean,expanded:Boolean,chartHeight:Dp) {
         if(!usb) SystemScope.visible=tap
         onDispose { if(SystemScope.visible===tap) SystemScope.visible=null }
     }
-    LaunchedEffect(fps,usb) {
+    val limit = if(sleeve==null) fps else min(fps,20)
+    val waterfall = rememberUpdatedState(mode==Plot.WATER && sleeve==null)
+    LaunchedEffect(mode) { history.clear() }
+    LaunchedEffect(limit,usb) {
         // Collecting levels enables the bounded USB meter. Do not invalidate Compose on every producer event.
         if(usb) launch { SpectrumStore.levels.collect { } }
         var analyzer:SpectrumAnalyzer?=null
@@ -114,6 +131,7 @@ private fun ScopeReadout(usb:Boolean,expanded:Boolean,chartHeight:Dp) {
                 last=null
                 bands=emptyList()
                 history.clear()
+                peaks.fill(0f)
             }
             val block=if(usb) null else tap.latest()
             val usbLevel=if(usb) SpectrumStore.levels.value else null
@@ -138,13 +156,19 @@ private fun ScopeReadout(usb:Boolean,expanded:Boolean,chartHeight:Dp) {
                 if(prev==null || prev.window?.rate!=next.window?.rate || next.centerFrame<=prev.centerFrame ||
                     next.centerFrame-prev.centerFrame>(next.window?.rate ?: 48000)/2) {
                     history.clear()
+                    peaks.fill(0f)
                     bands=emptyList()
                     highest=0f
                 }
                 val fall=decay*(now-tick).coerceAtLeast(1)/1000f
                 val filtered=raw.mapIndexed { i,v -> max(v,(bands.getOrNull(i) ?: 0f)-fall) }
-                if(history.size>=96) history.removeFirst()
-                history.addLast(filtered)
+                filtered.forEachIndexed { i,v ->
+                    if(i < peaks.size) peaks[i]=max(v,peaks[i]-fall*.4f)
+                }
+                if(waterfall.value) {
+                    if(history.size>=96) history.removeFirst()
+                    history.addLast(filtered)
+                }
                 highest=max(highest,next.peak)
                 bands=filtered
                 latest=next
@@ -153,9 +177,19 @@ private fun ScopeReadout(usb:Boolean,expanded:Boolean,chartHeight:Dp) {
                 latest=null
                 bands=emptyList()
                 history.clear()
+                peaks.fill(0f)
             }
-            delay((1000L/fps).coerceAtLeast(25L))
+            delay((1000L/limit).coerceAtLeast(25L))
         }
+    }
+    if(sleeve!=null) {
+        if(latest?.window!=null && bands.isNotEmpty()) {
+            Canvas(Modifier.width(142.dp).height(chartHeight).clip(RoundedCornerShape(12.dp))
+                .background(Color.Black.copy(.66f)).padding(horizontal=9.dp,vertical=6.dp)) {
+                dotBands(bands,peaks,gain,sleeve,Color.White,8)
+            }
+        }
+        return
     }
     if(!expanded) Row(verticalAlignment=Alignment.CenterVertically) {
         Text(if(usb)"USB PCM · 输入窗口" else "系统路径 · 解码 PCM",Modifier.weight(1f),color=ink)
@@ -170,9 +204,24 @@ private fun ScopeReadout(usb:Boolean,expanded:Boolean,chartHeight:Dp) {
         Text("频谱回落 %.1f / 秒".format(decay),color=TextPrimary)
         Slider(decay,{decay=it},valueRange=.5f..6f,onValueChangeFinished={prefs.edit().putFloat("decay",decay).apply()})
     }
-    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+    val strip=rememberScrollState()
+    val reduced=rememberReduceMotion()
+    LaunchedEffect(mode,strip.maxValue) {
+        val extent=strip.maxValue
+        if(extent!=Int.MAX_VALUE && extent>0) {
+            val target=(extent.toFloat()*mode.ordinal/plots.lastIndex).roundToInt()
+            if(reduced) strip.scrollTo(target) else strip.animateScrollTo(target)
+        }
+    }
+    var swipe by remember { mutableFloatStateOf(0f) }
+    val threshold=with(androidx.compose.ui.platform.LocalDensity.current) { 48.dp.toPx() }
+    fun select(plot:Plot) {
+        mode=plot
+        prefs.edit().putString("plot",plot.name).apply()
+    }
+    Row(Modifier.horizontalScroll(strip),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
         plots.forEach { plot ->
-            FilterChip(mode==plot,{mode=plot;prefs.edit().putString("plot",plot.name).apply()},{Text(plot.title)})
+            FilterChip(mode==plot,{select(plot)},{Text(plot.title)})
         }
     }
     val level=latest
@@ -180,7 +229,16 @@ private fun ScopeReadout(usb:Boolean,expanded:Boolean,chartHeight:Dp) {
     val sheet=Surface1
     val grid=TextSecondary.copy(.19f)
     val caption=TextSecondary
-    Box(Modifier.fillMaxWidth().heightIn(min=chartHeight).clip(RoundedCornerShape(15.dp)).background(sheet)) {
+    Box(Modifier.fillMaxWidth().heightIn(min=chartHeight).clip(RoundedCornerShape(15.dp)).background(sheet)
+        .pointerInput(mode,threshold) {
+            detectHorizontalDragGestures(onDragStart={swipe=0f},onDragCancel={swipe=0f},
+                onDragEnd={
+                    if(abs(swipe)>=threshold) {
+                        val index=(mode.ordinal + if(swipe<0) 1 else -1).mod(plots.size)
+                        select(plots[index])
+                    }
+                }) { change,amount -> change.consume();swipe+=amount }
+        }) {
         if(frame==null || level==null) Text("等待有效 PCM 样本",Modifier.align(Alignment.Center),color=TextSecondary)
         else if(mode==Plot.METERS) ChannelReadings(frame,level,ink,warm)
         else if(mode==Plot.PHASE && frame.mono) Text("单声道没有声道间相位",Modifier.align(Alignment.Center),color=TextSecondary)
@@ -190,6 +248,7 @@ private fun ScopeReadout(usb:Boolean,expanded:Boolean,chartHeight:Dp) {
             for(i in 1..3) drawLine(grid,Offset(0f,i*h/4),Offset(w,i*h/4))
             val step=w/bands.size.coerceAtLeast(1)
             when(mode) {
+                Plot.DOTS -> dotBands(bands,peaks,gain,ink,warm,22)
                 Plot.FFT,Plot.WATER -> {
                     if(mode==Plot.WATER) {
                         val rh=h/96
@@ -255,7 +314,27 @@ private fun ScopeReadout(usb:Boolean,expanded:Boolean,chartHeight:Dp) {
         if(!expanded && mode!=Plot.METERS) ChannelReadings(frame,level,ink,warm)
         TextButton({highest=0f}) { Text("采样峰值保持  "+dbLabel(highest)+"  ·  重置",color=ink) }
     }
-    if(!expanded) Text("采样窗口 · 频谱为相对强度，电平 −72 至 0 dBFS。不能据此判断瞬态丢失、DAC 输出或实际声压。",color=caption,fontSize=12.sp)
+    if(!expanded) Text("左右滑动切换图表 · 顶栏频谱按钮可叠加到播放封面\n采样窗口 · 频谱为相对强度，电平 −72 至 0 dBFS。不能据此判断瞬态丢失、DAC 输出或实际声压。",color=caption,fontSize=12.sp)
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.dotBands(
+    bands:List<Float>,peaks:FloatArray,gain:Float,low:Color,high:Color,rows:Int
+) {
+    val dx=size.width/bands.size.coerceAtLeast(1)
+    val dy=size.height/rows
+    val radius=min(dx,dy)*.39f
+    bands.forEachIndexed { i,level ->
+        val lit=(level*gain*rows).roundToInt().coerceIn(0,rows)
+        val crest=((peaks.getOrNull(i) ?: 0f)*gain*rows).roundToInt().coerceIn(0,rows)
+        repeat(rows) { j ->
+            val color=when {
+                j==crest-1 -> high
+                j<lit -> lerp(low,high,j.toFloat()/rows)
+                else -> low.copy(alpha=.11f)
+            }
+            drawCircle(color,radius,Offset((i+.5f)*dx,size.height-(j+.5f)*dy))
+        }
+    }
 }
 
 private fun dbLabel(v:Float)=if(v<=0) "−∞ dBFS" else "%.1f dBFS".format(20f*log10(v))

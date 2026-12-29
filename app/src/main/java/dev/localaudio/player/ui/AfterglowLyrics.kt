@@ -47,18 +47,34 @@ internal fun AfterglowLyrics(title:String, artist:String, lines:List<LyricLine>,
     val reduced = rememberReduceMotion()
     val dragged by state.interactionSource.collectIsDraggedAsState()
     var following by rememberSaveable(id) { mutableStateOf(true) }
-    val lyricClock=position-offsetMs
+    var focus by rememberSaveable { mutableStateOf(false) }
+    val focused = focus && (lines.isNotEmpty() || plain.isNotEmpty())
+    androidx.activity.compose.BackHandler(focused) { focus=false }
+    val total = duration.coerceAtLeast(1)
+    var drag by remember(id,duration,seek!=null) { mutableStateOf<Float?>(null) }
+    val shown = drag?.let { (it.toDouble()*total).toLong() } ?: position
+    val lyricClock=shown-offsetMs
     val playing = lines.binarySearchBy(lyricClock) { it.timeMs }.let { if (it < 0) -it - 2 else it }
     LaunchedEffect(dragged) { if (dragged && lines.isNotEmpty()) following = false }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         FlowingLight(ink,moving && drift,Modifier.matchParentSize())
+        Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+            listOf(Obsidian.copy(.60f),Obsidian.copy(.24f),Obsidian.copy(.62f)))))
         val wide = maxWidth >= 580.dp && maxWidth > maxHeight
         val compact = maxHeight < 420.dp
         val side = if (wide) minOf(maxWidth*.32f, maxHeight*.43f) else 50.dp
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically) {
                 IconButton(close) { Icon(Icons.Rounded.KeyboardArrowDown,"收起歌词",tint=TextPrimary) }
-                Text("沉浸歌词",Modifier.weight(1f),fontWeight=FontWeight.Bold,color=TextPrimary,maxLines=1)
+                Text(if(focused) title else "沉浸歌词",Modifier.weight(1f),fontWeight=FontWeight.Bold,
+                    overflow=TextOverflow.Ellipsis,color=TextPrimary,maxLines=1)
+                if(lines.isNotEmpty() || plain.isNotEmpty()) IconButton({drag=null;focus=!focus}) {
+                    Icon(if(focused) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                        if(focused) "显示歌词工具" else "专注阅读",tint=bright)
+                }
+                if(!focused) Row(Modifier.widthIn(max=190.dp).horizontalScroll(rememberScrollState()),
+                    verticalAlignment=Alignment.CenterVertically) {
+                if(compact && !wide) Box(Modifier.width(128.dp)) { tools() }
                 lookup()
                 if (hasExtra) TextButton({layers=!layers; prefs.edit().putBoolean("layers",layers).apply()}) {
                     Text(if (layers) "多行" else "单行",color=bright)
@@ -66,6 +82,7 @@ internal fun AfterglowLyrics(title:String, artist:String, lines:List<LyricLine>,
                 if(lines.isNotEmpty()) TextButton({words=!words; prefs.edit().putBoolean("sweep",words).apply()}) {
                     Text(if (words) "逐字" else "逐行",color=bright)
                 }
+            }
             }
             val heading: @Composable () -> Unit = {
                 Column(Modifier.padding(horizontal=12.dp),horizontalAlignment=if(wide) Alignment.CenterHorizontally else Alignment.Start) {
@@ -80,11 +97,11 @@ internal fun AfterglowLyrics(title:String, artist:String, lines:List<LyricLine>,
                     prefs.edit().putBoolean("drift",drift).apply()
                 },file)
             }
-            if(!wide) tools()
-            if(!wide) Row(Modifier.fillMaxWidth().padding(horizontal=22.dp,vertical=6.dp),
+            if(!wide && !focused && !compact) tools()
+            if(!wide && !focused && !compact) Row(Modifier.fillMaxWidth().padding(horizontal=22.dp,vertical=6.dp),
                 verticalAlignment=Alignment.CenterVertically) { cover(); heading() }
             Row(Modifier.weight(1f).fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                if(wide) Column(Modifier.fillMaxWidth(.40f).verticalScroll(rememberScrollState()),
+                if(wide && !focused) Column(Modifier.fillMaxWidth(.40f).verticalScroll(rememberScrollState()),
                     horizontalAlignment=Alignment.CenterHorizontally) {
                     tools()
                     cover()
@@ -94,10 +111,11 @@ internal fun AfterglowLyrics(title:String, artist:String, lines:List<LyricLine>,
                 BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
                     val spacing = maxHeight*.36f
                     val margin = with(LocalDensity.current) { spacing.roundToPx() }
-                    LaunchedEffect(playing,following,margin) {
-                        if (following && playing >= 0) {
-                            if (reduced || abs(playing-state.firstVisibleItemIndex)>5) state.scrollToItem(playing)
-                            else state.animateScrollToItem(playing)
+                    LaunchedEffect(playing,following,margin,layers,words,lines,reduced) {
+                        if (following && lines.isNotEmpty()) {
+                            val target = playing.coerceAtLeast(0)
+                            if (reduced || drag!=null || abs(target-state.firstVisibleItemIndex)>5) state.scrollToItem(target)
+                            else state.animateScrollToItem(target)
                         }
                     }
                     if (lines.isEmpty() && plain.isEmpty()) {
@@ -107,7 +125,8 @@ internal fun AfterglowLyrics(title:String, artist:String, lines:List<LyricLine>,
                             Text("点击顶部搜索按钮在线找歌词",color=TextSecondary,fontSize=13.sp)
                         }
                     } else LazyColumn(Modifier.fillMaxSize(),state=state,
-                        contentPadding=PaddingValues(horizontal=22.dp,vertical=if(lines.isEmpty())18.dp else spacing),
+                        contentPadding=PaddingValues(start=22.dp,end=22.dp,top=if(lines.isEmpty())18.dp else spacing,
+                            bottom=if(lines.isEmpty())18.dp else maxHeight*.58f),
                         verticalArrangement=Arrangement.spacedBy(if(compact) 10.dp else 19.dp)) {
                         if (lines.isEmpty()) items(plain.size) { i ->
                             Text(plain[i],Modifier.fillMaxWidth(),color=TextPrimary,textAlign=TextAlign.Center,
@@ -138,23 +157,21 @@ internal fun AfterglowLyrics(title:String, artist:String, lines:List<LyricLine>,
                             }
                         }
                     }
-                    if(!following) FilledTonalButton({following=true},Modifier.align(Alignment.BottomCenter)) {
+                    if(!following && lines.isNotEmpty()) FilledTonalButton({following=true},Modifier.align(Alignment.BottomCenter)) {
                         Text("回到当前行")
                     }
                 }
             }
-            Row(Modifier.padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically) {
-                Text(formatMs(position),color=TextPrimary,fontSize=12.sp)
-                val total = duration.coerceAtLeast(1)
-                var drag by remember(id){mutableStateOf<Float?>(null)}
+            if(!focused) Row(Modifier.padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically) {
+                Text(formatMs(shown),color=if(drag!=null) bright else TextPrimary,fontSize=12.sp)
                 Slider(value=drag ?: (position.toFloat()/total).coerceIn(0f,1f),
-                    onValueChange={drag=it},modifier=Modifier.weight(1f).padding(horizontal=10.dp),
+                    onValueChange={following=true;drag=it},modifier=Modifier.weight(1f).padding(horizontal=10.dp),
                     enabled=seek!=null && duration>0,onValueChangeFinished={
-                        drag?.let { seek?.invoke((it*total).toLong()) };drag=null
+                        drag?.let { seek?.invoke((it.toDouble()*total).toLong()) };drag=null
                     }, colors=SliderDefaults.colors(thumbColor=bright,activeTrackColor=bright))
                 Text(formatMs(duration),color=TextPrimary,fontSize=12.sp)
             }
-            controls()
+            if(!focused || !compact) controls()
         }
     }
 }

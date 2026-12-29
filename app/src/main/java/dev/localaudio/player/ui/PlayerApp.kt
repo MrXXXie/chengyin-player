@@ -971,7 +971,9 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                                 { openFolder(path) }
                                             },
                                             lyrics = { if (activeId >= 0) lyricsTrackId = activeId },
-                                            usb = useUacTrack, dsd = item?.looksLikeDsd() == true, info = { pulseInfo = true },
+                                            usb = useUacTrack, dsd = (useUacTrack && usbState.dsd) || item?.looksLikeDsd() == true,
+                                            unobscured = !LocalCovered.current && !pulseInfo && !settingsOpen && !appearanceOpen,
+                                            info = { pulseInfo = true },
                                             more = { item?.let { moreTrack = it } },
                                             appearance = { appearanceOpen = true })
                                     } else if (usbState.enabled) {

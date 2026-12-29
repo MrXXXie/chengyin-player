@@ -24,6 +24,11 @@ import androidx.compose.ui.unit.*
 import dev.localaudio.player.ui.theme.*
 
 import android.graphics.Bitmap
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.sin
@@ -98,28 +103,43 @@ internal fun DotPrint(ink:SleeveInk, modifier:Modifier) {
 @Composable
 internal fun FlowingLight(ink:SleeveInk, moving:Boolean, modifier:Modifier) {
     val reduced = rememberReduceMotion()
-    val phase = remember { Animatable(0f) }
-    LaunchedEffect(moving,reduced) {
-        if (!moving || reduced) return@LaunchedEffect
-        while (kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]?.isActive == true) {
-            val remaining = (1f - phase.value).coerceIn(0f,1f)
-            phase.animateTo(1f,tween((remaining*19000).toInt().coerceAtLeast(1),easing=LinearEasing))
-            phase.snapTo(0f)
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val running = moving && !reduced && lifecycle.isAtLeast(Lifecycle.State.RESUMED)
+    var phase by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(running) {
+        if (!running) return@LaunchedEffect
+        var previous = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            val delta = now - previous
+            if (delta < 32_000_000L) continue
+            previous = now
+            phase = (phase + delta.coerceAtMost(80_000_000L) / 19_000_000_000f) % 1f
         }
     }
     val base = Obsidian
-    Canvas(modifier) {
-        drawRect(base)
-        val t = phase.value*6.283185f
-        val w = size.width
-        val h = size.height
-        fun wash(color: Color, x: Float, y: Float) {
-            drawRect(Brush.radialGradient(listOf(color.copy(.52f),color.copy(0f)), Offset(w*x,h*y),size.maxDimension*.78f))
+    Spacer(modifier.drawWithCache {
+        val radius = size.maxDimension.coerceAtLeast(1f)*.78f
+        val origin = Offset(radius,radius)
+        val area = Size(radius*2,radius*2)
+        fun bloom(color:Color) = Brush.radialGradient(
+            listOf(color.copy(.52f),color.copy(0f)),origin,radius)
+        val a = bloom(ink.primary)
+        val b = bloom(ink.second)
+        val c = bloom(ink.third)
+        val d = bloom(lerp(ink.primary,ink.third,.5f))
+        val veil = Brush.horizontalGradient(listOf(base.copy(.12f),base.copy(.46f),base.copy(.12f)))
+        onDrawBehind {
+            drawRect(base)
+            val t = phase*6.283185f
+            fun wash(brush:Brush,x:Float,y:Float) {
+                translate(size.width*x-radius,size.height*y-radius) { drawRect(brush,size=area) }
+            }
+            wash(a,.25f+.22f*cos(t),.12f+.21f*sin(t))
+            wash(b,.86f+.19f*sin(t),.48f+.21f*cos(t))
+            wash(c,.22f+.26f*sin(t),.89f+.19f*cos(t))
+            wash(d,.48f+.48f*cos(t*2f),.52f+.36f*sin(t))
+            drawRect(veil)
         }
-        wash(ink.primary,.25f+.22f*cos(t),.12f+.21f*sin(t))
-        wash(ink.second,.86f+.19f*sin(t),.48f+.21f*cos(t))
-        wash(ink.third,.22f+.26f*sin(t),.89f+.19f*cos(t))
-        wash(lerp(ink.primary,ink.third,.5f),.48f+.48f*cos(t*2f),.52f+.36f*sin(t))
-        drawRect(Brush.horizontalGradient(listOf(base.copy(.12f),base.copy(.46f),base.copy(.12f))))
-    }
+    })
 }
