@@ -38,6 +38,12 @@ import dev.localaudio.player.ui.theme.Surface2
 import dev.localaudio.player.ui.theme.Surface3
 import dev.localaudio.player.ui.theme.lightPalette
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.abs
@@ -149,6 +155,23 @@ private suspend fun decodeArtwork(
     }
 }
 
+// Coalesce same-key misses without a per-track jobs map. Waiters cancel with their composable.
+private val decodeLocks=Array(32) { Mutex() }
+private val decodeSlots=Semaphore(if(artBudgetKb<=10*1024) 2 else 3)
+
+private suspend fun <T:Any> cachedArt(cache:LruCache<String,T>,key:String,load:suspend ()->T?):T? {
+    cache.get(key)?.let { return it }
+    return decodeLocks[key.hashCode() and 31].withLock {
+        cache.get(key) ?: decodeSlots.withPermit {
+            currentCoroutineContext().ensureActive()
+            val value=load()
+            currentCoroutineContext().ensureActive()
+            if(value!=null) cache.put(key,value)
+            value
+        }
+    }
+}
+
 private suspend fun loadArtwork(
     context: Context,
     trackId: Long,
@@ -157,10 +180,7 @@ private suspend fun loadArtwork(
     maxPx: Int
 ): Bitmap? {
     val key = artKey(trackId, coverFile, maxPx, uri?.toString())
-    artCache.get(key)?.let { return it }
-    val bmp = decodeArtwork(context, uri, coverFile, maxPx)
-    if (bmp != null) artCache.put(key, bmp)
-    return bmp
+    return cachedArt(artCache,key) { decodeArtwork(context,uri,coverFile,maxPx) }
 }
 
 @Composable
@@ -264,15 +284,7 @@ fun rememberArtworkBitmap(trackId: Long, uri: Uri?, px: Int = BG_PX, coverFile: 
             bmp = null
             return@LaunchedEffect
         }
-        bgCache.get(key)?.let {
-            bmp = it
-            return@LaunchedEffect
-        }
-        val small = decodeArtwork(context, uri, coverFile, target)
-        if (small != null) {
-            bgCache.put(key, small)
-            bmp = small
-        }
+        bmp=cachedArt(bgCache,key) { decodeArtwork(context,uri,coverFile,target) }
     }
     return bmp
 }
@@ -291,12 +303,12 @@ fun rememberArtworkColor(trackId: Long, uri: Uri? = null, coverFile: String? = n
             return@LaunchedEffect
         }
         if (uri == null && coverFile.isNullOrBlank()) return@LaunchedEffect
-        val tiny = decodeArtwork(context, uri, coverFile, COLOR_PX) ?: return@LaunchedEffect
-        val c = withContext(Dispatchers.Default) {
-            extractAccent(tiny).also { runCatching { tiny.recycle() } }
-        }
-        colorCache.put(key, c)
-        color = c
+        color=cachedArt(colorCache,key) {
+            val tiny=decodeArtwork(context,uri,coverFile,COLOR_PX) ?: return@cachedArt null
+            try {
+                withContext(Dispatchers.Default) { extractAccent(tiny) }
+            } finally { tiny.recycle() }
+        } ?: Amber
     }
     return color
 }

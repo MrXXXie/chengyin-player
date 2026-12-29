@@ -306,11 +306,59 @@ internal fun LibraryScreen(
         // Bound the toolbar independently so landscape, search and selection leave room for songs.
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val controls = rememberScrollState()
-            LaunchedEffect(tab, group, search, choosing) { controls.scrollTo(0) }
-            Column(Modifier.fillMaxWidth().heightIn(max = maxHeight * 0.43f).verticalScroll(controls)) {
-        androidx.compose.animation.AnimatedVisibility(!hidden || search || choosing || songs.isEmpty()) {
+            LaunchedEffect(tab,group,search,choosing) { controls.scrollTo(0) }
+            val railHeight=maxOf(48.dp,(26f*LocalDensity.current.fontScale+16f).dp)
+            val compactRail=maxHeight*.43f < 56.dp+railHeight && maxWidth>=480.dp
+            val categories:@Composable ()->Unit = {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // Equal touch areas on phones. Only overflow when the font or viewport requires it.
+            val cell = maxOf(48.dp, (48f * LocalDensity.current.fontScale).dp)
+            val itemWidth = maxOf(cell, maxWidth / tabOrder.size)
+            val rail=rememberScrollState()
+            val anchor=tabOrder.indexOf(tab)
+            val widthPx=with(LocalDensity.current) { itemWidth.roundToPx() }
+            LaunchedEffect(tab,tabOrder,widthPx,rail.maxValue) {
+                if(anchor>=0 && rail.maxValue>0 && rail.maxValue<Int.MAX_VALUE)
+                    rail.scrollTo((widthPx*anchor).coerceAtMost(rail.maxValue))
+            }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rail)) {
+            tabOrder.forEach { item ->
+                val active = item == tab
+                Box(
+                    modifier = Modifier
+                        .width(itemWidth).heightIn(min = 48.dp)
+                        .combinedClickable(
+                            onClick = {
+                                if (item != tab) {
+                                    tabName = item.id
+                                    group = ""
+                                    if (item == LibraryTab.FOLDERS) recentFolders = false
+                                }
+                            },
+                            onLongClick = { tabEditor = true },
+                            onLongClickLabel = "自定义分类栏"
+                        )
+                        .padding(vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(item.label, style=MaterialTheme.typography.labelLarge, maxLines=1, color=if(active) Amber else TextSecondary)
+                        Spacer(Modifier.height(4.dp))
+                        Box(Modifier.width(18.dp).height(2.dp).background(if(active) Amber else androidx.compose.ui.graphics.Color.Transparent))
+                    }
+                }
+            }
+        }
+        }
+            }
+            val toolbarLimit=maxOf(maxHeight*.43f,if(compactRail) railHeight else 56.dp+railHeight)
+                .coerceAtMost((maxHeight-48.dp).coerceAtLeast(railHeight))
+            Column(Modifier.fillMaxWidth().heightIn(max=toolbarLimit).verticalScroll(controls)) {
+        androidx.compose.animation.AnimatedVisibility(compactRail || !hidden || search || choosing || songs.isEmpty()) {
         Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
-            if (tab == LibraryTab.ALBUMS && group.isEmpty()) {
+            if(compactRail) {
+                Box(Modifier.weight(1f)) { categories() }
+            } else if (tab == LibraryTab.ALBUMS && group.isEmpty()) {
                 TextButton(onClick = { openSearch() }, modifier = Modifier.weight(1f)) {
                     Text(when {
                         current == null -> "查找专辑"
@@ -370,39 +418,7 @@ internal fun LibraryScreen(
                 }
             }
         }
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            // Equal touch areas on phones. Only overflow when the font or viewport requires it.
-            val cell = maxOf(48.dp, (48f * LocalDensity.current.fontScale).dp)
-            val itemWidth = maxOf(cell, maxWidth / tabOrder.size)
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-            tabOrder.forEach { item ->
-                val active = item == tab
-                Box(
-                    modifier = Modifier
-                        .width(itemWidth).heightIn(min = 48.dp)
-                        .combinedClickable(
-                            onClick = {
-                                if (item != tab) {
-                                    tabName = item.id
-                                    group = ""
-                                    if (item == LibraryTab.FOLDERS) recentFolders = false
-                                }
-                            },
-                            onLongClick = { tabEditor = true },
-                            onLongClickLabel = "自定义分类栏"
-                        )
-                        .padding(vertical = 6.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(item.label, style=MaterialTheme.typography.labelLarge, maxLines=1, color=if(active) Amber else TextSecondary)
-                        Spacer(Modifier.height(4.dp))
-                        Box(Modifier.width(18.dp).height(2.dp).background(if(active) Amber else androidx.compose.ui.graphics.Color.Transparent))
-                    }
-                }
-            }
-        }
-        }
+        if(!compactRail) categories()
         if(tab==LibraryTab.FOLDERS && group.isBlank()) Row(Modifier.horizontalScroll(rememberScrollState())) {
             listOf("音乐文件夹","目录树","最近访问").forEachIndexed { i,label ->
                 TextButton({
