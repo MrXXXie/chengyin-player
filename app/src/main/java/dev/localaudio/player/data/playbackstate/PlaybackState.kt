@@ -2,6 +2,7 @@ package dev.localaudio.player.data.playbackstate
 
 import dev.localaudio.player.data.store.Json
 import dev.localaudio.player.data.store.JsonValue
+import dev.localaudio.player.data.store.exactLong
 import dev.localaudio.player.data.store.jsonLongs
 import dev.localaudio.player.data.store.jsonObject
 import dev.localaudio.player.data.store.jsonValue
@@ -71,8 +72,8 @@ data class PlaybackMemo(
  * - queue 上限 [MAX_QUEUE]，history/upcoming 上限 [MAX_HISTORY]/[MAX_UPCOMING]；空队列也保留，
  *   是否可恢复由 [PlaybackRestorePlanner] 判断。
  * - 队列中重复 id 仅保留首次出现，顺序保持不变。
- * - index 钳到合法范围；positionMs 钳到 [0, durationMs]，且 durationMs > 0 时若
- *   positionMs >= durationMs - [END_GUARD_MS] 则归零，避免从曲目结尾恢复。
+ * - USB 中断不能按剩余时间推测 EOF；仅系统播放保留历史结尾保护。
+ * - 无效位置或已越过可恢复区间的记录从头开始。
  * - history 去重（保留最近一次出现，即靠后的位置）后截取最近 [MAX_HISTORY] 项；
  *   upcoming 去重（保留首次出现）后截取前 [MAX_UPCOMING] 项。
  * - 未知 source -> SYSTEM；未知 mode -> ORDER；未知字段忽略。
@@ -84,7 +85,12 @@ object PlaybackStateCodec {
     const val END_GUARD_MS = 1_500L
     const val MAX_CHARS = 16 * 1024 * 1024
 
-    private const val MAX_SAFE_DOUBLE = 9.007199254740992E15
+    /** Same rule for save, load, remapping and restoration against refreshed durations. */
+    internal fun resumablePosition(source: PlaybackSource, position: Long, duration: Long): Long {
+        if (position <= 0 || duration <= 0 || position >= duration) return 0L
+        if (source == PlaybackSource.SYSTEM && duration - position <= END_GUARD_MS) return 0L
+        return position
+    }
 
     /** 编码前先清洗，保证落盘内容始终满足不变量。 */
     fun encode(memo: PlaybackMemo): String {
@@ -210,9 +216,7 @@ object PlaybackStateCodec {
         }
 
         val durationMs = memo.durationMs.coerceAtLeast(0L)
-        var positionMs = if (currentKept) memo.positionMs.coerceAtLeast(0L) else 0L
-        if (positionMs > durationMs) positionMs = durationMs
-        if (durationMs > 0L && positionMs >= durationMs - END_GUARD_MS) positionMs = 0L
+        val positionMs = if (currentKept) resumablePosition(memo.source, memo.positionMs, durationMs) else 0L
 
         val history = sanitizeIds(memo.shuffleHistory, MAX_HISTORY, keepLast = true)
         val upcoming = sanitizeIds(memo.shuffleUpcoming, MAX_UPCOMING, keepLast = false)
@@ -263,14 +267,10 @@ object PlaybackStateCodec {
     )
 
     /**
-     * JSON 数字在底层是 Double：只有有限、为整数且在 2^53 安全范围内的值才接受为 Long，
+     * 优先按 JSON 数值原文精确解析整数。仅无原文的 Double 受 2^53 安全范围限制，
      * 其余返回 null（由调用方回退默认值或丢弃该条目）。
      */
     private fun JsonValue?.strictLong(): Long? {
-        val number = (this as? JsonValue.Num)?.value ?: return null
-        if (!number.isFinite()) return null
-        if (number != kotlin.math.floor(number)) return null
-        if (number > MAX_SAFE_DOUBLE || number < -MAX_SAFE_DOUBLE) return null
-        return number.toLong()
+        return exactLong()
     }
 }

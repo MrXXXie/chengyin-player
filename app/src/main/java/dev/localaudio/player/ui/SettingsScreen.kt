@@ -1,6 +1,14 @@
 package dev.localaudio.player.ui
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.Button
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -38,6 +46,15 @@ import androidx.compose.material.icons.rounded.SpaceDashboard
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.Wallpaper
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
+import dev.localaudio.player.BuildConfig
+import dev.localaudio.player.R
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -134,6 +151,45 @@ internal fun SettingsScreen(
     // @Composable 读取：系统深浅色变化时重组，点击主题模式时用最新值解析「跟随系统」。
     val systemDark = isSystemInDarkTheme()
     val styleIndex = look.style.coerceIn(0, SettingsStyleLabels.lastIndex)
+    val author = stringResource(R.string.project_author)
+    val credit = stringResource(R.string.author_credit, author)
+    var about by rememberSaveable { mutableStateOf(false) }
+    if (about) {
+        val context = LocalContext.current
+        val projectUrl = stringResource(R.string.project_github_url)
+        AlertDialog(
+            onDismissRequest = { about = false },
+            title = { Text("关于澄音") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("CHENGYIN · 本地高保真音乐播放器")
+                    Text(credit, style = MaterialTheme.typography.titleMedium)
+                    Text("版本 v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                    Text("源码 ${BuildConfig.SOURCE_SHA.take(12)} · 诊断 v${BuildConfig.SCHEMA_VERSION}")
+                    Text("GPL-3.0-only", style = MaterialTheme.typography.bodySmall)
+                    Text("喜欢澄音？欢迎在 GitHub 上点个 Star。")
+                    SelectionContainer {
+                        Text(projectUrl, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    try {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(projectUrl)))
+                    } catch (_: ActivityNotFoundException) {
+                        Toast.makeText(context, "未找到浏览器，请长按复制项目链接", Toast.LENGTH_LONG).show()
+                    } catch (_: SecurityException) {
+                        Toast.makeText(context, "系统限制打开链接，请长按复制", Toast.LENGTH_LONG).show()
+                    }
+                }) {
+                    Icon(Icons.Rounded.Star, null, Modifier.size(18.dp))
+                    Text(" 去 GitHub 点 Star")
+                }
+            },
+            dismissButton = { TextButton(onClick = { about = false }) { Text("关闭") } }
+        )
+    }
 
     Surface(
         color = Obsidian,
@@ -165,18 +221,23 @@ internal fun SettingsScreen(
                             modifier = Modifier.size(24.dp)
                         )
                     }
-                    Text(
-                        text = "设置 · v1.5.0-alpha.1",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = TextPrimary,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(start = 4.dp)
-                            .semantics { heading() }
-                    )
+                    Column(
+                        modifier = Modifier.weight(1f).padding(start = 4.dp)
+                    ) {
+                        Text(
+                            text = "设置",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.semantics { heading() }
+                        )
+                        Text("v${BuildConfig.VERSION_NAME}", color = TextSecondary,
+                            style = MaterialTheme.typography.labelSmall)
+                    }
+                    TextButton(onClick = { about = true }) {
+                        Text(credit, color = Amber, style = MaterialTheme.typography.labelLarge)
+                        Icon(Icons.Rounded.ChevronRight, "关于澄音", tint = Amber, modifier = Modifier.size(18.dp))
+                    }
                 }
             }
 

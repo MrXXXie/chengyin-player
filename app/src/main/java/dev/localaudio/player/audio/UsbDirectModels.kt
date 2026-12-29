@@ -4,6 +4,18 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+/** Actual decoder input to the transport. Container tags alone cannot populate this. */
+data class DirectSourceFormat(
+    val rateHz: Int, val channels: Int, val bits: Int, val floating: Boolean = false,
+    val dsd: Boolean = false
+) {
+    val label get() = "${rateHz} Hz · ${channels} ch · " + when {
+        dsd -> "DSD 1 bit"
+        floating -> "浮点 PCM ${bits} bit"
+        else -> "整数 PCM ${bits} bit"
+    }
+}
+
 data class UsbDirectState(
     val enabled: Boolean = false,
     val active: Boolean = false,
@@ -17,6 +29,8 @@ data class UsbDirectState(
     val title: String = "",
     val artist: String = "",
     val sourceInfo: String = "",
+    val decoded: DirectSourceFormat? = null,
+    val hardwareDbAtOpen: Double? = null,
     val wireInfo: String = "",
     val outputRate: Int = 0,
     val outputBits: Int = 0,
@@ -28,6 +42,12 @@ data class UsbDirectState(
     val pcmCrc32: String = "",
     val lossless: Boolean = false,
     val dsd: Boolean = false,
+    /** Selected DSD output mode key ("auto"/"native"/"dop") for the selected DAC. */
+    val dsdMode: String = "auto",
+    /** Actual negotiated DSD transport: "Native DSD" or "DoP" (blank before negotiation). */
+    val dsdTransport: String = "",
+    /** Actual negotiated wire format description for DSD (native word size or DoP carrier). */
+    val dsdWireFormat: String = "",
     val dsp: Boolean = false,
     val dspLabel: String = "",
     val clipped: Long = 0,
@@ -53,14 +73,24 @@ internal val UsbDirectState.streamReady: Boolean
     get() = enabled && active && !isError && outputRate > 0 && outputBits > 0 && outputChannels > 0
 
 internal val UsbDirectState.driverVerified: Boolean
-    get() = streamReady && bitPerfect == "Verified" && health?.let {
-        it.transportClean && !it.stale && (!it.active || it.lockConfirmed)
+    get() = streamReady && !paused && focusHeld && focusRequest == 0L && bitPerfect == "Verified" && health?.let {
+        it.acceptedBytes > 0 && it.progressSamples > 0 && it.transportClean && !it.stale && (!it.active || it.lockConfirmed)
     } == true
+
+internal val UsbDirectState.transportLabel: String
+    get() = if (!streamReady) "" else
+        if (dsd) {
+            val transport = dsdTransport.ifBlank { "DoP" }
+            if (transport == "Native DSD") "Native DSD · $outputChannels ch"
+            else "$outputRate Hz · $outputBits bit · $outputChannels ch DoP"
+        } else {
+            "$outputRate Hz · $outputBits bit · $outputChannels ch PCM"
+        }
 
 internal val UsbDirectState.processingLabel: String
     get() = when {
         !streamReady -> "等待协商"
-        dsd -> "DoP 封装 · DSP 旁路"
+        dsd -> (dsdTransport.ifBlank { "DoP" }) + " 直通 · DSP 旁路"
         dsp -> "PEQ · 非源码位精确"
         lossless -> "PCM 位深保持 · DSP 旁路"
         else -> "PCM 转换 · DSP 旁路"

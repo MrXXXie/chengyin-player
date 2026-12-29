@@ -159,7 +159,11 @@ Java_dev_localaudio_player_audio_FlacDirectNative_nativeReadS32(
     size_t maxFrames = (size_t)cap / frameBytes;
     if ((size_t)frames > maxFrames) frames = (jint)maxFrames;
     if (frames <= 0) return 0;
+    if (h->flac->bs.cyCorrupt) return -3;
+    h->flac->bs.cyReading = DRFLAC_TRUE;
     drflac_uint64 n = drflac_read_pcm_frames_s32(h->flac, (drflac_uint64)frames, (drflac_int32*)addr);
+    h->flac->bs.cyReading = DRFLAC_FALSE;
+    if (h->flac->bs.cyCorrupt) return -3;
     return (jint)n;
 }
 

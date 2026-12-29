@@ -1,6 +1,7 @@
 package dev.localaudio.player.ui
 
 import android.content.Context
+import dev.localaudio.player.audio.UsbDirectPlayer
 import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -25,6 +26,7 @@ import dev.localaudio.player.data.playbackstate.PlaybackStateStore
 import dev.localaudio.player.data.playbackstate.ShuffleMemory
 import dev.localaudio.player.data.resolved
 import dev.localaudio.player.playback.PlayMode
+import dev.localaudio.player.playback.PlaybackCheckpoints
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -67,7 +69,7 @@ private fun PlaybackQueueItem.toMediaItem(): MediaItem? {
 /**
  * 挂在 PlayerApp 的 [rememberTransport] 之后。首次进入时如果系统播放服务队列为空且存在
  * 系统混音记忆，则把队列与进度恢复到暂停态（setMediaItems + prepare + seekTo，不调用 play）；
- * 之后每 1.5 秒保存一次队列、当前项、进度、模式与随机历史。USB 记忆只记录展示，不自动打开 DAC。
+ * 之后每 1.5 秒保存一次队列、当前项、进度、模式与随机历史。USB 只恢复暂停队列，不自动打开 DAC。
  */
 @Composable
 internal fun PlaybackSessionHost(
@@ -112,11 +114,35 @@ internal fun PlaybackSessionHost(
     val playing by rememberUpdatedState(wasPlaying)
     val sourceState by rememberUpdatedState(source)
 
-    LaunchedEffect(controller, tracks) {
+    var restoreChecked by remember { mutableStateOf(false) }
+    LaunchedEffect(controller, tracks, source) {
+        if (restoreChecked || tracks.isEmpty()) return@LaunchedEffect
+        if (source == PlaybackSource.USB) {
+            if (UsbDirectPlayer.queue.value.items.isNotEmpty()) {
+                restoreChecked = true
+                return@LaunchedEffect
+            }
+            val memo = withContext(Dispatchers.IO) { store.load() }
+            restoreChecked = true
+            if (memo?.source != PlaybackSource.USB || sourceState != PlaybackSource.USB) return@LaunchedEffect
+            val byId = tracks.associateBy { it.id }
+            val availableUsb = tracks.associate { t ->
+                t.id to PlaybackQueueItem(t.id, LibraryRepository.trackUri(t.id).toString(),
+                    t.title, t.artist, t.album, t.durationMs)
+            }
+            val plan = PlaybackRestorePlanner.plan(memo, availableUsb) ?: return@LaunchedEffect
+            if (UsbDirectPlayer.restorePaused(plan.items.map { byId.getValue(it.id) }, plan.index,
+                    plan.positionMs, plan.memo.shuffleHistory, plan.memo.shuffleUpcoming)) {
+                onMessage("已恢复 USB 队列 · 暂停中" +
+                    if (plan.missingIds.isEmpty()) "" else " · 跳过 ${plan.missingIds.size} 首不可用曲目")
+            }
+            return@LaunchedEffect
+        }
         val c = controller ?: return@LaunchedEffect
-        if (tracks.isEmpty() || c.mediaItemCount > 0) return@LaunchedEffect
-        val memo = withContext(Dispatchers.IO) { store.load() } ?: return@LaunchedEffect
-        // USB 直连需要显式打开 DAC；基础框架只保存/展示其记忆，不静默恢复出声。
+        if (c.mediaItemCount > 0) { restoreChecked = true; return@LaunchedEffect }
+        val memo = withContext(Dispatchers.IO) { store.load() }
+        restoreChecked = true
+        if (memo == null) return@LaunchedEffect
         if (memo.source != PlaybackSource.SYSTEM || sourceState == PlaybackSource.USB) return@LaunchedEffect
         val plan = PlaybackRestorePlanner.plan(memo, latestAvailable) ?: return@LaunchedEffect
         val items = plan.items.mapNotNull { it.toMediaItem() }
@@ -152,7 +178,8 @@ internal fun PlaybackSessionHost(
             if (currentRows.isEmpty()) continue
             val currentSource = sourceState
             // 系统混音控制器未连接时不要用空/陈旧状态覆盖已有记忆。
-            if (currentSource == PlaybackSource.SYSTEM && controller == null) continue
+            // USB checkpoints belong to the direct player, including when this Activity is gone.
+            if (currentSource != PlaybackSource.SYSTEM || controller == null) continue
             val queue = currentRows.mapNotNull { row ->
                 val id = row.id.toLongOrNull() ?: return@mapNotNull null
                 val base = latestAvailable[id]
@@ -184,7 +211,7 @@ internal fun PlaybackSessionHost(
                 wasPlaying = playing,
                 updatedAt = System.currentTimeMillis(),
             )
-            withContext(Dispatchers.IO) { runCatching { store.save(memo) } }
+            PlaybackCheckpoints.system(memo)
         }
     }
 }

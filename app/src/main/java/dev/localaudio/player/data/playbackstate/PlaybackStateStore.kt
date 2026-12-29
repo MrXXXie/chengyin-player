@@ -33,7 +33,7 @@ class PlaybackStateStore(private val file: File) {
     /** 清洗后原子写入；IO 失败向上抛出，由调用方决定是否重试/提示。 */
     @Synchronized
     fun save(memo: PlaybackMemo) {
-        val text = PlaybackStateCodec.encode(PlaybackStateCodec.sanitize(memo))
+        val text = PlaybackStateCodec.encode(memo)
         AtomicFiles.write(file, text)
     }
 

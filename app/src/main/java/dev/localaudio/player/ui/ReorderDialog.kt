@@ -8,6 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.localaudio.player.data.*
+import dev.localaudio.player.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -21,6 +22,10 @@ internal fun ReorderDialog(label: String, ids: List<Long>, tracks: List<TrackEnt
     val latestIds by rememberUpdatedState(ids)
     val latestTracks by rememberUpdatedState(tracks)
     val latestApply by rememberUpdatedState(apply)
+    val preview by produceState<List<Long>>(emptyList(), ids, tracks, order) {
+        value = withContext(Dispatchers.Default) { orderedIds(ids, tracks, order) }
+    }
+    val trackById = remember(tracks) { tracks.associateBy { it.id } }
     AlertDialog(onDismissRequest=close, title={ Text("排列$label") }, text={
         Column(Modifier.verticalScroll(rememberScrollState())) {
             SortField.entries.filter { it != SortField.GROUP }.chunked(2).forEach { pair ->
@@ -38,6 +43,12 @@ internal fun ReorderDialog(label: String, ids: List<Long>, tracks: List<TrackEnt
                         { Text(if (desc) "降序" else "升序") },enabled=!busy)
                 }
             }
+            HorizontalDivider()
+            Text("排序预览", color=TextSecondary)
+            preview.take(8).forEachIndexed { index, id ->
+                Text("${index + 1}. ${trackById[id]?.title ?: "失效引用"}", maxLines = 1)
+            }
+            if (preview.size > 8) Text("… 共 ${preview.size} 首", color=TextSecondary)
             Text("只改变${label}顺序，可撤销。失效引用保留原位。")
         }
     },confirmButton={

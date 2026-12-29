@@ -36,63 +36,96 @@ object LocalTagReader {
         val mimeLower = mime.lowercase()
         val nameLower = displayName.lowercase()
         return try {
-            val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: return LocalAudioTags()
-            val fis = FileInputStream(pfd.fileDescriptor)
-            val channel = fis.channel
-            try {
-                when {
-                    mimeLower.contains("wav") || mimeLower.contains("wave") || nameLower.endsWith(".wav") ->
-                        readWav(channel)
-
-                    mimeLower.contains("flac") || nameLower.endsWith(".flac") ->
-                        readFlac(channel)
-
-                    mimeLower.contains("mpeg") || mimeLower.contains("mp3") || nameLower.endsWith(".mp3") ->
-                        readMp3(channel)
-
-                    else -> LocalAudioTags(codec = mime.substringAfter('/').uppercase().take(8))
+            context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { asset ->
+                FileInputStream(asset.fileDescriptor).use { input ->
+                    val channel = input.channel
+                    val base = asset.startOffset
+                    val available = channel.size() - base
+                    val length = asset.declaredLength.takeIf { it >= 0 } ?: available
+                    require(base >= 0 && length in 1..available)
+                    when {
+                        nameLower.endsWith(".wav") || nameLower.endsWith(".wave") ||
+                            (mimeLower.contains("wav") && !mimeLower.contains("wavpack") && !nameLower.endsWith(".wv")) ->
+                            readWav(channel, base, length)
+                        nameLower.endsWith(".dsf") || mimeLower == "audio/x-dsf" -> readDsf(channel, base, length)
+                        nameLower.endsWith(".dff") || mimeLower == "audio/x-dff" -> LosslessHeaders(channel, base, length).dsd(false)
+                        nameLower.endsWith(".wv") || mimeLower.contains("wavpack") -> LosslessHeaders(channel, base, length).wavPack()
+                        nameLower.endsWith(".ape") || mimeLower.contains("monkeys-audio") -> LosslessHeaders(channel, base, length).ape()
+                        nameLower.endsWith(".m4a") || nameLower.endsWith(".alac") ||
+                            mimeLower == "audio/mp4" || mimeLower.contains("alac") -> LosslessHeaders(channel, base, length).mp4()
+                        mimeLower.contains("aiff") || mimeLower.contains("aifc") ||
+                            nameLower.endsWith(".aif") || nameLower.endsWith(".aiff") || nameLower.endsWith(".aifc") -> {
+                            val info = dev.localaudio.player.audio.AiffLayout.parse(channel, base, length)
+                            LocalAudioTags(codec = "AIFF", sampleRate = info.pcm.rate, bitDepth = info.pcm.bits,
+                                channels = info.pcm.channels, durationMs = info.durationMs)
+                        }
+                        mimeLower.contains("flac") || nameLower.endsWith(".flac") -> readFlac(Source(channel, base, length))
+                        mimeLower.contains("mpeg") || mimeLower.contains("mp3") || nameLower.endsWith(".mp3") ->
+                            readMp3(Source(channel, base, length))
+                        else -> LocalAudioTags(codec = mime.substringAfter('/').uppercase().take(8))
+                    }
                 }
-            } catch (_: Throwable) {
-                LocalAudioTags()
-            } finally {
-                runCatching { channel.close() }
-                runCatching { fis.close() }
-                runCatching { pfd.close() }
-            }
-        } catch (_: Throwable) {
+            } ?: LocalAudioTags()
+        } catch (cancelled: java.util.concurrent.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
             LocalAudioTags()
         }
+    }
+
+    private fun readDsf(channel: FileChannel) = readDsf(channel, 0, channel.size())
+
+    private fun readDsf(channel: FileChannel, base: Long, length: Long): LocalAudioTags {
+        val technical = LosslessHeaders(channel, base, length).dsd(true)
+        // The optional ID3 pointer belongs to the file, not to the planar audio blocks.
+        val src = Source(channel, base, length)
+        src.position(20)
+        val pointer = src.read(8) ?: return technical
+        val offset = ByteBuffer.wrap(pointer).order(java.nio.ByteOrder.LITTLE_ENDIAN).long
+        if (offset !in 28L..(length - 10)) return technical
+        src.position(offset)
+        val head = src.read(10) ?: return technical
+        if (String(head, 0, 3, StandardCharsets.US_ASCII) != "ID3" ||
+            (6..9).any { head[it] < 0 }) return technical
+        val bytes = syncsafe(head, 6, 4).toLong() + 10
+        if (bytes !in 11L..minOf(8L * 1024 * 1024, length - offset)) return technical
+        src.position(offset)
+        val tag = parseId3Tag(src.read(bytes.toInt()) ?: return technical) ?: return technical
+        return technical.copy(title = tag.title, artist = tag.artist, album = tag.album,
+            albumArtist = tag.albumArtist, year = tag.year, genre = tag.genre,
+            trackNumber = tag.trackNumber, discNumber = tag.discNumber, lyrics = tag.lyrics,
+            hasEmbeddedArt = tag.hasArt)
     }
 
     /** Only FLAC STREAMINFO: sample rate, channels, bits per sample. */
     fun readFlacStreamInfo(context: Context, uri: Uri): FlacStreamInfo? {
         return try {
-            val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: return null
-            val fis = FileInputStream(pfd.fileDescriptor)
-            val channel = fis.channel
-            try {
-                val src = Source(channel)
-                if (src.readString(4) != "fLaC") return null
-                while (true) {
-                    val hdr = src.read(4) ?: return null
-                    val type = hdr[0].toInt() and 0x7F
-                    val len = ((hdr[1].toInt() and 0xFF) shl 16) or
-                        ((hdr[2].toInt() and 0xFF) shl 8) or (hdr[3].toInt() and 0xFF)
-                    if (type == 0) {
-                        val d = src.read(minOf(len, 34)) ?: return null
-                        if (d.size < 18) return null
-                        val info = parseStreamInfo(d) ?: return null
-                        return FlacStreamInfo(info.sampleRate, info.channels, info.bitDepth)
+            context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { asset ->
+                FileInputStream(asset.fileDescriptor).use { input ->
+                    val base = asset.startOffset
+                    val available = input.channel.size() - base
+                    val length = asset.declaredLength.takeIf { it >= 0 } ?: available
+                    if (base < 0 || length !in 1..available) return null
+                    val src = Source(input.channel, base, length)
+                    if (src.readString(4) != "fLaC") return null
+                    var blocks = 0
+                    while (++blocks <= 65536) {
+                        val hdr = src.read(4) ?: return null
+                        val type = hdr[0].toInt() and 0x7F
+                        val len = ((hdr[1].toInt() and 0xFF) shl 16) or
+                            ((hdr[2].toInt() and 0xFF) shl 8) or (hdr[3].toInt() and 0xFF)
+                        if (len > src.size - src.cursor) return null
+                        if (type == 0) {
+                            val d = src.read(minOf(len, 34)) ?: return null
+                            if (d.size < 18) return null
+                            val info = parseStreamInfo(d) ?: return null
+                            return FlacStreamInfo(info.sampleRate, info.channels, info.bitDepth)
+                        }
+                        src.skip(len.toLong())
+                        if ((hdr[0].toInt() and 0x80) != 0) return null
                     }
-                    src.skip(len.toLong())
-                    if ((hdr[0].toInt() and 0x80) != 0) return null
+                    null
                 }
-                @Suppress("UNREACHABLE_CODE")
-                null
-            } finally {
-                runCatching { channel.close() }
-                runCatching { fis.close() }
-                runCatching { pfd.close() }
             }
         } catch (_: Throwable) {
             null
@@ -116,82 +149,21 @@ object LocalTagReader {
     // WAV (RIFF): fmt + LIST/INFO + embedded ID3 chunk
     // ---------------------------------------------------------------------------------------
 
-    private fun readWav(channel: FileChannel): LocalAudioTags {
-        val src = Source(channel)
-        if (src.readString(4) != "RIFF") return LocalAudioTags(codec = "WAV")
-        src.skip(4)
-        if (src.readString(4) != "WAVE") return LocalAudioTags(codec = "WAV")
-        var sampleRate = 0
-        var channels = 0
-        var bits = 0
-        var codec = "WAV"
-        var dataBytes = 0L
+    private fun readWav(channel: FileChannel) = readWav(channel, 0, channel.size())
+
+    private fun readWav(channel: FileChannel, base: Long, length: Long): LocalAudioTags {
         var id3: Id3Data? = null
-        var info: Map<String, String> = emptyMap()
-        var guard = 0
-        while (guard++ < 256) {
-            val hdr = src.read(8) ?: break
-            val id = String(hdr, 0, 4, StandardCharsets.US_ASCII)
-            val size = le32(hdr, 4)
-            if (id == "data") {
-                if (dataBytes == 0L) dataBytes = size.coerceAtLeast(0L)
-                // LIST/INFO and ID3 can follow a multi-gigabyte audio payload.
-                src.skip(size + (size and 1L))
-                continue
-            }
-            if (size < 0 || size > 64L * 1024 * 1024) break
-            when (id) {
-                "fmt " -> {
-                    val d = src.read(minOf(size, 64).toInt()) ?: break
-                    if (d.size >= 16) {
-                        var tag = le16(d, 0)
-                        channels = le16(d, 2)
-                        sampleRate = le32(d, 4).toInt()
-                        val containerBits = le16(d, 14)
-                        bits = containerBits
-                        if (tag == 0xFFFE && d.size >= 26) {
-                            val validBits = le16(d, 18)
-                            val sub = le16(d, 24)
-                            if (validBits in 8..32) bits = validBits
-                            tag = sub
-                        }
-                        codec = when (tag) {
-                            1 -> "WAV PCM"
-                            3 -> "WAV FLOAT"
-                            else -> "WAV"
-                        }
-                    }
-                    if (size > 64) src.skip(size - 64)
-                    if (size % 2 == 1L) src.skip(1)
-                }
-
-                "LIST" -> {
-                    if (size <= 4L * 1024 * 1024) {
-                        val d = src.read(size.toInt()) ?: break
-                        if (d.size >= 4 && String(d, 0, 4, StandardCharsets.US_ASCII) == "INFO") {
-                            parseWavInfo(d)?.let { info = it }
-                        }
-                    } else {
-                        src.skip(size)
-                    }
-                    if (size % 2 == 1L) src.skip(1)
-                }
-
-                "id3 ", "ID3 " -> {
-                    if (size <= 8L * 1024 * 1024) {
-                        val d = src.read(size.toInt()) ?: break
-                        parseId3Tag(d)?.let { id3 = it }
-                    } else {
-                        src.skip(size)
-                    }
-                    if (size % 2 == 1L) src.skip(1)
-                }
-
-                else -> {
-                    src.skip(size + (size and 1L))
-                }
-            }
+        val info = mutableMapOf<String, String>()
+        val wav = dev.localaudio.player.audio.WavContainer.parse(channel, base, length) { id, bytes ->
+            if (id == "LIST") {
+                if (bytes.size >= 4 && String(bytes, 0, 4, StandardCharsets.US_ASCII) == "INFO")
+                    info.putAll(parseWavInfo(bytes))
+            } else parseId3Tag(bytes)?.takeUnless { it == Id3Data() }?.let { id3 = it }
         }
+        val sampleRate = wav.pcm.rate
+        val bits = wav.pcm.bits
+        val channels = wav.pcm.channels
+        val codec = if (wav.pcm.floating) "WAV FLOAT" else "WAV PCM"
         return LocalAudioTags(
             title = firstNonBlank(id3?.title, info["INAM"]),
             artist = firstNonBlank(id3?.artist, info["IART"]),
@@ -207,21 +179,18 @@ object LocalTagReader {
             codec = codec,
             lyrics = id3?.lyrics.orEmpty(),
             hasEmbeddedArt = id3?.hasArt ?: false,
-            durationMs = if (sampleRate > 0 && channels > 0 && bits > 0 && dataBytes > 0L) {
-                val frameBytes = channels * ((bits + 7) / 8).coerceAtLeast(1)
-                dataBytes / frameBytes * 1000L / sampleRate
-            } else 0L
+            durationMs = wav.durationMs
         )
     }
 
-    private fun parseWavInfo(data: ByteArray): Map<String, String>? {
+    private fun parseWavInfo(data: ByteArray): Map<String, String> {
         val out = HashMap<String, String>()
         var off = 4
         while (off + 8 <= data.size) {
             val id = String(data, off, 4, StandardCharsets.US_ASCII)
             val size = le32(data, off + 4).toInt()
             off += 8
-            if (size < 0 || off + size > data.size) break
+            if (size < 0 || size > data.size - off) break
             val value = decodeLegacy(data.copyOfRange(off, off + size))
             if (value.isNotBlank()) out[id] = value
             off += size + (size and 1)
@@ -260,19 +229,23 @@ object LocalTagReader {
         return StreamInfo(sampleRate, channels, bits, totalSamples)
     }
 
-    private fun readFlac(channel: FileChannel): LocalAudioTags {
-        val src = Source(channel)
+    private fun readFlac(channel: FileChannel) = readFlac(Source(channel))
+
+    private fun readFlac(src: Source): LocalAudioTags {
         if (src.readString(4) != "fLaC") return LocalAudioTags(codec = "FLAC")
         var info: StreamInfo? = null
         var tags: Map<String, String> = HashMap()
         var hasArt = false
         var guard = 0
-        while (guard++ < 128) {
-            val hdr = src.read(4) ?: break
+        val end = src.size
+        while (src.cursor < end) {
+            require(++guard <= 65536) { "FLAC 元数据块数超限" }
+            val hdr = requireNotNull(src.read(4)) { "FLAC 元数据块头不完整" }
             val last = (hdr[0].toInt() and 0x80) != 0
             val type = hdr[0].toInt() and 0x7F
             val len = ((hdr[1].toInt() and 0xFF) shl 16) or
                 ((hdr[2].toInt() and 0xFF) shl 8) or (hdr[3].toInt() and 0xFF)
+            require(len <= end - src.cursor) { "FLAC 元数据块截断" }
             when (type) {
                 0 -> {
                     val d = src.read(minOf(len, 34)) ?: break
@@ -353,9 +326,10 @@ object LocalTagReader {
     // MP3: ID3v2 + first MPEG frame header + ID3v1 tail
     // ---------------------------------------------------------------------------------------
 
-    private fun readMp3(channel: FileChannel): LocalAudioTags {
-        val size = channel.size()
-        val src = Source(channel)
+    private fun readMp3(channel: FileChannel) = readMp3(Source(channel))
+
+    private fun readMp3(src: Source): LocalAudioTags {
+        val size = src.size
         var id3: Id3Data? = null
         val head = src.read(10)
         if (head != null && head.size == 10 && head[0] == 'I'.code.toByte() &&
@@ -380,7 +354,7 @@ object LocalTagReader {
         var sampleRate = 0
         var channels = 0
         var bitrateKbps = 0
-        val probe = src.read(64 * 1024)
+        val probe = src.read(minOf(64 * 1024L, src.size - src.cursor).toInt())
         if (probe != null) {
             var i = 0
             while (i + 4 <= probe.size) {
@@ -642,26 +616,31 @@ object LocalTagReader {
     // Helpers
     // ---------------------------------------------------------------------------------------
 
-    private class Source(private val channel: FileChannel) {
-        private val size: Long = channel.size()
+    private class Source(
+        private val channel: FileChannel,
+        private val base: Long = 0,
+        val size: Long = channel.size() - base
+    ) {
+        var cursor = 0L
+            private set
 
         fun position(pos: Long) {
-            val p = pos.coerceIn(0L, size)
-            channel.position(p)
+            cursor = pos.coerceIn(0L, size)
         }
 
         fun skip(n: Long) {
             if (n <= 0) return
-            position(channel.position() + n)
+            cursor += minOf(n, size - cursor)
         }
 
         fun read(n: Int): ByteArray? {
-            if (n < 0) return null
+            if (n < 0 || n > size - cursor) return null
             if (n == 0) return ByteArray(0)
             val buf = ByteBuffer.allocate(n)
             while (buf.hasRemaining()) {
-                val r = channel.read(buf)
-                if (r < 0) return null
+                val r = channel.read(buf, base + cursor)
+                if (r <= 0) return null
+                cursor += r
             }
             return buf.array()
         }

@@ -161,10 +161,12 @@ private fun timeToMs(min: String, sec: String, frac: String): Long {
 /** Parses plain or enhanced LRC. Returns sorted lines with word tokens (implicit if no <tags>). */
 fun parseEnhancedLyrics(lrc: String): List<LyricLine> {
     if (lrc.isBlank()) return emptyList()
-    var globalOffset = 0L
     val rawLines = sanitizeLyricLines(lrc)
-    val offsetMatch = OFFSET_RE.find(rawLines.firstOrNull()?.trim().orEmpty())
-    if (offsetMatch != null) globalOffset = offsetMatch.groupValues[1].toLongOrNull() ?: 0L
+    val globalOffset = rawLines.firstNotNullOfOrNull { line ->
+        OFFSET_RE.find(line.trim().removePrefix("\uFEFF"))?.groupValues?.get(1)?.toLongOrNull()
+            // Reserve room for the largest timestamp, token alignment and line end.
+            ?.takeIf { it in (Long.MIN_VALUE + 86_400_000L)..(Long.MAX_VALUE - 86_400_000L) }
+    } ?: 0L
     val entries = ArrayList<RawLine>()
     for (raw in rawLines) {
         if (entries.size >= MAX_LYRIC_LINES) break
@@ -314,6 +316,7 @@ fun LyricsScreen(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
+        SyncDialogBars()
         Box(modifier = Modifier.fillMaxSize().background(Obsidian)) {
             if (backdrop != null) {
                 val imageBitmap = remember(backdrop) { backdrop.asImageBitmap() }

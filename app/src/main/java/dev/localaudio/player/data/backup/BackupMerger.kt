@@ -1,4 +1,4 @@
-﻿package dev.localaudio.player.data.backup
+package dev.localaudio.player.data.backup
 
 import dev.localaudio.player.data.MatchRules
 import dev.localaudio.player.data.TrackEnrichment
@@ -396,7 +396,9 @@ object BackupMerger {
         val albumPick = pickScalar(FIELD_ALBUM, local.album, rAlbum)
         val albumArtistPick = pickScalar(FIELD_ALBUM_ARTIST, local.albumArtist, rAlbumArtist)
         val coverPick = pickScalar(FIELD_COVER, local.coverUrl, rCoverUrl)
-        val titlePick = if (local.title.isEmpty() && rTitle.isNotEmpty()) { Pick(rTitle, BackupSanitize.originOf(rSource, FIELD_TITLE).ifEmpty { rSource }, true) } else { titlePickFinal }
+        // pickScalar already fills an empty local title from the backup unless the
+        // user explicitly confirmed the empty value; manual empty values must win.
+        val titlePick = titlePickFinal
 
 
         val localHasLyrics = local.lyricsPlain.isNotBlank() || local.lyricsSynced.isNotBlank()

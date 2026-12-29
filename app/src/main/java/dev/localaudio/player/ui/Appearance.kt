@@ -8,15 +8,27 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.localaudio.player.ui.theme.*
 import kotlinx.coroutines.*
 import java.io.File
@@ -84,66 +96,273 @@ internal fun Wallpaper(look: Look) {
         contentScale=if(look.fit) ContentScale.Fit else ContentScale.Crop,alpha=look.opacity) }
 }
 
+private val AppearanceMaxWidth = 640.dp
+private val AppearanceCardShape = RoundedCornerShape(14.dp)
+private val AppearanceSegmentShape = RoundedCornerShape(12.dp)
+private val AppearanceStyleLabels = listOf("曜石黄铜", "纯净极简", "沉浸氛围")
+private val AppearanceStyleHints = listOf(
+    "黄铜强调色 · 居中布局",
+    "黑白极简 · 圆润控件",
+    "封面氛围 · 左对齐布局"
+)
+private val AppearanceThemeModes = listOf(
+    "system" to "跟随系统",
+    "light" to "浅色",
+    "dark" to "深色"
+)
+
+/**
+ * 外观与壁纸独立二级页面：只包含主题、播放页外观、本地壁纸与恢复默认。
+ * 不包含输出、调音台、导入、资料管理、备份、诊断、导航或关于等非外观入口。
+ */
 @Composable
-internal fun AppearanceDialog(sleep:()->Unit,eq:()->Unit,output:()->Unit,imports:()->Unit,auto:()->Unit,original:Look, apply:(Look)->Unit, nav:()->Unit, diagnostics:()->Unit, close:()->Unit) {
+internal fun AppearanceScreen(original: Look, apply: (Look) -> Unit, close: () -> Unit) {
     val context = LocalContext.current
     var draft by remember { mutableStateOf(original) }
     var error by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri!=null) scope.launch {
-            runCatching { wallpaper(context,uri) }.onSuccess { draft=draft.copy(photo=it);error="" }
-                .onFailure { error="无法读取，请重新选择本地图片" }
+        if (uri != null) scope.launch {
+            busy = true
+            runCatching { wallpaper(context, uri) }
+                .onSuccess { draft = draft.copy(photo = it); error = "" }
+                .onFailure { error = "无法读取，请重新选择本地图片" }
+            busy = false
         }
     }
-    AlertDialog(onDismissRequest=close,containerColor=Surface1,title={Text("外观与设置")},text={
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            Box(Modifier.fillMaxWidth().height(128.dp).background(Obsidian),contentAlignment=Alignment.Center) {
-                Wallpaper(draft)
-                Column(horizontalAlignment=Alignment.CenterHorizontally) {
-                    Box(Modifier.size(listOf(66,48,80)[draft.style].dp)
-                        .background(if(draft.style==2) Teal else Surface3,RoundedCornerShape(if(draft.style==1) 26.dp else 10.dp)),
-                        contentAlignment=Alignment.Center){Text("♫",color=TextPrimary)}
-                    Text("◀     ●     ▶",color=if(draft.style==1)TextPrimary else Amber)
+    val changed = draft != original
+    Surface(color = Obsidian, contentColor = TextPrimary, modifier = Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                Row(
+                    modifier = Modifier
+                        .widthIn(max = AppearanceMaxWidth)
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(start = 4.dp, end = 16.dp, top = 6.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = close, modifier = Modifier.size(48.dp)) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "返回",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                        Text(
+                            "外观与壁纸",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.semantics { heading() }
+                        )
+                        Text(
+                            "主题 · 播放页外观 · 本地壁纸",
+                            color = TextSecondary,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                    TextButton(
+                        onClick = { draft.save(context); apply(draft) },
+                        enabled = changed && !busy
+                    ) {
+                        Text("应用", color = if (changed && !busy) Amber else TextTertiary)
+                    }
                 }
             }
-            Row(Modifier.horizontalScroll(rememberScrollState())) {
-                listOf("曜石黄铜","纯净极简","沉浸氛围").forEachIndexed { i,label ->
-                    TextButton({draft=draft.copy(style=i)}){Text(label,color=if(i==draft.style)Amber else TextSecondary)}
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .navigationBarsPadding()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .widthIn(max = AppearanceMaxWidth)
+                            .fillMaxWidth()
+                            .align(Alignment.CenterHorizontally)
+                            .padding(horizontal = 16.dp)
+                    ) {
+                        Spacer(Modifier.height(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(128.dp)
+                                .clip(AppearanceCardShape)
+                                .background(Obsidian),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Wallpaper(draft)
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Box(
+                                    Modifier.size(listOf(66, 48, 80)[draft.style].dp)
+                                        .background(
+                                            if (draft.style == 2) Teal else Surface3,
+                                            RoundedCornerShape(if (draft.style == 1) 26.dp else 10.dp)
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) { Text("♫", color = TextPrimary) }
+                                Text("◀     ●     ▶", color = if (draft.style == 1) TextPrimary else Amber)
+                            }
+                        }
+
+                        AppearanceSectionHeader("主题模式")
+                        AppearanceSegmented(AppearanceThemeModes, draft.themeMode) { mode ->
+                            draft = draft.copy(
+                                themeMode = mode,
+                                light = when (mode) {
+                                    "light" -> true
+                                    "dark" -> false
+                                    else -> draft.light
+                                }
+                            )
+                        }
+                        AppearanceCaption("跟随系统会随系统深浅色自动切换")
+
+                        AppearanceSectionHeader("播放页面外观")
+                        AppearanceSegmented(
+                            AppearanceStyleLabels.mapIndexed { index, label -> index to label },
+                            draft.style.coerceIn(0, AppearanceStyleLabels.lastIndex)
+                        ) { index -> draft = draft.copy(style = index) }
+                        AppearanceCaption(
+                            AppearanceStyleHints.getOrElse(draft.style) { AppearanceStyleHints[0] }
+                        )
+                        AppearanceCaption("播放页会随专辑封面动态取色；界面风格决定控制页与背景的呈现方式。")
+
+                        AppearanceSectionHeader("本地壁纸")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(
+                                onClick = { picker.launch(arrayOf("image/*")) },
+                                enabled = !busy,
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text(if (draft.photo.isEmpty()) "选择本地壁纸" else "更换本地壁纸")
+                            }
+                            if (draft.photo.isNotEmpty()) {
+                                TextButton(
+                                    onClick = { draft = draft.copy(photo = ""); error = "" },
+                                    enabled = !busy,
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) { Text("移除壁纸") }
+                            }
+                        }
+                        if (busy) AppearanceCaption("正在读取图片…")
+                        if (error.isNotBlank()) {
+                            Text(error, color = Danger, style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (draft.photo.isNotEmpty()) {
+                            AppearanceCaption("壁纸显示范围")
+                            AppearanceSegmented(
+                                listOf(0 to "首页", 1 to "播放页", 2 to "两者"),
+                                draft.scope.coerceIn(0, 2)
+                            ) { scopeIndex -> draft = draft.copy(scope = scopeIndex) }
+                            AppearanceCaption("壁纸适配方式")
+                            AppearanceSegmented(
+                                listOf(false to "裁切", true to "适配"),
+                                draft.fit
+                            ) { fit -> draft = draft.copy(fit = fit) }
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "壁纸不透明度（遮罩） ${(100 * draft.opacity).toInt()}%",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                            Slider(
+                                value = draft.opacity,
+                                onValueChange = { draft = draft.copy(opacity = it) },
+                                valueRange = 0.1f..0.75f,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
+                        HorizontalDivider(Modifier.padding(vertical = 12.dp))
+                        TextButton(
+                            onClick = { draft = Look(); error = "" },
+                            enabled = !busy,
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) { Text("恢复默认外观", color = Danger) }
+                        Spacer(Modifier.height(24.dp))
+                    }
                 }
             }
-            Text("主题模式",style=MaterialTheme.typography.titleSmall)
-            Row(Modifier.horizontalScroll(rememberScrollState())) {
-                listOf("system" to "跟随系统","light" to "浅色","dark" to "深色").forEach { (mode,label) ->
-                    TextButton({
-                        draft=draft.copy(themeMode=mode, light=when(mode) {
-                            "light" -> true
-                            "dark" -> false
-                            else -> draft.light
-                        })
-                    }) { Text(label,color=if(draft.themeMode==mode) Amber else TextSecondary) }
-                }
-            }
-            TextButton({picker.launch(arrayOf("image/*"))}) {Text("选择本地壁纸")}
-            if(error.isNotBlank())Text(error)
-            if(draft.photo.isNotEmpty()) {
-                Row {
-                    TextButton({draft=draft.copy(fit=!draft.fit)}){Text(if(draft.fit)"适配" else "裁切")}
-                    TextButton({draft=draft.copy(scope=(draft.scope+1)%3)}){Text(listOf("首页","播放页","两者")[draft.scope])}
-                }
-                Text("壁纸不透明度 ${(100*draft.opacity).toInt()}%")
-                Slider(draft.opacity,{draft=draft.copy(opacity=it)},valueRange=.1f.. .75f)
-            }
-            TextButton({draft=Look()}) {Text("恢复默认外观")}
-            HorizontalDivider()
-            TextButton(nav){Text("外观 · 底部导航")}
-            TextButton(sleep){Text("播放 · 睡眠定时")}
-            TextButton(imports){Text("曲库 · 导入与扫描")}
-            TextButton(auto){Text("曲库 · 音乐资料管理")}
-            TextButton(output){Text("音频输出 · USB DAC")}
-            TextButton(eq){Text("调音台 · EQ 与耳机库")}
-            TextButton(diagnostics){Text("诊断 · 信号链")}
         }
-    },confirmButton={TextButton({draft.save(context);apply(draft)}) {Text("应用")}},
-        dismissButton={TextButton(close){Text("取消")}})
+    }
+}
+
+@Composable
+private fun AppearanceSectionHeader(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        color = TextTertiary,
+        letterSpacing = 0.8.sp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 20.dp, bottom = 8.dp)
+            .semantics { heading() }
+    )
+}
+
+@Composable
+private fun AppearanceCaption(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        color = TextSecondary,
+        maxLines = 3,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(top = 6.dp)
+    )
+}
+
+@Composable
+private fun <T> AppearanceSegmented(
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        options.forEach { (value, label) ->
+            val isSelected = value == selected
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clip(AppearanceSegmentShape)
+                    .background(if (isSelected) SelectedTint else Surface2)
+                    .then(
+                        if (isSelected) Modifier.border(1.dp, Amber.copy(alpha = 0.45f), AppearanceSegmentShape)
+                        else Modifier
+                    )
+                    .selectable(
+                        selected = isSelected,
+                        role = Role.RadioButton,
+                        onClick = { onSelect(value) }
+                    )
+                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (isSelected) Amber else TextSecondary,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
 }

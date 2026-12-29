@@ -344,7 +344,7 @@ private fun testStore(root: File) {
     // save 前 sanitize
     store.save(memo.copy(positionMs = 39_999L, durationMs = 40_000L, mode = "weird", index = 99))
     val loaded = store.load()!!
-    checkEq("save sanitizes position end guard", 0L, loaded.positionMs)
+    checkEq("USB save retains last playable millisecond", 39_999L, loaded.positionMs)
     checkEq("save sanitizes mode", "ORDER", loaded.mode)
     checkEq("save sanitizes index", 1, loaded.index)
 

@@ -77,10 +77,9 @@ object PlaybackRestorePlanner {
 
         val currentItem = items[newIndex]
         val durationMs = if (currentItem.durationMs > 0L) currentItem.durationMs else safe.durationMs
-        var positionMs = if (sameTrack) safe.positionMs else 0L
-        if (positionMs > durationMs) positionMs = durationMs
-        if (positionMs < 0L) positionMs = 0L
-        if (durationMs > 0L && positionMs >= durationMs - PlaybackStateCodec.END_GUARD_MS) positionMs = 0L
+        val positionMs = if (sameTrack) PlaybackStateCodec.resumablePosition(
+            safe.source, safe.positionMs, durationMs
+        ) else 0L
 
         val restoredMemo = safe.copy(
             queue = items,

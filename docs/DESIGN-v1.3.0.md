@@ -2,7 +2,7 @@
 
 > 本文只覆盖 **v1.3.0 架构与领域设计**，不替换、不覆盖既有视觉/交互设计文档 [docs/DESIGN.md](DESIGN.md)（v1.0.0–v1.2.3 色板、图标、逐页改造、调音台等仍以该文档为准）。
 > 状态：**文档定稿，对应 v1.3.0 工作树（未提交、未构建、未跑门禁/真机）**；凡未执行的验证以 `[待填]` 标注。
-> 关联：[README](../README.md) · [CHENGYIN_PROGRESS.md](../CHENGYIN_PROGRESS.md) · [METADATA_MATCHING.md](METADATA_MATCHING.md) · [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) · [VERIFICATION.md](VERIFICATION.md) · [ADR-001](adr/ADR-001-album-local-order.md) · [v1.3.0-TEST-PLAN.md](v1.3.0-TEST-PLAN.md)
+> 关联：[README](../README.md) · [CHENGYIN_PROGRESS.md](../CHENGYIN_PROGRESS.md) · [METADATA_MATCHING.md](METADATA_MATCHING.md) · [RELEASE_CHECKLIST_130.md](RELEASE_CHECKLIST_130.md) · [VERIFICATION.md](VERIFICATION.md) · [ADR-001](adr/ADR-001-album-local-order.md) · [v1.3.0-TEST-PLAN.md](v1.3.0-TEST-PLAN.md)
 
 ---
 
@@ -192,7 +192,7 @@ AlbumGrouping.index(data) ──► AlbumKey(归一化 album, albumArtist) ─�
 | ADR-001 | 未核验专辑的本地顺序口径（D4） | 已采用（方案 A），待回归 | [adr/ADR-001-album-local-order.md](adr/ADR-001-album-local-order.md) |
 | （规划） | 跨地区容错与错误模型（D1/D2/D3） | 实现于 `OnlineMetadataService.lookupAlbum`，未单独立 ADR | [METADATA_MATCHING.md](METADATA_MATCHING.md) §4 |
 | （规划） | 外部服务信任边界与字段约束（S2/S3） | 实现于 `MatchRules` / `fetchBytes`，未单独立 ADR | [METADATA_MATCHING.md](METADATA_MATCHING.md) §8 |
-| （规划） | 发布签名 A1/A2 | 待维护者核对指纹后决定 | [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) §9 |
+| （规划） | 发布签名 A1/A2 | 待维护者核对指纹后决定 | [RELEASE_CHECKLIST_130.md](RELEASE_CHECKLIST_130.md) §9 |
 
 ## 13. 未决问题
 

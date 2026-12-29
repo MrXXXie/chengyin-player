@@ -32,6 +32,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
+import dev.localaudio.player.data.BrowseOrder
+import dev.localaudio.player.data.LibraryOrdering
+import dev.localaudio.player.data.SortField
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -74,6 +82,7 @@ import dev.localaudio.player.ui.theme.TextSecondary
 @Composable
 internal fun ArtistDetailScreen(
     artist: ArtistSummary,
+    lookup: LibraryLookup,
     tracks: List<TrackEntity>,
     albumIndex: AlbumIndex,
     enrichments: Map<Long, TrackEnrichment>,
@@ -93,7 +102,7 @@ internal fun ArtistDetailScreen(
             listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 240
         }
     }
-    val songs = remember(artist, tracks) { artistTrackList(artist, tracks) }
+    val originalSongs = remember(artist, tracks) { artistTrackList(artist, tracks) }
     val albums = remember(artist.name, tracks, albumIndex) {
         ArtistIndex.albumsFor(artist.name, tracks, albumIndex)
     }
@@ -101,6 +110,21 @@ internal fun ArtistDetailScreen(
     val columns = if (singleColumn) 1 else 2
     var showAllAlbums by rememberSaveable(artist.name) { mutableStateOf(false) }
     var showAllSongs by rememberSaveable(artist.name) { mutableStateOf(false) }
+    // A–Z is an explicit browsing choice, independent of the artist's album order.
+    val alphabetical by produceState<Pair<List<TrackEntity>, List<LetterStop>>?>(null, originalSongs, showAllSongs) {
+        value = null
+        if (showAllSongs) value = withContext(Dispatchers.Default) {
+            val byTitle = LibraryOrdering(BrowseOrder(SortField.TITLE)).songs
+            val sorted = originalSongs.sortedWith { a, b ->
+                val section = lookup.compareSections(a.title, b.title, false)
+                if (section != 0) section else byTitle.compare(a, b)
+            }
+            val first = linkedMapOf<String, Int>()
+            sorted.forEachIndexed { i, track -> first.putIfAbsent(lookup.section(track.title), i) }
+            sorted to first.map { LetterStop(it.key, it.value) }
+        }
+    }
+    val songs = if (showAllSongs) alphabetical?.first ?: originalSongs else originalSongs
     val visibleAlbums = remember(albums, showAllAlbums) {
         if (showAllAlbums) albums else albums.take(6)
     }
@@ -109,200 +133,211 @@ internal fun ArtistDetailScreen(
     }
     val albumRows = remember(visibleAlbums, columns) { visibleAlbums.chunked(columns) }
     val playable = songs.isNotEmpty()
+    // Hero, album heading, rows (or empty state), optional expander, song heading.
+    val songStart = 3 + maxOf(1, albumRows.size) + (if (albums.size > 6) 1 else 0)
+    val stops = remember(alphabetical, songStart, showAllSongs) {
+        if (!showAllSongs) emptyList() else alphabetical?.second.orEmpty().map { it.copy(index = it.index + songStart) }
+    }
+    val density = LocalDensity.current
+    val topPx = WindowInsets.statusBars.getTop(density) + with(density) { 56.dp.roundToPx() }
 
     Box(modifier = Modifier.fillMaxSize().background(Obsidian)) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            state = listState,
-            contentPadding = PaddingValues(bottom = 24.dp)
-        ) {
-            item(key = "artist-hero") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    Amber.copy(alpha = 0.18f),
-                                    Teal.copy(alpha = 0.08f),
-                                    Teal.copy(alpha = 0.02f),
-                                    Obsidian
-                                )
-                            )
-                        )
-                        .statusBarsPadding()
-                        .padding(top = 56.dp, start = 20.dp, end = 20.dp, bottom = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Monogram(name = artist.name, size = 96.dp)
-                    Spacer(Modifier.height(16.dp))
-                    Text(
-                        text = "歌手",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Amber
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = artist.name,
-                        modifier = Modifier.semantics { heading() },
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = TextPrimary,
-                        textAlign = TextAlign.Center,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "${albums.size} 张专辑 · ${songs.size} 首歌曲",
-                        color = TextSecondary,
-                        style = MaterialTheme.typography.bodyMedium,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    LibraryActions(
-                        onPlay = { if (playable) onPlay(songs, 0) },
-                        onShuffle = { if (playable) onShuffle(songs) },
-                        enabled = playable
-                    )
-                }
-            }
-
-            item(key = "artist-albums-header") {
-                SectionHeader(
-                    title = "专辑",
-                    trailing = if (albums.isNotEmpty()) "${albums.size} 张" else "",
-                    modifier = Modifier.padding(horizontal = 16.dp).padding(top = 10.dp)
-                )
-            }
-            if (albums.isEmpty()) {
-                item(key = "artist-albums-empty") {
-                    LibraryEmptyState(
-                        title = "暂无归属专辑",
-                        body = "该歌手的曲目暂未归入可识别的专辑。"
-                    )
-                }
-            } else {
-                items(
-                    items = albumRows,
-                    key = { row -> row.firstOrNull()?.key?.encode() ?: "artist-album-row" }
-                ) { row ->
-                    Row(
+        IndexedPane(stops, { listState.firstVisibleItemIndex },
+            { listState.requestScrollToItem(it, -topPx) }, topInset = with(density) { topPx.toDp() }) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                state = listState,
+                contentPadding = PaddingValues(bottom = 24.dp)
+            ) {
+                item(key = "artist-hero") {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        row.forEach { album ->
-                            AlbumCard(
-                                title = album.title,
-                                artist = album.artist,
-                                count = album.memberIds.size,
-                                onClick = { onOpenAlbum(album.key) },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                ArtistAlbumCover(
-                                    album = album,
-                                    albumIndex = albumIndex,
-                                    enrichments = enrichments
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Amber.copy(alpha = 0.18f),
+                                        Teal.copy(alpha = 0.08f),
+                                        Teal.copy(alpha = 0.02f),
+                                        Obsidian
+                                    )
                                 )
-                            }
-                        }
-                        repeat(columns - row.size) {
-                            Spacer(Modifier.weight(1f))
-                        }
-                    }
-                }
-                if (albums.size > 6) {
-                    item(key = "artist-albums-expand") {
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            TextButton(
-                                onClick = { showAllAlbums = !showAllAlbums },
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            ) {
-                                Text(
-                                    text = if (showAllAlbums) "收起专辑" else "展开全部专辑（${albums.size} 张）",
-                                    color = Amber,
-                                    style = MaterialTheme.typography.labelLarge
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            item(key = "artist-songs-header") {
-                SectionHeader(
-                    title = "歌曲",
-                    trailing = if (songs.isNotEmpty()) "${songs.size} 首" else "",
-                    modifier = Modifier.padding(horizontal = 16.dp).padding(top = 10.dp)
-                )
-            }
-            if (songs.isEmpty()) {
-                item(key = "artist-songs-empty") {
-                    LibraryEmptyState(
-                        title = "暂无歌曲",
-                        body = "该歌手名下还没有可显示的曲目。"
-                    )
-                }
-            } else {
-                itemsIndexed(
-                    items = visibleSongs,
-                    key = { index, track -> "artist-song-$index-${track.id}" }
-                ) { index, track ->
-                    val enrichment = enrichments[track.id]
-                    val isCurrent = currentMediaId == track.id.toString()
-                    val title = displayTrackTitle(track, enrichment)
-                    LibraryRowCard(
-                        title = title,
-                        subtitle = songSubtitle(track, enrichment),
-                        onClick = { onPlay(songs, index) },
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 3.dp),
-                        isCurrent = isCurrent,
-                        isPlaying = isCurrent && isPlaying,
-                        leading = {
-                            TrackArtwork(
-                                trackId = track.id,
-                                uri = LibraryRepository.trackUri(track.id),
-                                size = 44.dp,
-                                corner = 10.dp,
-                                coverFile = enrichment?.coverFile
                             )
-                        },
-                        trailingText = if (track.durationMs > 0L) formatMs(track.durationMs) else "—",
-                        trailing = {
-                            IconButton(
-                                onClick = { onTrackMore(track) },
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.MoreVert,
-                                    contentDescription = "更多操作：$title",
-                                    tint = TextSecondary
-                                )
-                            }
-                        }
+                            .statusBarsPadding()
+                            .padding(top = 56.dp, start = 20.dp, end = 20.dp, bottom = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Monogram(name = artist.name, size = 96.dp)
+                        Spacer(Modifier.height(16.dp))
+                        Text(
+                            text = "歌手",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Amber
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = artist.name,
+                            modifier = Modifier.semantics { heading() },
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = TextPrimary,
+                            textAlign = TextAlign.Center,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "${albums.size} 张专辑 · ${songs.size} 首歌曲",
+                            color = TextSecondary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        LibraryActions(
+                            onPlay = { if (playable) onPlay(songs, 0) },
+                            onShuffle = { if (playable) onShuffle(songs) },
+                            enabled = playable
+                        )
+                        AddSongsButton(songs, playable)
+                    }
+                }
+
+                item(key = "artist-albums-header") {
+                    SectionHeader(
+                        title = "专辑",
+                        trailing = if (albums.isNotEmpty()) "${albums.size} 张" else "",
+                        modifier = Modifier.padding(horizontal = 16.dp).padding(top = 10.dp)
                     )
                 }
-                if (songs.size > 5) {
-                    item(key = "artist-songs-expand") {
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            TextButton(
-                                onClick = { showAllSongs = !showAllSongs },
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            ) {
-                                Text(
-                                    text = if (showAllSongs) "收起歌曲" else "展开全部歌曲（${songs.size} 首）",
-                                    color = Amber,
-                                    style = MaterialTheme.typography.labelLarge
-                                )
+                if (albums.isEmpty()) {
+                    item(key = "artist-albums-empty") {
+                        LibraryEmptyState(
+                            title = "暂无归属专辑",
+                            body = "该歌手的曲目暂未归入可识别的专辑。"
+                        )
+                    }
+                } else {
+                    items(
+                        items = albumRows,
+                        key = { row -> row.firstOrNull()?.key?.encode() ?: "artist-album-row" }
+                    ) { row ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            row.forEach { album ->
+                                AlbumCard(
+                                    title = album.title,
+                                    artist = album.artist,
+                                    count = album.memberIds.size,
+                                    onClick = { onOpenAlbum(album.key) },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    ArtistAlbumCover(
+                                        album = album,
+                                        albumIndex = albumIndex,
+                                        enrichments = enrichments
+                                    )
+                                }
+                            }
+                            repeat(columns - row.size) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                    if (albums.size > 6) {
+                        item(key = "artist-albums-expand") {
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                TextButton(
+                                    onClick = { showAllAlbums = !showAllAlbums },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text(
+                                        text = if (showAllAlbums) "收起专辑" else "展开全部专辑（${albums.size} 张）",
+                                        color = Amber,
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            item(key = "artist-bottom") {
-                Spacer(Modifier.navigationBarsPadding().height(12.dp))
+                item(key = "artist-songs-header") {
+                    SectionHeader(
+                        title = "歌曲",
+                        trailing = if (songs.isNotEmpty()) "${songs.size} 首" else "",
+                        modifier = Modifier.padding(horizontal = 16.dp).padding(top = 10.dp)
+                    )
+                }
+                if (songs.isEmpty()) {
+                    item(key = "artist-songs-empty") {
+                        LibraryEmptyState(
+                            title = "暂无歌曲",
+                            body = "该歌手名下还没有可显示的曲目。"
+                        )
+                    }
+                } else {
+                    itemsIndexed(
+                        items = visibleSongs,
+                        key = { index, track -> "artist-song-$index-${track.id}" }
+                    ) { index, track ->
+                        val enrichment = enrichments[track.id]
+                        val isCurrent = currentMediaId == track.id.toString()
+                        val title = displayTrackTitle(track, enrichment)
+                        LibraryRowCard(
+                            title = title,
+                            subtitle = songSubtitle(track, enrichment),
+                            onClick = { onPlay(songs, index) },
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 3.dp),
+                            isCurrent = isCurrent,
+                            isPlaying = isCurrent && isPlaying,
+                            leading = {
+                                TrackArtwork(
+                                    trackId = track.id,
+                                    uri = LibraryRepository.trackUri(track.id),
+                                    size = 44.dp,
+                                    corner = 10.dp,
+                                    coverFile = enrichment?.coverFile
+                                )
+                            },
+                            trailingText = if (track.durationMs > 0L) formatMs(track.durationMs) else "—",
+                            trailing = {
+                                IconButton(
+                                    onClick = { onTrackMore(track) },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MoreVert,
+                                        contentDescription = "更多操作：$title",
+                                        tint = TextSecondary
+                                    )
+                                }
+                            }
+                        )
+                    }
+                    if (songs.size > 5) {
+                        item(key = "artist-songs-expand") {
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                TextButton(
+                                    onClick = { showAllSongs = !showAllSongs },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text(
+                                        text = if (showAllSongs) "收起歌曲" else "按歌名展开全部（${songs.size} 首）",
+                                        color = Amber,
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item(key = "artist-bottom") {
+                    Spacer(Modifier.navigationBarsPadding().height(12.dp))
+                }
             }
         }
         LibraryTopBar(

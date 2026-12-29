@@ -205,7 +205,9 @@ class OnlineMetadataService(private val context: Context) {
     internal suspend fun lookupAlbum(local: List<TrackEntity>): AlbumOrder {
         val result = reviewAlbum(local)
         val verified = result.choices.mapNotNull { it.order }
-        check(verified.size == 1) { result.message }
+        // A partial lookup or multiple verified editions must never be applied as
+        // the official order; only one complete, unambiguous match is allowed.
+        check(result.complete && verified.size == 1) { result.message }
         return verified.single()
     }
 
@@ -228,7 +230,13 @@ class OnlineMetadataService(private val context: Context) {
             if (remainingMs <= 0) throw java.io.IOException("在线曲目表暂不可用")
             val connectMs = minOf(6000L, remainingMs).toInt()
             val readMs = minOf(9000L, remainingMs).toInt()
-            val body = httpGet("https://itunes.apple.com/" + path, mapOf("Accept" to "application/json"), connectMs, readMs)
+            val body = httpGet(
+                "https://itunes.apple.com/" + path,
+                mapOf("Accept" to "application/json"),
+                connectMs,
+                readMs,
+                deadlineNanos = deadlineNanos,
+            )
                 ?: throw java.io.IOException("在线曲目表暂不可用")
             val json = JSONObject(body)
             val results = json.getJSONArray("results")
@@ -308,8 +316,11 @@ class OnlineMetadataService(private val context: Context) {
         // the library. Even when a region failed after others returned near versions, surface them for
         // comparison instead of losing the candidates to a thrown error.
         if (versions.isNotEmpty()) {
+            // Multiple verified editions are ambiguous even when every region
+            // responded successfully; keep candidates for comparison but forbid applying either.
+            val complete = lastError == null && verified.size <= 1
             val options = versions.values.map { v ->
-                val matched = verified.singleOrNull { it.edition == v.id }?.copy(complete = lastError == null)
+                val matched = verified.singleOrNull { it.edition == v.id }?.copy(complete = complete)
                 Choice(v, regions[v.id].orEmpty().joinToString(" / "), tables[v.id].orEmpty(), matched, images[v.id].orEmpty())
             }.sortedByDescending { it.order != null }
             val message = when {
@@ -319,7 +330,7 @@ class OnlineMetadataService(private val context: Context) {
                 hadCandidate -> "整张曲目表未能一一对应"
                 else -> "未找到专辑信息一致的版本"
             }
-            return@withContext Review(options, message, lastError == null)
+            return@withContext Review(options, message, complete)
         }
         val last = lastError
         when {
@@ -342,12 +353,21 @@ class OnlineMetadataService(private val context: Context) {
         storefronts.add("JP")
 
         var best: Candidate? = null
+        val deadlineNanos = System.nanoTime() + TOTAL_BUDGET_MS * 1_000_000L
         for (country in storefronts.take(3)) {
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            val remainingMs = (deadlineNanos - System.nanoTime()) / 1_000_000L
+            if (remainingMs <= 0L) break
             val url = "https://itunes.apple.com/search?term=${enc(query)}&entity=song&limit=8&country=$country"
             val body = try {
-                httpGet(url, mapOf("Accept" to "application/json"), 6000)
-            } catch (_: Throwable) {
+                httpGet(
+                    url, mapOf("Accept" to "application/json"),
+                    minOf(6000L, remainingMs).toInt(), minOf(9000L, remainingMs).toInt(),
+                    deadlineNanos = deadlineNanos,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
                 null
             } ?: continue
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
@@ -389,14 +409,25 @@ class OnlineMetadataService(private val context: Context) {
                 "User-Agent" to USER_AGENT,
             "Accept" to "application/json"
         )
+        val deadlineNanos = System.nanoTime() + TOTAL_BUDGET_MS * 1_000_000L
+        suspend fun lyricsGet(url: String): String? {
+            val remainingMs = (deadlineNanos - System.nanoTime()) / 1_000_000L
+            if (remainingMs <= 0L) return null
+            return httpGet(
+                url, headers, minOf(6500L, remainingMs).toInt(), minOf(9500L, remainingMs).toInt(),
+                deadlineNanos = deadlineNanos,
+            )
+        }
         // 1) Exact signature lookup when we have enough information.
         if (artist.isNotBlank() && title.isNotBlank()) {
             val url = "https://lrclib.net/api/get?artist_name=${enc(artist)}&track_name=${enc(title)}" +
                 (if (album.isNotBlank()) "&album_name=${enc(album)}" else "") +
                 (if (durSec > 0) "&duration=$durSec" else "")
             val body = try {
-                httpGet(url, headers, 6500)
-            } catch (_: Throwable) {
+                lyricsGet(url)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
                 null
             }
             if (body != null) {
@@ -418,8 +449,10 @@ class OnlineMetadataService(private val context: Context) {
             "https://lrclib.net/api/search?q=${enc(title)}"
         }
         val body = try {
-            httpGet(searchUrl, headers, 6500)
-        } catch (_: Throwable) {
+            lyricsGet(searchUrl)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
             null
         } ?: return null
         val arr = try {
@@ -474,10 +507,11 @@ class OnlineMetadataService(private val context: Context) {
 
     private suspend fun downloadCover(trackId: Long, url: String, previousPath: String): String {
         return try {
-            val bytes = fetchBytes(
+            val bytes = fetchBytesWithDeadline(
                 url, mapOf("Accept" to "image/*,*/*;q=0.8"),
                 connectTimeoutMs = 8000, readTimeoutMs = 12000, cover = true,
-                maxBytes = 8 * 1024 * 1024
+                maxBytes = 8 * 1024 * 1024,
+                deadlineNanos = System.nanoTime() + TOTAL_BUDGET_MS * 1_000_000L,
             ) ?: return ""
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             cacheCover(File(app.filesDir, "covers"), trackId, bytes, previousPath)
@@ -525,53 +559,139 @@ class OnlineMetadataService(private val context: Context) {
         readTimeoutMs: Int,
         cover: Boolean,
         maxBytes: Int
+    ): ByteArray? = fetchBytesWithDeadline(
+        rawUrl, headers, connectTimeoutMs, readTimeoutMs, cover, maxBytes, deadlineNanos = null
+    )
+
+    private suspend fun fetchBytesWithDeadline(
+        rawUrl: String,
+        headers: Map<String, String>,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int,
+        cover: Boolean,
+        maxBytes: Int,
+        deadlineNanos: Long?
     ): ByteArray? {
         var current = runCatching { URL(rawUrl) }.getOrNull() ?: return null
         for (hop in 0..MAX_REDIRECTS) {
             if (!allowedEndpoint(current, cover)) return null
-            val conn = runCatching { current.openConnection() as HttpURLConnection }.getOrNull() ?: return null
-            conn.requestMethod = "GET"
-            conn.instanceFollowRedirects = false
-            conn.connectTimeout = connectTimeoutMs
-            conn.readTimeout = readTimeoutMs
-            conn.setRequestProperty("User-Agent", MOBILE_UA)
-            conn.setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
-            headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
-            val job = kotlinx.coroutines.currentCoroutineContext()
-            val outcome: Pair<Int, Any?> = request(conn) {
-                val code = conn.responseCode
-                if (code in 300..399) {
-                    code to conn.getHeaderField("Location")
-                } else if (code !in 200..299) {
-                    code to null
-                } else {
-                    if (conn.contentLengthLong > maxBytes) return@request code to null
-                    val out = java.io.ByteArrayOutputStream()
-                    conn.inputStream.use { input ->
-                        val buf = ByteArray(16 * 1024)
-                        var total = 0
-                        while (true) {
-                            job.ensureActive()
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            total += n
-                            if (total > maxBytes) return@request code to null
-                            out.write(buf, 0, n)
+            var redirected = false
+            var attempt = 0
+            while (attempt < MAX_RETRY_ATTEMPTS) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (deadlineNanos != null && System.nanoTime() >= deadlineNanos) return null
+                val conn = runCatching { current.openConnection() as HttpURLConnection }.getOrNull()
+                if (conn == null) {
+                    if (!waitBeforeRetry(attempt, null, deadlineNanos)) return null
+                    attempt++
+                    continue
+                }
+                conn.requestMethod = "GET"
+                conn.instanceFollowRedirects = false
+                val remainingMs = deadlineNanos?.let { (it - System.nanoTime()) / 1_000_000L }
+                if (remainingMs != null && remainingMs <= 0L) return null
+                conn.connectTimeout = if (remainingMs != null) {
+                    minOf(connectTimeoutMs.toLong(), remainingMs).coerceAtLeast(1L).toInt()
+                } else connectTimeoutMs
+                conn.readTimeout = if (remainingMs != null) {
+                    minOf(readTimeoutMs.toLong(), remainingMs).coerceAtLeast(1L).toInt()
+                } else readTimeoutMs
+                conn.setRequestProperty("User-Agent", MOBILE_UA)
+                conn.setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
+                headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+                val job = kotlinx.coroutines.currentCoroutineContext()
+                var retryAfter: String? = null
+                var ioFailure = false
+                val outcome: Pair<Int, Any?>? = try {
+                    // Socket timeouts are per read. Bound the whole exchange as well,
+                    // including a peer that keeps trickling bytes below the read timeout.
+                    suspend fun exchange(): Pair<Int, Any?> = request(conn) {
+                        val code = conn.responseCode
+                        if (code in 300..399) {
+                            code to conn.getHeaderField("Location")
+                        } else if (code !in 200..299) {
+                            retryAfter = conn.getHeaderField("Retry-After")
+                            code to null
+                        } else {
+                            if (conn.contentLengthLong > maxBytes) return@request code to null
+                            val out = java.io.ByteArrayOutputStream()
+                            conn.inputStream.use { input ->
+                                val buf = ByteArray(16 * 1024)
+                                var total = 0
+                                while (true) {
+                                    job.ensureActive()
+                                    if (deadlineNanos != null && deadlineNanos - System.nanoTime() <= 0L)
+                                        return@request code to null
+                                    val n = input.read(buf)
+                                    if (n < 0) break
+                                    total += n
+                                    if (total > maxBytes) return@request code to null
+                                    out.write(buf, 0, n)
+                                }
+                            }
+                            code to out.toByteArray()
                         }
                     }
-                    code to out.toByteArray()
+                    if (remainingMs == null) exchange()
+                    else kotlinx.coroutines.withTimeoutOrNull(remainingMs) { exchange() }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: java.io.IOException) {
+                    ioFailure = true
+                    null
+                } catch (_: Exception) {
+                    null
                 }
+                if (deadlineNanos != null && deadlineNanos - System.nanoTime() <= 0L) return null
+                if (outcome == null) {
+                    if (!ioFailure || !waitBeforeRetry(attempt, null, deadlineNanos)) return null
+                    attempt++
+                    continue
+                }
+                val code = outcome.first
+                if (code in 300..399) {
+                    val location = outcome.second as? String
+                    if (location.isNullOrBlank() || hop >= MAX_REDIRECTS) return null
+                    current = runCatching { URL(current, location) }.getOrNull() ?: return null
+                    redirected = true
+                    break
+                }
+                if (code !in 200..299) {
+                    if (code !in RETRYABLE_HTTP_CODES || attempt + 1 >= MAX_RETRY_ATTEMPTS) return null
+                    if (!waitBeforeRetry(attempt, retryAfter, deadlineNanos)) return null
+                    attempt++
+                    continue
+                }
+                return outcome.second as? ByteArray
             }
-            val code = outcome.first
-            if (code in 300..399) {
-                val location = outcome.second as? String
-                if (location.isNullOrBlank() || hop >= MAX_REDIRECTS) return null
-                current = runCatching { URL(current, location) }.getOrNull() ?: return null
-                continue
-            }
-            return outcome.second as? ByteArray
+            if (!redirected) return null
         }
         return null
+    }
+
+    private suspend fun waitBeforeRetry(attempt: Int, retryAfter: String?, deadlineNanos: Long?): Boolean {
+        val exponential = RETRY_BASE_DELAY_MS shl attempt.coerceIn(0, 3)
+        val hinted = parseRetryAfterMs(retryAfter) ?: 0L
+        if (hinted > MAX_RETRY_DELAY_MS) return false
+        val delayMs = maxOf(exponential, hinted)
+        if (deadlineNanos != null) {
+            val remaining = deadlineNanos - System.nanoTime()
+            if (remaining <= 0L || delayMs * 1_000_000L >= remaining) return false
+        }
+        if (delayMs > 0L) kotlinx.coroutines.delay(delayMs)
+        return true
+    }
+
+    private fun parseRetryAfterMs(value: String?): Long? {
+        val text = value?.trim().orEmpty()
+        if (text.isEmpty()) return null
+        text.toLongOrNull()?.let { return it.coerceIn(0L, 60L) * 1000L }
+        val date = runCatching {
+            java.text.SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US)
+                .apply { timeZone = java.util.TimeZone.getTimeZone("GMT") }
+                .parse(text)?.time
+        }.getOrNull() ?: return null
+        return (date - System.currentTimeMillis()).coerceAtLeast(0L)
     }
 
     // ---------------------------------------------------------------------------------------
@@ -682,11 +802,12 @@ class OnlineMetadataService(private val context: Context) {
         url: String,
         headers: Map<String, String>,
         timeoutMs: Int,
-        readTimeoutMs: Int = timeoutMs + 3000
+        readTimeoutMs: Int = timeoutMs + 3000,
+        deadlineNanos: Long? = null
     ): String? {
-        val bytes = fetchBytes(
+        val bytes = fetchBytesWithDeadline(
             url, headers, connectTimeoutMs = timeoutMs, readTimeoutMs = readTimeoutMs,
-            cover = false, maxBytes = 4 * 1024 * 1024
+            cover = false, maxBytes = 4 * 1024 * 1024, deadlineNanos = deadlineNanos
         ) ?: return null
         return bytes.toString(Charsets.UTF_8)
     }
@@ -699,6 +820,10 @@ class OnlineMetadataService(private val context: Context) {
                 "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
         private const val MAX_REDIRECTS = 3
         private const val TOTAL_BUDGET_MS = 12_000L
+        private const val MAX_RETRY_ATTEMPTS = 3
+        private const val RETRY_BASE_DELAY_MS = 250L
+        private const val MAX_RETRY_DELAY_MS = 1_500L
+        private val RETRYABLE_HTTP_CODES = setOf(429, 500, 502, 503, 504)
         private val METADATA_HOSTS = setOf("itunes.apple.com", "lrclib.net")
         private val COVER_HOSTS = setOf("mzstatic.com")
     }

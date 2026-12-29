@@ -3,6 +3,8 @@ package dev.localaudio.player.data
 import android.graphics.ImageDecoder
 import java.io.File
 import java.security.MessageDigest
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /** Reject partial images, including a JPEG with intact dimensions but missing scan data. */
 internal fun validCoverFile(path: String): Boolean {
@@ -21,7 +23,8 @@ internal fun validCoverFile(path: String): Boolean {
 }
 
 // Same-directory atomic rename. Concurrent candidates cannot mutate an accepted image.
-internal fun cacheCover(dir: File, id: Long, bytes: ByteArray, previousPath: String = ""): String {
+internal suspend fun cacheCover(dir: File, id: Long, bytes: ByteArray, previousPath: String = ""): String {
+    currentCoroutineContext().ensureActive()
     require(bytes.size in 257..8388608)
     dir.mkdirs()
     val tmp = File.createTempFile("cover_", ".tmp", dir)
@@ -33,6 +36,8 @@ internal fun cacheCover(dir: File, id: Long, bytes: ByteArray, previousPath: Str
         // Alternate between two immutable names instead of accumulating versions per retry.
         val primary = File(dir, "${id}_$digest.img")
         val dest = if (primary.absolutePath == previousPath) File(dir, "${id}_${digest}_repair.img") else primary
+        // Decoding and hashing may outlive the request. Check once more at publication.
+        currentCoroutineContext().ensureActive()
         android.system.Os.rename(tmp.path, dest.path)
         return dest.absolutePath
     } finally { tmp.delete() }

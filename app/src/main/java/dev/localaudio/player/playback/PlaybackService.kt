@@ -1,5 +1,7 @@
 package dev.localaudio.player.playback
 
+import dev.localaudio.player.audio.AudioTrace
+
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -44,7 +46,7 @@ class PlaybackService : MediaSessionService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var audioManager: AudioManager
     private val prefs by lazy { getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
-    private var fallingBack = false
+    private var outputRequest = 0L
 
     // ---------------------------------------------------------------------------------------
     // S1：MediaSession 连接 / 命令 / 媒体条目收口
@@ -104,7 +106,7 @@ class PlaybackService : MediaSessionService() {
                 return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
             }
             when (customCommand.customAction) {
-                ACTION_SET_MODE -> handleSetMode(args.getString(EXTRA_MODE) ?: OutputMode.MIXER.key)
+                ACTION_SET_MODE -> handleSetMode(args.getString(EXTRA_MODE) ?: "")
                 ACTION_SET_DEVICE -> handleSetDevice(
                     args.getInt(EXTRA_DEVICE_ID, -1),
                     args.getString(EXTRA_DEVICE_NAME) ?: ""
@@ -152,7 +154,7 @@ class PlaybackService : MediaSessionService() {
         val savedKey = prefs.getString(KEY_MODE, OutputMode.MIXER.key) ?: OutputMode.MIXER.key
         val savedDeviceId = prefs.getInt(KEY_DEVICE_ID, -1)
         val savedDeviceName = prefs.getString(KEY_DEVICE_NAME, "") ?: ""
-        val initialMode = if (savedKey == OutputMode.EXCLUSIVE.key && OboeNative.available) {
+        val initialMode = if (savedKey == OutputMode.EXCLUSIVE.key) {
             OutputMode.EXCLUSIVE
         } else {
             OutputMode.MIXER
@@ -163,7 +165,7 @@ class PlaybackService : MediaSessionService() {
                 usbDeviceId = savedDeviceId,
                 usbDeviceName = savedDeviceName,
                 lastMessage = if (savedKey == OutputMode.EXCLUSIVE.key && !OboeNative.available) {
-                    "独占原生库不可用，已回退系统混音"
+                    "独占原生库不可用，请手动选择其他输出"
                 } else {
                     it.lastMessage
                 }
@@ -235,10 +237,19 @@ class PlaybackService : MediaSessionService() {
             .build()
         p.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                handlePlaybackError(error)
+                if (player === p) {
+                    AudioTrace.record(AudioTrace.Event.SYSTEM_ERROR, value = error.errorCode.toLong())
+                    handlePlaybackError(error)
+                }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (player === p && playbackState == Player.STATE_BUFFERING)
+                    AudioTrace.record(AudioTrace.Event.SYSTEM_BUFFERING)
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (player === p) AudioTrace.record(if (isPlaying) AudioTrace.Event.SYSTEM_PLAY else AudioTrace.Event.SYSTEM_IDLE)
                 if (isPlaying && OutputStateStore.state.value.mode == OutputMode.EXCLUSIVE) {
                     OutputStateStore.update {
                         it.copy(
@@ -280,121 +291,62 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun handlePlaybackError(error: PlaybackException) {
-        if (fallingBack) return
         if (OutputStateStore.state.value.mode != OutputMode.EXCLUSIVE) return
-        fallingBack = true
-        try {
-            val old = player
-            val items: List<MediaItem> = if (old == null) {
-                emptyList()
-            } else {
-                val list = ArrayList<MediaItem>(old.mediaItemCount)
-                for (i in 0 until old.mediaItemCount) list.add(old.getMediaItemAt(i))
-                list
-            }
-            val index = old?.currentMediaItemIndex ?: 0
-            val position = old?.currentPosition?.coerceAtLeast(0L) ?: 0L
-            val wasPlaying = old?.playWhenReady ?: true
-            val reason = (error.cause?.message ?: error.message ?: "unknown").take(200)
-            prefs.edit().putString(KEY_MODE, OutputMode.MIXER.key).apply()
-            OutputStateStore.update {
-                it.copy(
-                    mode = OutputMode.MIXER,
-                    lastMessage = "独占输出失败，已回退系统混音：$reason",
-                    activeEvidence = ""
-                )
-            }
-            val newPlayer = buildPlayer(OutputMode.MIXER, -1)
-            if (items.isNotEmpty()) {
-                newPlayer.setMediaItems(items, index.coerceIn(0, items.size - 1), position)
-                newPlayer.repeatMode = old?.repeatMode ?: Player.REPEAT_MODE_OFF
-                newPlayer.shuffleModeEnabled = old?.shuffleModeEnabled ?: false
-                newPlayer.prepare()
-            }
-            newPlayer.playWhenReady = wasPlaying
-            session?.setPlayer(newPlayer)
-            player = newPlayer
-            old?.release()
-        } finally {
-            fallingBack = false
+        player?.pause()
+        val reason = (error.cause?.message ?: error.message ?: "未知原因").take(200)
+        OutputStateStore.update {
+            it.copy(lastMessage = "独占播放失败，已暂停。请重试或手动切换输出。$reason", activeEvidence = "")
         }
     }
 
     private fun handleSetMode(want: String) {
-        scope.launch {
-            if (want == OutputMode.EXCLUSIVE.key) {
-                val devId = prefs.getInt(KEY_DEVICE_ID, -1)
-                OutputStateStore.update { it.copy(lastMessage = "正在验证 AAudio 独占支持…") }
-                val attempts = withContext(Dispatchers.IO) {
-                    ExclusiveProbe.probe(devId, intArrayOf(48000))
-                }
-                if (attempts.any { it.success }) {
-                    prefs.edit().putString(KEY_MODE, OutputMode.EXCLUSIVE.key).apply()
-                    OutputStateStore.update {
-                        it.copy(
-                            mode = OutputMode.EXCLUSIVE,
-                            attempts = attempts,
-                            activeEvidence = "",
-                            lastMessage = "已切换到 AAudio 独占（48000Hz 探测通过）"
-                        )
-                    }
-                    rebuildPlayer(OutputMode.EXCLUSIVE, devId)
-                } else {
-                    prefs.edit().putString(KEY_MODE, OutputMode.MIXER.key).apply()
-                    OutputStateStore.update {
-                        it.copy(
-                            mode = OutputMode.MIXER,
-                            attempts = attempts,
-                            activeEvidence = "",
-                            lastMessage = "当前设备无法获得 AAudio 独占，已按 fail-closed 保持系统混音"
-                        )
-                    }
-                }
-            } else {
-                prefs.edit().putString(KEY_MODE, OutputMode.MIXER.key).apply()
+        when (want) {
+            OutputMode.EXCLUSIVE.key -> requestExclusive(prefs.getInt(KEY_DEVICE_ID, -1), null)
+            OutputMode.MIXER.key -> {
+                ++outputRequest
+                prefs.edit().putString(KEY_MODE, want).apply()
                 OutputStateStore.update {
-                    it.copy(
-                        mode = OutputMode.MIXER,
-                        lastMessage = "已切换到系统混音输出（48kHz 混音器）",
-                        activeEvidence = ""
-                    )
+                    it.copy(mode = OutputMode.MIXER, lastMessage = "已选择系统混音输出", activeEvidence = "")
                 }
                 rebuildPlayer(OutputMode.MIXER, -1)
             }
         }
     }
 
-    private fun handleSetDevice(id: Int, name: String) {
-        prefs.edit().putInt(KEY_DEVICE_ID, id).putString(KEY_DEVICE_NAME, name).apply()
-        OutputStateStore.update { it.copy(usbDeviceId = id, usbDeviceName = name) }
-        val curKey = prefs.getString(KEY_MODE, OutputMode.MIXER.key)
+    private fun requestExclusive(id: Int, name: String?) {
+        val ticket = ++outputRequest
+        OutputStateStore.update { it.copy(lastMessage = "正在探测 AAudio 独占支持…") }
         scope.launch {
-            if (curKey == OutputMode.EXCLUSIVE.key) {
-                val attempts = withContext(Dispatchers.IO) {
-                    ExclusiveProbe.probe(id, intArrayOf(48000))
-                }
-                if (attempts.any { it.success }) {
-                    OutputStateStore.update {
-                        it.copy(attempts = attempts, activeEvidence = "", lastMessage = "输出设备已切换为 $name")
-                    }
-                    rebuildPlayer(OutputMode.EXCLUSIVE, id)
-                } else {
-                    prefs.edit().putString(KEY_MODE, OutputMode.MIXER.key).apply()
-                    OutputStateStore.update {
-                        it.copy(
-                            mode = OutputMode.MIXER,
-                            attempts = attempts,
-                            lastMessage = "$name 不支持 AAudio 独占，已回退系统混音",
-                            activeEvidence = ""
-                        )
-                    }
-                    rebuildPlayer(OutputMode.MIXER, id)
-                }
-            } else {
-                OutputStateStore.update {
-                    it.copy(lastMessage = "已选择输出设备：$name（当前为系统混音）")
-                }
+            val attempts = withContext(Dispatchers.IO) {
+                ExclusiveProbe.probe(id, intArrayOf(48000))
             }
+            if (ticket != outputRequest) return@launch
+            if (attempts.none { it.success }) {
+                OutputStateStore.update {
+                    it.copy(attempts = attempts, lastMessage = "独占探测未通过，保留原设备和输出模式")
+                }
+                return@launch
+            }
+            val editor = prefs.edit().putString(KEY_MODE, OutputMode.EXCLUSIVE.key)
+            if (name != null) editor.putInt(KEY_DEVICE_ID, id).putString(KEY_DEVICE_NAME, name)
+            editor.apply()
+            OutputStateStore.update {
+                it.copy(mode = OutputMode.EXCLUSIVE, usbDeviceId = id, usbDeviceName = name ?: it.usbDeviceName,
+                    attempts = attempts, activeEvidence = "", lastMessage = "48 kHz 独占探测通过，实际规格以播放时为准")
+            }
+            rebuildPlayer(OutputMode.EXCLUSIVE, id)
+        }
+    }
+
+    private fun handleSetDevice(id: Int, name: String) {
+        if (OutputStateStore.state.value.mode == OutputMode.EXCLUSIVE) {
+            requestExclusive(id, name)
+            return
+        }
+        ++outputRequest
+        prefs.edit().putInt(KEY_DEVICE_ID, id).putString(KEY_DEVICE_NAME, name).apply()
+        OutputStateStore.update {
+            it.copy(usbDeviceId = id, usbDeviceName = name, lastMessage = "已选择设备 $name（当前为系统混音）")
         }
     }
 

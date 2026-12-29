@@ -1,0 +1,66 @@
+package dev.localaudio.player
+
+import android.app.Instrumentation
+import android.net.Uri
+import android.os.Bundle
+import dev.localaudio.player.audio.AudioTrace
+import dev.localaudio.player.audio.UsbDirectPlayer
+import dev.localaudio.player.data.LibraryRepository
+import dev.localaudio.player.data.TrackEntity
+import java.io.File
+
+/** QA-only. Synthetic files in app cache, no USB session, media scan or audio playback. */
+class OfflineTraceProbe : Instrumentation() {
+    override fun onCreate(arguments: Bundle?) {
+        super.onCreate(arguments)
+        start()
+    }
+
+    override fun onStart() {
+        val report = StringBuilder("SIMULATED offline, no DAC\n")
+        val result = runCatching {
+            val ctx = targetContext
+            check(ctx.packageName == "dev.localaudio.player.qa.integration" && BuildConfig.DEBUG)
+            val dir = File(ctx.cacheDir, "SIMULATED23")
+            @Suppress("UNCHECKED_CAST")
+            val locations = LibraryRepository::class.java.getDeclaredField("locations")
+                .apply { isAccessible = true }.get(null) as MutableMap<Long, Uri>
+            val cases = listOf(
+                Triple("A.wav", "audio/wav", "E5CFD76A"),
+                Triple("B.flac", "audio/flac", "DB05D0CE"),
+                Triple("C.m4a", "audio/mp4", "FD39001A"),
+                Triple("WV16.wv", "audio/x-wavpack", "E6BFD6AE"),
+                Triple("ALAC16.m4a", "audio/mp4", "E6BFD6AE"),
+                Triple("unknown.flac", "audio/flac", "DB05D0CE"),
+                Triple("bad.flac", "audio/flac", "CRC"),
+                Triple("bad-unknown.flac", "audio/flac", "CRC")
+            )
+            var failures = 0
+            for ((name, mime, expected) in cases) {
+                val file = File(dir, name)
+                check(file.isFile) { "Missing fixture $name" }
+                val id = Long.MIN_VALUE
+                check(locations.putIfAbsent(id, Uri.fromFile(file)) == null)
+                val status = try {
+                    val track = TrackEntity(id, name, "", "", 0L, mime, file.length(), name)
+                    UsbDirectPlayer.debugPcmCrc(ctx, track, if ("16" in name) 2 else 4)
+                } finally { locations.remove(id) }
+                val ok = if (expected == "CRC") status.startsWith("error=") && "CRC" in status
+                    else "crc=$expected " in status
+                if (!ok) failures++
+                report.appendLine("$name ok=$ok ${status.substringBefore(" desc=").take(95)}")
+            }
+            AudioTrace.start()
+            for (event in listOf(AudioTrace.Event.SYNC, AudioTrace.Event.PAUSE,
+                AudioTrace.Event.SEEK, AudioTrace.Event.RESUME, AudioTrace.Event.FOCUS_LOSS)) {
+                Thread.sleep(10)
+                AudioTrace.record(event)
+            }
+            AudioTrace.stop()
+            AudioTrace.export(File(dir,"SIMULATED-trace.csv").outputStream())
+            check(failures == 0) { "failed=$failures" }
+        }
+        result.exceptionOrNull()?.let { report.appendLine(it.toString()) }
+        finish(if (result.isSuccess) -1 else 0, Bundle().apply { putString("stream", report.toString()) })
+    }
+}

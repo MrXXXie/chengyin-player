@@ -32,11 +32,59 @@ class LibraryRepository(private val context: Context) {
         val folder: String, val id: Long, val duration: Long = 0, val title: String = "",
         val artist: String = "", val album: String = "", val lrc: Uri? = null)
 
+    private fun readDisc(uri: Uri) = checkNotNull(resolver.openAssetFileDescriptor(uri, "r")).use { afd ->
+        java.io.FileInputStream(afd.fileDescriptor).use disc@{ f ->
+            val length = afd.declaredLength.takeIf { it >= 0 } ?: (f.channel.size() - afd.startOffset)
+            if (!dev.localaudio.player.audio.SacdImage.hasMasterToc(f.channel, afd.startOffset, length))
+                return@disc null
+            val image = dev.localaudio.player.audio.SacdImage(f.channel, afd.startOffset, length)
+            val tracks = image.stereo()
+            tracks to image.metadata(tracks.size)
+        }
+    }
+
+    /** Upgrade only old ISO placeholders. Never recreate a removed row or alter a manual correction. */
+    internal suspend fun refreshLegacySacd() = withContext(Dispatchers.IO) {
+        for ((location, rows) in dao.legacySacd().groupBy { it.location }) {
+            ensureActive()
+            try {
+                val uri = Uri.parse(location)
+                if (uri.scheme != "content" || (uri.authority !in localProviders && uri.authority != "media")) continue
+                val (toc, tags) = readDisc(uri) ?: continue
+                if (rows.size != toc.size || rows.map { it.trackNumber }.toSet() != (1..toc.size).toSet()) continue
+                val refreshed = rows.map { row ->
+                    val i = row.trackNumber - 1
+                    row.copy(
+                        title = tags.titles[i] ?: row.title,
+                        artist = tags.performers[i] ?: row.artist,
+                        album = tags.album.ifBlank { row.album },
+                        albumArtist = tags.artist.ifBlank { row.albumArtist },
+                        discNumber = tags.disc.takeIf { it > 0 } ?: row.discNumber,
+                        year = tags.year.takeIf { it > 0 } ?: row.year,
+                        durationMs = toc[i].durationMs, bitDepth = 1, tagSource = "embedded",
+                        titleSource = if (i in tags.titles) "embedded" else "placeholder"
+                    )
+                }
+                ensureActive()
+                dao.refreshSacdIfUnchanged(rows, refreshed)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Offline volume, revoked permission or changed ISO. Keep the old rows for a later scan.
+            }
+        }
+    }
+
     suspend fun scan(media: Boolean, sources: Set<String>, excluded: Set<String>, recursive: Boolean,
         policy: ImportPolicy, progress: (String) -> Unit): String = withContext(Dispatchers.IO) {
         val found = linkedMapOf<Long, TrackEntity>()
+        val folderImages = mutableListOf<LocalImage>()
         // Orders already persisted; used when a SAF document is reconciled to its MediaStore id mid-scan.
-        val previousOrders = runCatching { dao.snapshot().associate { it.id to it.addedOrder } }.getOrDefault(emptyMap())
+        val knownDiscs = hashSetOf<String>()
+        val previousOrders = dao.snapshot().associate {
+            if (it.mimeType == "audio/x-dsd-iso") knownDiscs.add(it.location)
+            it.id to it.addedOrder
+        }
         val mediaIds = hashSetOf<Long>()
         val timedIds = hashSetOf<Long>()
         var unknownSize = 0
@@ -57,18 +105,23 @@ class LibraryRepository(private val context: Context) {
             }
             if (!policy.accepts(bytes)) { if(bytes < 0) unknownSize++; skipped++; return }
             if (mime=="audio/x-dsd-iso") {
-                val toc=checkNotNull(resolver.openAssetFileDescriptor(e.uri,"r")).use { afd ->
-                    java.io.FileInputStream(afd.fileDescriptor).use { f ->
-                        val length=if(afd.length>0) afd.length else f.channel.size()-afd.startOffset
-                        dev.localaudio.player.audio.SacdImage(f.channel,afd.startOffset,length).stereo()
-                    }
+                val (toc, tags) = readDisc(e.uri) ?: run {
+                    // A known disc losing its signature may indicate interrupted storage.
+                    // Preserve its rows instead of interpreting the failed probe as deletion.
+                    if (e.uri.toString() in knownDiscs || stableId("sacd:${e.id}:0") in previousOrders)
+                        failed++ else skipped++
+                    return
                 }
-                val album=e.name.substringBeforeLast('.')
+                val album = tags.album.ifBlank { e.name.substringBeforeLast('.') }
                 toc.indices.forEach { index ->
                     val id=stableId("sacd:${e.id}:$index")
+                    val tr = toc[index]
                     if(id in found) duplicates++ else found[id]=TrackEntity(id,
-                        "轨道 ${index+1}","",album,0L,mime,bytes,e.name,
-                        trackNumber=index+1,codec="DSD64 SACD",sampleRate=2822400,channels=2,
+                        tags.titles[index] ?: "轨道 ${index+1}", tags.performers[index].orEmpty(),
+                        album,tr.durationMs,mime,bytes,e.name,albumArtist=tags.artist,
+                        discNumber=tags.disc, year=tags.year, tagSource="embedded",
+                        titleSource=if (index in tags.titles) "embedded" else "placeholder",
+                        trackNumber=index+1,codec=if (tr.dst) "DSD64 SACD DST" else "DSD64 SACD",sampleRate=2822400,channels=2, bitDepth=1,
                         location=e.uri.toString(),folder=e.folder)
                 }
                 return
@@ -151,6 +204,11 @@ class LibraryRepository(private val context: Context) {
                             continue
                         }
                         val uri = if (tree) Docs.buildDocumentUriUsingTree(root, doc) else root
+                        if (tree && LocalArtworkPlan.isImage(name)) {
+                            val folder = doc.substringBeforeLast('/', "").replace(':','/')
+                            if (folder.isNotBlank()) folderImages += LocalImage(folder, name, uri.toString())
+                            continue
+                        }
                         if (name.endsWith(".lrc", true)) { lyrics[name.dropLast(4).lowercase()] = uri; continue }
                         if (ImportPolicy.mime(name,mime) == null) { skipped++; continue }
                         val canonical = runCatching { MediaStore.getMediaUri(context, uri) }.getOrNull()
@@ -240,12 +298,23 @@ class LibraryRepository(private val context: Context) {
             val older=recent.getString("added","").orEmpty().split(',').mapNotNull(String::toLongOrNull)
             recent.edit().putString("added",(added.asReversed()+older).distinct().take(50).joinToString(",")).apply()
         }
+        progress("检查同目录专辑封面")
+        val mediaImages = media && context.checkSelfPermission(android.Manifest.permission.READ_MEDIA_IMAGES) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        val covers = try {
+            EnrichmentStore.awaitReady()
+            LocalArtwork.importFromLocal(context, ordered, EnrichmentStore.items.value, folderImages, mediaImages)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) { null }
         if (AutoMatch.enabled(context)) withContext(Dispatchers.Main) {
             AutoMatch.start(context,found.values.toList())
         }
         fun matched(ids: Set<Long>) = ids.count { it in indexed && it in found }
         buildString {
             append(status())
+            append(covers?.let { " · 目录封面补齐 ${it.appliedTracks} 首" } ?: " · 目录封面检查未完成")
+            if (media && !mediaImages) append("\n如需自动读取同目录封面，请添加专辑目录或授予图片权限。")
             if (unknownSize>0) append(" · 大小未知已跳过 $unknownSize")
             if (preserve) append(" · 已保留旧记录")
             if (media) {

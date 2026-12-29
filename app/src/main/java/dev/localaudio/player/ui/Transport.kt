@@ -265,33 +265,19 @@ private fun QueueSheet(t: Transport, tracks:List<TrackEntity>, reorder:(List<Lon
     val scope = rememberCoroutineScope()
     val state = rememberLazyListState(initialFirstVisibleItemIndex = t.index.coerceAtLeast(0))
     val latest by rememberUpdatedState(t)
+    val lightBars = lightPalette.value
     ModalBottomSheet(onDismissRequest = dismiss, containerColor = Surface1,
+        properties = ModalBottomSheetProperties(
+            isAppearanceLightStatusBars = lightBars,
+            isAppearanceLightNavigationBars = lightBars
+        ),
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         var undo by remember { mutableStateOf<(() -> Boolean)?>(null) }
         var undoText by remember { mutableStateOf("") }
         var sorting by remember { mutableStateOf(false) }
         var saving by remember { mutableStateOf(false) }
-        val playlists=rememberPrefs("playlists")
         val ids = remember(t.rows) { t.rows.mapNotNull { it.id.toLongOrNull() } }
-        if (saving) {
-            var name by remember { mutableStateOf("") }
-            val key=name.trim()
-            val exists=key=="收藏" || playlists.contains(key)
-            AlertDialog(onDismissRequest={saving=false},title={Text("将队列保存为歌单")},text={
-                Column {
-                    Text("保存当前显示顺序，重启后可从歌单播放。")
-                    OutlinedTextField(name,{name=it.take(48)},singleLine=true,label={Text("歌单名称")},isError=exists)
-                    if (exists) Text("名称已使用",color=Danger)
-                }
-            },confirmButton={
-                TextButton({
-                    if (!playlists.contains(key)) {
-                        playlists.edit().putString(key,ids.distinct().joinToString(",")).apply()
-                        saving=false
-                    }
-                },enabled=key.isNotEmpty() && !exists && ids.isNotEmpty()) { Text("保存") }
-            },dismissButton={TextButton({saving=false}) { Text("取消") }})
-        }
+        if (saving) PlaylistDestination(ids) { saving=false }
         if (sorting) ReorderDialog("队列",ids,tracks,{sorting=false}) { next ->
             if (next != ids && reorder(next)) {
                 undoText="已按指定顺序排列"

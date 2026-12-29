@@ -62,6 +62,8 @@ import androidx.compose.ui.unit.sp
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import dev.localaudio.player.audio.DirectPcmProbe
+import dev.localaudio.player.audio.DsdOutputMode
+import dev.localaudio.player.audio.UsbDirectStore
 import dev.localaudio.player.audio.ExclusiveAttempt
 import dev.localaudio.player.audio.OboeNative
 import dev.localaudio.player.audio.OutputMode
@@ -317,6 +319,7 @@ fun OutputScreen(
         outDeviceInfo(context, devices, usbdacVersion)
     }
     val dac = dacs.firstOrNull { it.deviceName == selectedDac?.deviceName }
+    LaunchedEffect(dac?.deviceName, usbState.dsdMode) { usbCaps = "" }
 
     Column(
         modifier = Modifier
@@ -338,9 +341,9 @@ fun OutputScreen(
             iconTint = Amber,
             title = "系统混音",
             subtitle = if (outputState.mode == OutputMode.EXCLUSIVE) {
-                "当前请求 AAudio 独占（可能被系统回退）"
+                "当前请求 AAudio 独占，失败时暂停"
             } else {
-                "兼容性最好 · 48 kHz 混音器 · 支持队列与通知栏控制"
+                "由系统协商采样率 · 支持队列与通知栏控制"
             },
             selected = !usbState.enabled,
             onClick = {
@@ -356,7 +359,7 @@ fun OutputScreen(
             icon = Icons.Rounded.Usb,
             iconTint = Teal,
             title = "USB DAC 直连",
-            subtitle = "绕过系统混音 · 原采样率与位深直写 DAC · DSD DoP · 支持进度拖动",
+            subtitle = "绕过系统混音 · 原采样率与位深直写 DAC · DSD Native/DoP · 支持进度拖动",
             selected = usbState.enabled,
             onClick = {
                 if (!usbState.enabled) {
@@ -386,6 +389,29 @@ fun OutputScreen(
                 }
             }
         )
+        OutSectionTitle("DSD 输出模式", "按 DAC 独立保存 · 不自动转为 PCM")
+        DsdOutputMode.entries.forEach { mode ->
+            if (mode == DsdOutputMode.K17_RAW && (dac == null || !UsbDacManager.isK17(dac))) return@forEach
+            if (mode == DsdOutputMode.SOURCE_NATIVE && (dac == null || UsbDacManager.isK17(dac))) return@forEach
+            OutChoiceCard(
+                icon = Icons.Rounded.GraphicEq,
+                iconTint = if (usbState.dsdMode == mode.key) Teal else TextSecondary,
+                title = mode.label,
+                subtitle = mode.description,
+                selected = usbState.dsdMode == mode.key,
+                onClick = {
+                    when {
+                        usbBusy || usbState.active -> usbMsg = "请先停止直连或等待探测完成"
+                        dac == null -> usbMsg = "请先选择 USB DAC"
+                        else -> {
+                            UsbDirectPlayer.setDevice(context.applicationContext, dac)
+                            UsbDirectPlayer.setDsdMode(context.applicationContext, mode)
+                            usbMsg = if (mode.experimental) "请先授权并探测 DAC，确认可用端点" else ""
+                        }
+                    }
+                }
+            )
+        }
         val ready = usbState.streamReady
         Surface(
             shape = RoundedCornerShape(16.dp),
@@ -403,7 +429,7 @@ fun OutputScreen(
                             when {
                                 usbState.enabled && usbState.dacName.isNotBlank() -> "USB DAC · ${usbState.dacName}"
                                 usbState.enabled -> "USB DAC 直连"
-                                outputState.mode == OutputMode.EXCLUSIVE -> "AAudio EXCLUSIVE（系统混音请求）"
+                                outputState.mode == OutputMode.EXCLUSIVE -> "AAudio 独占请求"
                                 else -> "系统混音"
                             },
                             style = MaterialTheme.typography.titleSmall,
@@ -421,7 +447,7 @@ fun OutputScreen(
                         "格式",
                         when {
                             !ready -> "待回读"
-                            usbState.dsd -> "DoP"
+                            usbState.dsd -> usbState.dsdTransport.ifBlank { "DoP" }
                             else -> "${usbState.outputBits} bit PCM"
                         },
                         Modifier.weight(1f)
@@ -481,6 +507,64 @@ fun OutputScreen(
                     color = if (usbState.isError) Danger else Teal,
                     modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
                 )
+            }
+        }
+
+        if (usbState.enabled && (usbState.dsd || usbState.dsdTransport.isNotBlank())) {
+            val decoded = usbState.decoded
+            val mime = usbState.mimeType.lowercase()
+            val container = when {
+                mime.contains("iso") -> "SACD ISO"
+                mime.contains("dff") || usbState.sourceInfo.contains("DFF") -> "DFF"
+                mime.contains("dsf") || usbState.sourceInfo.contains("DSF") -> "DSF"
+                else -> "—"
+            }
+            val rateName = when (decoded?.rateHz) {
+                2822400 -> "DSD64"
+                5644800 -> "DSD128"
+                11289600 -> "DSD256"
+                22579200 -> "DSD512"
+                else -> "DSD"
+            }
+            val h = usbState.health
+            val rows = listOf(
+                Triple("源文件", container, TextSecondary),
+                Triple("源格式", rateName + (decoded?.let { " · ${it.channels} ch" } ?: ""), TextSecondary),
+                Triple("原始采样率", decoded?.let { "${it.rateHz} Hz" } ?: "—", TextSecondary),
+                Triple("传输模式", usbState.dsdTransport.ifBlank { "—" },
+                    if (usbState.dsdTransport.isNotBlank()) Teal else Amber),
+                Triple("USB 格式", usbState.dsdWireFormat.ifBlank { usbState.wireInfo.ifBlank { "—" } }, Teal),
+                Triple("DSP 状态", if (usbState.dsp) "启用（非源码位精确）" else "旁路", TextSecondary),
+                Triple("USB 独占", if (usbState.active && !usbState.isError) "已占用（UAC 直连）" else "未占用", TextSecondary),
+                Triple("DAC 型号", usbState.dacName.ifBlank { "—" }, TextSecondary),
+                Triple("反馈锁定", h?.clockLabel ?: "暂无驱动统计", if (h?.lockConfirmed == true) Teal else Amber),
+                Triple("驱动记录", h?.streamEvidence ?: "暂无开流记录", TextSecondary),
+                Triple("最近异常", h?.lastEvent?.ifBlank { "本段未记录" } ?: "暂无统计", TextSecondary),
+                Triple("读取与解码", h?.let { "最长 ${it.maxReadMs} ms · ≥20 ms 共 ${it.slowReads} 次" } ?: "暂无统计", TextSecondary),
+                Triple("欠载 / 丢帧", if (h != null) "${h.underruns} / ${h.lostFrames}" else "暂无驱动统计", TextSecondary),
+                Triple("数据完整性",
+                    if (usbState.pcmCrc32.isNotBlank()) "CRC32=${usbState.pcmCrc32}（写入队列，非环回）"
+                    else usbState.bitPerfect.ifBlank { "未测量" }, TextSecondary),
+                Triple("物理输出", "未测量（无外部环回）", Amber),
+            )
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Surface1.copy(alpha = 0.85f),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                    Text("DSD 信号路径诊断", style = MaterialTheme.typography.titleSmall,
+                        color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp))
+                    rows.forEach { (label, value, color) ->
+                        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp)) {
+                            Text(label, style = MaterialTheme.typography.labelSmall, color = TextTertiary,
+                                modifier = Modifier.width(82.dp))
+                            Text(value, style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp),
+                                color = color, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
             }
         }
 
@@ -722,7 +806,7 @@ fun OutputScreen(
                     icon = Icons.Rounded.Bolt,
                     iconTint = TextSecondary,
                     title = "AAudio 独占请求（实验）",
-                    subtitle = "OPPO/ColorOS 通常回退为 SHARED；仅供验证",
+                    subtitle = "探测独占能力，返回 SHARED 时拒绝独占播放",
                     selected = outputState.mode == OutputMode.EXCLUSIVE,
                     onClick = {
                         outSendAction(controller, PlaybackService.ACTION_SET_MODE) {
@@ -788,7 +872,7 @@ fun OutputScreen(
                             Text("系统策略限制：独占请求被降级为 SHARED", style = MaterialTheme.typography.labelLarge, color = Danger)
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                "OPPO/ColorOS 的 AAudioService 使用 aaudio-compatible-apps 白名单；未列入的第三方应用即使请求 LowLatency + EXCLUSIVE 也会被系统拒绝并回退为 SHARED。这是系统固件策略，不 root/不改系统无法绕过。",
+                                "当前系统只授予共享流。请检查其他应用占用情况，或手动选择其他输出。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
@@ -829,24 +913,31 @@ fun OutputScreen(
                         Button(
                             onClick = {
                                 val target = dac
+                                UsbDirectPlayer.setDevice(context.applicationContext, target)
+                                val mode = UsbDirectPlayer.dsdMode(context)
+                                usbBusy = true
                                 usbMsg = "等待 USB 权限弹窗…"
                                 UsbDac.requestPermission(context.applicationContext, target) { granted ->
-                                    if (!granted) {
-                                        usbMsg = "USB 权限被拒绝"
-                                    } else {
-                                        probeScope.launch {
-                                            usbBusy = true
-                                            usbMsg = "正在打开 DAC 并读取描述符…"
-                                            usbCaps = withContext(Dispatchers.IO) {
-                                                UsbDacManager.probe(context.applicationContext, target)
-                                            }
-                                            usbMsg = "探测完成"
-                                            usbBusy = false
-                                        }
+                                    probeScope.launch {
+                                        fun stillSelected() = UsbDirectPlayer.selectedDeviceName() == target.deviceName &&
+                                            UsbDirectPlayer.dsdMode(context) == mode && !UsbDirectStore.snapshot().active
+                                        try {
+                                            if (!granted) usbMsg = "USB 权限被拒绝"
+                                            else if (stillSelected()) {
+                                                usbMsg = "正在读取 DAC 能力…"
+                                                val result = withContext(Dispatchers.IO) {
+                                                    UsbDacManager.probe(context.applicationContext, target)
+                                                }
+                                                if (stillSelected()) {
+                                                    usbCaps = result
+                                                    usbMsg = "探测完成"
+                                                } else usbMsg = ""
+                                            } else usbMsg = ""
+                                        } finally { usbBusy = false }
                                     }
                                 }
                             },
-                            enabled = !usbBusy,
+                            enabled = !usbBusy && !usbState.active,
                             modifier = Modifier.weight(1f)
                         ) { Text("授权并探测 DAC") }
                         OutlinedButton(

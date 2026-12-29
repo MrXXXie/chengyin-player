@@ -6,6 +6,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -151,9 +154,17 @@ internal fun AlbumDetailScreen(
         tracks.firstNotNullOfOrNull { t -> t.year.takeIf { y -> y > 0 } } ?: 0
     }
     val totalMs = remember(tracks) { tracks.sumOf { it.durationMs.coerceAtLeast(0L) } }
-    val durationText = remember(totalMs) { detailDuration(totalMs) }
+    val sacd = tracks.isNotEmpty() && tracks.all { it.mimeType == "audio/x-dsd-iso" }
+    val durationText = remember(totalMs, sacd) {
+        if (!sacd || totalMs <= 0) detailDuration(totalMs)
+        else {
+            val seconds = totalMs / 1000
+            if (seconds < 3600) formatMs(totalMs)
+            else String.format(java.util.Locale.ROOT, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
+        }
+    }
     val formats = remember(tracks) {
-        tracks.map { formatLabel(it.mimeType) }
+        tracks.map { if (it.mimeType == "audio/x-dsd-iso") "SACD · DSD64" else formatLabel(it.mimeType) }
             .filter { it.isNotBlank() && it != "—" }
             .distinct()
             .take(3)
@@ -169,13 +180,10 @@ internal fun AlbumDetailScreen(
     val hasVerifyRow = !albumPending &&
         (albumMessage.isNotBlank() || (albumActionLabel != null && onAlbumAction != null))
 
-    Box(modifier = Modifier.fillMaxSize().background(Obsidian)) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            state = listState,
-            contentPadding = PaddingValues(bottom = 24.dp)
-        ) {
-            item(key = "album-hero") {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().background(Obsidian)) {
+        val split = sacd && maxWidth >= 680.dp
+        val side = if (split) minOf(maxWidth * 0.42f, 420.dp) else 0.dp
+        val hero: @Composable () -> Unit = {
                 AlbumHero(
                     title = title,
                     artist = artist,
@@ -189,7 +197,20 @@ internal fun AlbumDetailScreen(
                     accent = accent,
                     onOpenArtist = onOpenArtist
                 )
+        }
+        if (split) {
+            Column(Modifier.width(side).verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+                hero()
             }
+        }
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(start = side).then(
+                if (split) Modifier.statusBarsPadding().padding(top = 56.dp) else Modifier
+            ),
+            state = listState,
+            contentPadding = PaddingValues(bottom = 24.dp)
+        ) {
+            if (!split) item(key = "album-hero") { hero() }
             item(key = "album-actions") {
                 Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                     LibraryActions(
@@ -197,6 +218,7 @@ internal fun AlbumDetailScreen(
                         onShuffle = { if (playable) onShuffle(ordered) },
                         enabled = playable
                     )
+                    AddSongsButton(ordered, playable)
                     if (albumPending) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
@@ -293,7 +315,7 @@ internal fun AlbumDetailScreen(
         }
         LibraryTopBar(
             title = title,
-            collapsed = collapsed,
+            collapsed = split || collapsed,
             onBack = onBack,
             modifier = Modifier.align(Alignment.TopCenter)
         )
@@ -321,7 +343,12 @@ private fun buildAlbumEntries(ordered: List<TrackEntity>): List<AlbumEntry> {
             previousDisc = disc
         }
         numberInDisc += 1
-        entries += AlbumEntry.Song(track, if (multiDisc) numberInDisc else index + 1)
+        val number = when {
+            track.mimeType == "audio/x-dsd-iso" && track.trackNumber > 0 -> track.trackNumber
+            multiDisc -> numberInDisc
+            else -> index + 1
+        }
+        entries += AlbumEntry.Song(track, number)
     }
     return entries
 }

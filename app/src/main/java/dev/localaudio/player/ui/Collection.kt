@@ -1,6 +1,17 @@
 package dev.localaudio.player.ui
 
 import android.content.Context
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import kotlinx.coroutines.ensureActive
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.ui.input.nestedscroll.*
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.Density
+import dev.localaudio.player.data.playlist.PlaylistStore
 import kotlinx.coroutines.launch
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
@@ -25,45 +36,106 @@ private fun TrackEntity.artists() = MatchRules.artists(artist).ifEmpty { listOf(
 
 @Composable
 internal fun LibraryScreen(
-    tracks: List<TrackEntity>, enrichments: Map<Long, TrackEnrichment>,
+    initialPage: String, lookup: LibraryLookup,
+    tracks: List<TrackEntity>, albumIndex: AlbumIndex, enrichments: Map<Long, TrackEnrichment>,
     currentMediaId: String?, isPlaying: Boolean, query: String, onQueryChange: (String) -> Unit,
     onNext: (TrackEntity) -> Unit, onOnline: () -> Unit,
     onAppend: (List<TrackEntity>) -> Unit,
     onScan: () -> Unit, onMatch: (TrackEntity) -> Unit, transport: Transport,
     onPlay: (List<TrackEntity>, Int) -> Unit,
+    onSettings: ()->Unit,
+    request: Pair<LibraryTab,String>?, consumeRequest: ()->Unit, onPage:(LibraryTab)->Unit,
     onOpenAlbum: ((AlbumKey) -> Unit)? = null,
     onOpenArtist: ((String) -> Unit)? = null
 ) {
-    val prefs = rememberPrefs("playlists")
-    var lists by remember { mutableStateOf(prefs.all.mapValues { (_, v) ->
-        v.toString().split(',').mapNotNull(String::toLongOrNull)
-    } + ("收藏" to prefs.getString("收藏","").orEmpty().split(',').mapNotNull(String::toLongOrNull))) }
-    DisposableEffect(prefs) {
-        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { store, key ->
-            if (key != null) {
-                val saved = store.getString(key,null)
-                lists = if (saved == null) lists-key else lists+(key to saved.split(',').mapNotNull(String::toLongOrNull))
-            }
-        }
-        prefs.registerOnSharedPreferenceChangeListener(listener)
-        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    val prefs = rememberPrefs(PlaylistStore.PREFS)
+    val lists = playlistSnapshot()
+    var picking by rememberSaveable { mutableStateOf<String?>(null) }
+    var dragging by remember { mutableStateOf(false) }
+    // Keep a bounded history only for this editing session. A stale snapshot
+    // must never overwrite a newer edit from import, restore or another page.
+    val edits = playlistEdits()
+    val historyEdits = edits.entries
+    LaunchedEffect(lists) {
+        if (historyEdits.isNotEmpty()) edits.invalidateChanged(PlaylistStore.readAll(prefs))
     }
-    var undo by remember { mutableStateOf<Pair<String,List<Long>>?>(null) }
     val context = LocalContext.current
-    fun save(name: String, ids: List<Long>) {
-        val old=lists[name]
-        undo=if(old!=null && old!=ids.distinct()) name to old else null
-        val duplicates=ids.size-ids.distinct().size
-        android.widget.Toast.makeText(context,"$name · ${ids.distinct().size} 首" +
-            if(duplicates>0) "，跳过 $duplicates 首重复曲目" else "", android.widget.Toast.LENGTH_SHORT).show()
-        lists = lists + (name to ids.distinct())
-        prefs.edit().putString(name,ids.distinct().joinToString(",")).apply()
+    fun save(name: String, ids: List<Long>, old: List<Long>? = lists[name]) {
+        val next = ids.distinct()
+        if (!PlaylistStore.writeIfUnchanged(prefs, name, next, old)) {
+            notifyPlaylist(context,"歌单已变更或无法写入，请重新操作")
+            return
+        }
+        if (old != null && old != next) edits.record(name, old, next)
+        notifyPlaylist(context, "$name · ${next.size} 首，跳过 ${ids.size-next.size} 首重复")
     }
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var tabName by rememberSaveable { mutableStateOf(initialPage) }
+    val tab = LibraryTab.fromId(tabName) ?: LibraryTab.SONGS
     var group by rememberSaveable { mutableStateOf("") }
+    var search by rememberSaveable { mutableStateOf(query.isNotEmpty()) }
+    val searchFocus = remember { FocusRequester() }
+    var focusSearch by remember { mutableStateOf(false) }
+    fun closeSearch() {
+        focusSearch = false
+        search = false
+        onQueryChange("")
+    }
+    fun openSearch() {
+        search = true
+        focusSearch = true
+    }
+    LaunchedEffect(request) {
+        request?.let { (page, target) ->
+            tabName=page.id
+            group=target
+            onQueryChange("")
+            search=false
+            consumeRequest()
+        }
+    }
+    LaunchedEffect(tab) { onPage(tab) }
+    val viewPrefs = rememberPrefs("library_view")
+    var tabOrder by remember { mutableStateOf(LibraryTab.parseOrder(viewPrefs.getString(LibraryTab.PREFS_KEY, null))) }
+    var tabEditor by remember { mutableStateOf(false) }
+    if (tabEditor) {
+        TabOrderDialog(tabOrder, tab, { tabEditor = false }) { order ->
+            val normalized = LibraryTab.normalizeOrder(order)
+            tabOrder = normalized
+            viewPrefs.edit().putString(LibraryTab.PREFS_KEY, LibraryTab.encodeOrder(normalized)).apply()
+            tabEditor = false
+        }
+    }
+    val styleKey = when {
+        tab == LibraryTab.FOLDERS && group.isNotBlank() -> "style_1_group"
+        tab == LibraryTab.PLAYLISTS && group.isNotBlank() -> "style_4_group"
+        else -> "style_${tab.legacyIndex}"
+    }
+    val styleLabel = when {
+        tab == LibraryTab.FOLDERS && group.isNotBlank() -> "文件夹内"
+        tab == LibraryTab.PLAYLISTS && group.isNotBlank() -> "歌单内"
+        else -> tab.label
+    }
+    var style by remember(styleKey) { mutableStateOf(LibraryStyle.read(viewPrefs.getString(styleKey, null),tab.legacyIndex)) }
+    var styleOpen by remember { mutableStateOf(false) }
+    if(styleOpen) LibraryDisplayDialog(tab.legacyIndex,styleLabel,style,{
+        style=it
+        viewPrefs.edit().putString(styleKey,it.encode()).apply()
+    }, onEditTabs = { styleOpen=false; tabEditor=true }) { styleOpen=false }
+    val columns=style.columnsForScreen()
+    var flat by remember { mutableStateOf(viewPrefs.getBoolean("flat",true)) }
+    var recursive by remember { mutableStateOf(viewPrefs.getBoolean("recursive",false)) }
+    var pins by remember { mutableStateOf(viewPrefs.getStringSet("pins",emptySet()).orEmpty().toSet()) }
+    var visits by remember { mutableStateOf(viewPrefs.getString("visits","").orEmpty().split('\u0000').filter(String::isNotBlank)) }
+    fun visit(path:String) {
+        group=path
+        visits=(listOf(path)+visits.filterNot { it==path }).take(12)
+        viewPrefs.edit().putString("visits",visits.joinToString("\u0000")).apply()
+    }
+    var recentFolders by rememberSaveable { mutableStateOf(false) }
+    var latest by rememberSaveable { mutableStateOf(false) }
     val orders = rememberPrefs("library_sort")
-    val root = tab in 1..3 && group.isEmpty()
-    val orderKey = "view_$tab" + if (root) "_groups" else "_songs"
+    val root = tab in setOf(LibraryTab.FOLDERS, LibraryTab.ARTISTS, LibraryTab.ALBUMS) && group.isEmpty()
+    val orderKey = "view_${tab.legacyIndex}" + if (root) "_groups" else "_songs"
     var sort by remember(orderKey) {
         val default = if (root) SortField.GROUP else SortField.TITLE
         mutableStateOf(BrowseOrder.read(orders.getString(orderKey,null), default))
@@ -72,7 +144,6 @@ internal fun LibraryScreen(
         sort=order
         orders.edit().putString(orderKey,order.encode()).apply()
     }
-    var search by rememberSaveable { mutableStateOf(query.isNotEmpty()) }
     var detail by remember { mutableStateOf<TrackEntity?>(null) }
     var naming by remember { mutableStateOf<String?>(null) }
     var target by remember { mutableStateOf<List<Long>?>(null) }
@@ -104,16 +175,10 @@ internal fun LibraryScreen(
                 enabled=known.isNotEmpty() && missing.isNotEmpty()) { Text("移除失效引用") }
         }, dismissButton={ TextButton({ cleaning=null }) { Text("取消") } })
     }
-    val data = remember(tracks,enrichments) {
-        tracks.map { t ->
-            val e = enrichments[t.id]
-            if (e == null) t else t.copy(title=e.title.ifBlank { t.title },artist=e.artist.ifBlank { t.artist },
-                album=e.album.ifBlank { t.album },albumArtist=e.albumArtist.ifBlank { t.albumArtist })
-        }
-    }
-    val albumIndex = remember(data) { AlbumGrouping.index(data) }
+    // The parent already resolves corrections and builds the same album index for detail pages.
+    val data = tracks
     LaunchedEffect(albumIndex, tab, group) {
-        if (tab == 3 && group.isNotEmpty() && !albumIndex.contains(group)) group = ""
+        if (tab == LibraryTab.ALBUMS && group.isNotEmpty() && !albumIndex.contains(group)) group = ""
     }
     var deleting by remember(group) { mutableStateOf(false) }
     if (deleting) AlertDialog(onDismissRequest={deleting=false},title={Text("删除歌单？")},text={
@@ -122,9 +187,12 @@ internal fun LibraryScreen(
         TextButton({
             val name=group
             if (name.isNotBlank() && name!="收藏") {
-                undo=name to lists[name].orEmpty()
-                prefs.edit().remove(name).apply()
-                lists=lists-name
+                val previous = lists[name].orEmpty()
+                if (!PlaylistStore.remove(prefs,name,previous)) {
+                    notifyPlaylist(context,"删除歌单失败")
+                    return@TextButton
+                }
+                edits.record(name, previous, null)
                 deleting=false
                 group=""
             }
@@ -141,7 +209,16 @@ internal fun LibraryScreen(
         if (uri != null && items.isNotEmpty()) scope.launch {
             val message = try {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    val text = playlistText(items.map { it to LibraryRepository.trackUri(it.id).toString() })
+                    val entries = items.map { t ->
+                        val meta = enrichments[t.id]
+                        dev.localaudio.player.data.playlist.M3uEntry(
+                            location = LibraryRepository.trackUri(t.id).toString(),
+                            title = meta?.title?.takeIf { it.isNotBlank() } ?: t.title,
+                            artist = meta?.artist?.takeIf { it.isNotBlank() } ?: t.artist,
+                            durationSec = if (t.durationMs > 0L) t.durationMs / 1000L else -1L
+                        )
+                    }
+                    val text = dev.localaudio.player.data.playlist.M3uCodec.encode(entries, playlistName = group)
                     requireNotNull(context.contentResolver.openOutputStream(uri)).bufferedWriter(Charsets.UTF_8).use { it.write(text) }
                 }
                 "已导出 ${items.size} 首 · 仅含本机引用"
@@ -150,10 +227,14 @@ internal fun LibraryScreen(
             android.widget.Toast.makeText(context,message,android.widget.Toast.LENGTH_LONG).show()
         }
     }
+    picking?.let { name -> SongPicker(name, data, lookup) { picking = null } }
+    if (dragging) PlaylistOrderDialog(lists[group].orEmpty(), data, { dragging=false }) {
+        if (it != lists[group]) save(group,it)
+    }
     if (sortingList) ReorderDialog("歌单",lists[group].orEmpty(),data,{ sortingList=false }) {
         if (it != lists[group]) save(group,it)
     }
-    val albumView = tab == 3 && !root
+    val albumView = tab == LibraryTab.ALBUMS && !root
     val albumKey = remember(group) { AlbumKey.decode(group) }
     val members = remember(albumIndex,albumView,albumKey) {
         if (albumView && albumKey != null) data.filter { albumIndex.keyOf(it.id) == albumKey } else emptyList()
@@ -163,27 +244,82 @@ internal fun LibraryScreen(
     }
     val verified = if (albumView) key(members) { rememberAlbumOrder(members) } else null
     val albumPending = albumView && verified?.ready != true
-    val ranks = remember(verified?.order) {
-        verified?.order?.ids?.mapIndexed { i,id -> id to i+1 }?.toMap().orEmpty()
-    }
-    val snapshot = remember(data,query,tab,group,sort,lists,recent,verified?.order,albumIndex) {
-        BrowseSnapshot(data,query,tab,group,sort,lists,recent,verified?.order,albumIndex)
+    val historyIds = if (latest) added else recent
+    val snapshot = remember(data,query,tab,group,sort,lists,historyIds,verified?.order,albumIndex,flat,recursive) {
+        BrowseSnapshot(data,query,tab,group,sort,lists,historyIds,verified?.order,albumIndex,flat,recursive,lookup)
     }
     val catalog by produceState<BrowseResult?>(null,snapshot) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { snapshot.build() }
     }
     val current = if (albumPending) null else catalog?.takeIf { it.owner === snapshot }
-    val groups = current?.groups.orEmpty()
+    val groups = remember(current,flat,tab,group,pins,visits,recentFolders) {
+        val rows=current?.groups.orEmpty()
+        if (tab!=LibraryTab.FOLDERS || !flat || group.isNotEmpty()) rows
+        else if (recentFolders) rows.filter { it.first in visits }.sortedBy { visits.indexOf(it.first) }
+        else rows.sortedByDescending { it.first in pins }
+    }
     val songs = current?.songs.orEmpty()
-    fun up() { group = if (tab == 1) group.substringBeforeLast('/',"") else "" }
+    val stops = remember(current, groups, recentFolders, pins) {
+        when {
+            current == null || (tab == LibraryTab.FOLDERS && recentFolders && group.isEmpty()) -> emptyList()
+            groups.isEmpty() -> current.songStops
+            else -> {
+                val first = linkedMapOf<String, Int>()
+                groups.forEachIndexed { index, row ->
+                    val letter = if (tab == LibraryTab.FOLDERS && flat && group.isEmpty() && row.first in pins)
+                        "★" else current.groupLetters[row.first]
+                    if (letter != null) first.putIfAbsent(letter, index)
+                }
+                first.map { LetterStop(it.key, it.value) }
+            }
+        }
+    }
+    LaunchedEffect(tab,group,lists) {
+        if(tab==LibraryTab.PLAYLISTS && group.isNotBlank() && group !in lists && !prefs.contains(group)) {
+            picking=null
+            dragging=false
+            group=""
+        }
+    }
+    fun up() { group = if (tab == LibraryTab.FOLDERS && !flat) group.substringBeforeLast('/',"") else "" }
     BackHandler(group.isNotBlank()) { up() }
+    BackHandler(search) { closeSearch() }
     BackHandler(choosing) { choosing=false;selected=emptySet() }
     val batch = if(choosing) songs.filter { it.id in selected } else songs
     val scroll = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically) {
-            Text("曲库 · ${tracks.size}",Modifier.weight(1f),color=TextPrimary,style=MaterialTheme.typography.titleMedium)
-            if (verified != null) verified.action() else if (tab < 4) {
+    var hidden by remember(tab,group,query) { mutableStateOf(false) }
+    val collapse = remember(tab,group,query) {
+        object : NestedScrollConnection {
+            var delta=0f
+            override fun onPreScroll(available:Offset,source:NestedScrollSource):Offset {
+                if (source == NestedScrollSource.UserInput) {
+                    if(delta * available.y < 0) delta=0f
+                    delta += available.y
+                    if(delta < -54f) hidden=true
+                    if(delta > 24f) hidden=false
+                }
+                return Offset.Zero
+            }
+        }
+    }
+    Column(Modifier.fillMaxSize().statusBarsPadding().then(if (search) Modifier.imePadding() else Modifier)) {
+        // Bound the toolbar independently so landscape, search and selection leave room for songs.
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val controls = rememberScrollState()
+            LaunchedEffect(tab, group, search, choosing) { controls.scrollTo(0) }
+            Column(Modifier.fillMaxWidth().heightIn(max = maxHeight * 0.43f).verticalScroll(controls)) {
+        androidx.compose.animation.AnimatedVisibility(!hidden || search || choosing || songs.isEmpty()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
+            if (tab == LibraryTab.ALBUMS && group.isEmpty()) {
+                TextButton(onClick = { openSearch() }, modifier = Modifier.weight(1f)) {
+                    Text(when {
+                        current == null -> "查找专辑"
+                        search -> "${groups.size} 张专辑"
+                        else -> "找专辑 · ${groups.size}"
+                    }, maxLines = 1, overflow = TextOverflow.Ellipsis, color = TextPrimary)
+                }
+            } else Text("曲库 · ${tracks.size}",Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis,color=TextPrimary,style=MaterialTheme.typography.titleMedium)
+            if (verified != null) verified.action() else if (tab in setOf(LibraryTab.SONGS, LibraryTab.FOLDERS, LibraryTab.ARTISTS, LibraryTab.ALBUMS)) {
                 var sorting by remember(orderKey) { mutableStateOf(false) }
                 Box {
                     IconButton({sorting=true}) {
@@ -202,51 +338,143 @@ internal fun LibraryScreen(
                     }
                 }
             }
-            IconButton({search=!search; if(!search)onQueryChange("")}) { Icon(Icons.Rounded.Search,"搜索",tint=TextPrimary) }
-            TextButton(onScan) { Text("导入音乐") }
+            IconButton({ if (search) closeSearch() else openSearch() }) {
+                Icon(if (search) Icons.Rounded.Close else Icons.Rounded.Search,
+                    if (search) "退出搜索" else "搜索", tint = TextPrimary)
+            }
+            IconButton({styleOpen=true}) { Icon(Icons.Rounded.GridView,"曲库显示") }
+            var extra by remember { mutableStateOf(false) }
+            Box {
+                IconButton({extra=true}) { Icon(Icons.Rounded.MoreVert,"曲库菜单") }
+                DropdownMenu(extra,{extra=false},containerColor=Surface1) {
+                    DropdownMenuItem({Text("导入音乐")},{extra=false;onScan()})
+                    DropdownMenuItem({Text("音乐资料管理")},{extra=false;onOnline()})
+                    DropdownMenuItem({Text("设置")},{extra=false;onSettings()})
+                }
+            }
         }
-        if(search) OutlinedTextField(query,onQueryChange,Modifier.fillMaxWidth().padding(horizontal=16.dp),
-            placeholder={Text("歌曲、专辑、歌手或格式")},singleLine=true)
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=6.dp)) {
-            listOf("歌曲","文件夹","歌手","专辑","歌单","最近").forEachIndexed { i, name ->
-                TextButton({tab=i;group=""},contentPadding=PaddingValues(horizontal=9.dp)) {
-                    Column(horizontalAlignment=Alignment.CenterHorizontally) {
-                        Text(name,color=if(i==tab) Amber else TextSecondary)
+        }
+        if (search) {
+            OutlinedTextField(query, onQueryChange,
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp).focusRequester(searchFocus),
+                placeholder = { Text(if (tab == LibraryTab.ALBUMS) "专辑、歌手、年份、拼音或首字母" else "歌曲、歌手、文件夹或拼音") },
+                trailingIcon = {
+                    if (query.isNotEmpty()) IconButton({ onQueryChange("") }) {
+                        Icon(Icons.Rounded.Clear, "清空搜索")
+                    }
+                }, singleLine = true)
+            LaunchedEffect(focusSearch) {
+                if (focusSearch) {
+                    searchFocus.requestFocus()
+                    focusSearch = false
+                }
+            }
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // Equal touch areas on phones. Only overflow when the font or viewport requires it.
+            val cell = maxOf(48.dp, (48f * LocalDensity.current.fontScale).dp)
+            val itemWidth = maxOf(cell, maxWidth / tabOrder.size)
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+            tabOrder.forEach { item ->
+                val active = item == tab
+                Box(
+                    modifier = Modifier
+                        .width(itemWidth).heightIn(min = 48.dp)
+                        .combinedClickable(
+                            onClick = {
+                                if (item != tab) {
+                                    tabName = item.id
+                                    group = ""
+                                    if (item == LibraryTab.FOLDERS) recentFolders = false
+                                }
+                            },
+                            onLongClick = { tabEditor = true },
+                            onLongClickLabel = "自定义分类栏"
+                        )
+                        .padding(vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(item.label, style=MaterialTheme.typography.labelLarge, maxLines=1, color=if(active) Amber else TextSecondary)
                         Spacer(Modifier.height(4.dp))
-                        Box(Modifier.width(18.dp).height(2.dp).background(if(i==tab) Amber else androidx.compose.ui.graphics.Color.Transparent))
+                        Box(Modifier.width(18.dp).height(2.dp).background(if(active) Amber else androidx.compose.ui.graphics.Color.Transparent))
                     }
                 }
             }
         }
-        if (group.isNotEmpty() && tab!=4) Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
+        }
+        if(tab==LibraryTab.FOLDERS && group.isBlank()) Row(Modifier.horizontalScroll(rememberScrollState())) {
+            listOf("音乐文件夹","目录树","最近访问").forEachIndexed { i,label ->
+                TextButton({
+                    flat=i!=1
+                    recentFolders=i==2
+                    viewPrefs.edit().putBoolean("flat",flat).apply()
+                }) { Text(label,color=if(i==when {recentFolders->2;flat->0;else->1}) Amber else TextSecondary) }
+            }
+            visits.firstOrNull()?.let { last ->
+                if (recentFolders) TextButton({
+                    visits=emptyList()
+                    viewPrefs.edit().remove("visits").remove("anchorFolder").remove("anchorSong").remove("anchorOffset").remove("anchorStyle").apply()
+                }) { Text("清空访问记录") }
+                else if (data.any { it.folder.trim('/') == last }) TextButton({ visit(last) }) {
+                    Text("继续浏览 · "+last.substringAfterLast('/'))
+                }
+            }
+        }
+        if (group.isNotEmpty() && tab!=LibraryTab.PLAYLISTS) Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
             IconButton({up()}) { Icon(Icons.Rounded.KeyboardArrowLeft,"上一级") }
-            if (tab == 3) {
+            if (tab==LibraryTab.FOLDERS) TextButton({
+                recursive=!recursive
+                viewPrefs.edit().putBoolean("recursive",recursive).apply()
+            }) { Text(if(recursive) "含子目录 ✓" else "仅本层") }
+            if (tab == LibraryTab.ALBUMS) {
                 TextButton({ group = "" }) { Text("› $albumTitle") }
             } else {
-                val parts = if(tab==1) group.split('/') else listOf(group)
+                val parts = if(tab==LibraryTab.FOLDERS && !flat) group.split('/') else listOf(group)
                 parts.forEachIndexed { i, s -> TextButton({group=parts.take(i+1).joinToString("/")}) {Text("› $s")} }
             }
         }
         verified?.let { Text(it.message, Modifier.padding(horizontal=18.dp), color=TextSecondary,
             style=MaterialTheme.typography.bodySmall) }
-        undo?.let { (name,ids) ->
-            TextButton({save(name,ids);undo=null}) {Text("撤销对「$name」的修改",maxLines=1,overflow=TextOverflow.Ellipsis)}
+        if(tab==LibraryTab.RECENT) Row(Modifier.horizontalScroll(rememberScrollState())) {
+            TextButton({latest=false}) {Text("最近播放",color=if(!latest) Amber else TextSecondary)}
+            TextButton({latest=true}) {Text("最近添加",color=if(latest) Amber else TextSecondary)}
+            if(!latest && recent.isNotBlank()) TextButton({history.edit().remove("ids").apply()}) {Text("清除最近播放")}
         }
-        if(tab==5 && recent.isNotBlank()) TextButton({history.edit().remove("ids").apply()}) {Text("清除最近播放")}
-        if (tab==4) Row(Modifier.horizontalScroll(rememberScrollState())) {
-            if(group.isEmpty()) TextButton({naming=""}) { Text("新建歌单") }
+        if (tab==LibraryTab.PLAYLISTS) Row(Modifier.horizontalScroll(rememberScrollState())) {
+            if(group.isEmpty()) TextButton({naming=""}) { Text("＋ 新建歌单") }
             else IconButton({up()}) { Icon(Icons.Rounded.KeyboardArrowLeft,"返回歌单") }
+            historyEdits.lastOrNull { group.isBlank() || it.first == group }?.let { entry ->
+                val (name, ids, undoExpected) = entry
+                IconButton({
+                    if (historyEdits.lastOrNull { it.first == name } !== entry) return@IconButton
+                    val actual = PlaylistStore.readAll(prefs)[name]
+                    if (actual != undoExpected || (actual == null && PlaylistStore.validName(name, prefs.all.keys, false) != null)) {
+                        historyEdits.removeAll { it.first == name }
+                        notifyPlaylist(context,"歌单已变更，无法撤销")
+                    } else if (PlaylistStore.writeIfUnchanged(prefs, name, ids, undoExpected)) {
+                        historyEdits.removeAt(historyEdits.indexOfLast { it === entry })
+                        notifyPlaylist(context,"已撤销 · $name")
+                    } else notifyPlaylist(context,"撤销未写入，请重试")
+                }) {Icon(Icons.Rounded.Undo, "撤销对「$name」的修改")}
+            }
+            if (group.isNotBlank()) {
+                Text(group, Modifier.widthIn(max=130.dp).align(Alignment.CenterVertically),maxLines=1,overflow=TextOverflow.Ellipsis)
+                TextButton({picking=group}) { Text("添加歌曲") }
+                if (query.isBlank() && !choosing && lists[group].orEmpty().size>1)
+                    TextButton({dragging=true}) { Text("拖动排序") }
+            }
             if(group.isNotBlank() && group!="收藏") TextButton({naming=group}) {Text("重命名")}
             if(group.isNotBlank() && group!="收藏") IconButton({deleting=true}) {
                 Icon(Icons.Rounded.DeleteOutline,"删除歌单",tint=TextSecondary)
             }
             if(current != null && group.isNotBlank() && query.isEmpty() && lists[group].orEmpty().size > songs.size) TextButton({ cleaning=group }, enabled=tracks.isNotEmpty()) { Text("检查失效引用 · ${lists[group].orEmpty().size - songs.size} 首") }
         }
-        if(!albumPending && songs.isNotEmpty()) {
+        if(!albumPending && songs.isNotEmpty() && (!hidden || choosing || search || transport.rows.isEmpty())) {
             Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
-                Button(onClick={onPlay(batch,0)},enabled=batch.isNotEmpty() && !albumPending,modifier=Modifier.heightIn(min=48.dp)) {
+                TextButton(onClick={onPlay(batch,0)},enabled=batch.isNotEmpty() && !albumPending,modifier=Modifier.heightIn(min=48.dp)) {
                     Icon(Icons.Rounded.PlayArrow,null)
-                    Text(if(choosing) "播放 ${batch.size}" else "播放全部")
+                    Text(if(choosing) "播放 ${batch.size}" else "全部播放 · ${songs.size}")
                 }
                 IconButton({
                     val pool = if (dev.localaudio.player.audio.UsbDirectPlayer.isEnabled()) batch
@@ -257,19 +485,21 @@ internal fun LibraryScreen(
                     }
                 },enabled=batch.isNotEmpty() && !albumPending) {Icon(Icons.Rounded.Shuffle,"随机播放")}
                 Spacer(Modifier.weight(1f))
-                TextButton({choosing=!choosing;selected=emptySet()}) { Text(if(choosing)"完成" else "多选") }
+                if (choosing) TextButton({choosing=false;selected=emptySet()}) { Text("完成") }
+                else IconButton({target=batch.map { it.id }}) { Icon(Icons.Rounded.PlaylistAdd,"加入歌单") }
                 var menu by remember { mutableStateOf(false) }
                 Box {
                     IconButton({menu=true}) {Icon(Icons.Rounded.MoreVert,"列表操作")}
                     DropdownMenu(menu,{menu=false},containerColor=Surface1) {
-                        if (tab==4 && group.isNotBlank() && query.isBlank() && !choosing) {
+                        if (tab==LibraryTab.PLAYLISTS && group.isNotBlank() && query.isBlank() && !choosing) {
                             DropdownMenuItem({Text("排列歌单")},{menu=false;sortingList=true},enabled=songs.size>1)
                             DropdownMenuItem({Text("导出 M3U8 · 本机引用")},{
                                 menu=false
                                 export=songs
-                                createFile.launch(group.replace('/','_')+".m3u8")
+                                createFile.launch(m3uFileName(group))
                             },enabled=songs.size==lists[group]?.size)
                         }
+                        DropdownMenuItem({Text("多选")},{menu=false;choosing=true})
                         DropdownMenuItem({Text("音乐资料管理")},{menu=false;onOnline()})
                         DropdownMenuItem({Text("加入播放队列")},{onAppend(batch);menu=false},enabled=batch.isNotEmpty())
                         DropdownMenuItem({Text("加入歌单")},{target=batch.map {it.id};menu=false},enabled=batch.isNotEmpty())
@@ -285,13 +515,16 @@ internal fun LibraryScreen(
                     Text(if(selected.size==songs.size)"取消全选" else "全选")
                 }
                 TextButton({target=batch.map {it.id}},enabled=batch.isNotEmpty()){Text("加入歌单")}
-                if(tab==4 && group.isNotEmpty()) TextButton({
+                if(tab==LibraryTab.PLAYLISTS && group.isNotEmpty()) TextButton({
                     save(group,lists[group].orEmpty().filterNot { it in selected })
                     selected=emptySet(); choosing=false
                 },enabled=batch.isNotEmpty()) { Text("移出所选") }
                 TextButton({onAppend(batch)},enabled=batch.isNotEmpty()){Text("加入队列")}
             }
         }
+            }
+        }
+        Column(Modifier.weight(1f).fillMaxWidth().nestedScroll(collapse)) {
         if(current == null) {
             if (albumPending) Column(Modifier.fillMaxWidth().padding(20.dp),horizontalAlignment=Alignment.CenterHorizontally) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -300,149 +533,172 @@ internal fun LibraryScreen(
             } else LinearProgressIndicator(Modifier.fillMaxWidth())
         }
         else if(groups.isEmpty() && songs.isEmpty()) Column(Modifier.fillMaxWidth().padding(20.dp).verticalScroll(rememberScrollState())) {
-            Text(when {tab==5 && query.isBlank()->"最近播放为空";query.isNotBlank()->"未找到匹配的曲目";tab==4->"在歌曲右侧的更多菜单中加入歌单";else->"选择本机音频文件或音乐目录开始收听"},color=TextSecondary)
-            TextButton(onScan){Text("导入音乐")}
+            Text(when {tab==LibraryTab.RECENT && query.isBlank()->if(latest)"最近添加为空" else "最近播放为空";tab==LibraryTab.FOLDERS && recentFolders->"暂无最近访问的音乐文件夹";query.isNotBlank()->"未找到匹配的曲目";tab==LibraryTab.PLAYLISTS->"歌单里还没有可用歌曲";else->"选择本机音频文件或音乐目录开始收听"},color=TextSecondary)
+            if (query.isNotBlank()) TextButton({onQueryChange("")}) {Text("清空搜索")} else if (tab==LibraryTab.PLAYLISTS && group.isNotBlank() && tracks.isNotEmpty()) Button({ picking=group }) {Text("添加歌曲")} else TextButton(onScan){Text("导入音乐")}
         }
-        if (!albumPending) scroll.SaveableStateProvider("$tab/$group/$sort/${query.isNotBlank()}") {
-            if (tab == 3 && group.isEmpty()) {
+        val systemDensity=LocalDensity.current
+        CompositionLocalProvider(LocalDensity provides Density(systemDensity.density,systemDensity.fontScale*style.percent/100f)) {
+        if (!albumPending && current!=null) scroll.SaveableStateProvider("${tab.id}/$group/$sort/${query.isNotBlank()}") {
+            var previousQuery by rememberSaveable { mutableStateOf(query) }
+            if (tab == LibraryTab.ALBUMS && group.isEmpty()) {
                 val grid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
-                LaunchedEffect(query) { if (query.isNotBlank()) grid.scrollToItem(0) }
-                val denseFont = LocalDensity.current.fontScale >= 1.5f
-                androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
-                    columns = if (denseFont) androidx.compose.foundation.lazy.grid.GridCells.Fixed(1)
-                        else androidx.compose.foundation.lazy.grid.GridCells.Adaptive(140.dp),
-                    state = grid, modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(18.dp)
-                ) {
-                    items(groups.size, key={ groups[it].first }) { index ->
-                        val (encoded, groupMembers) = groups[index]
-                        val key = AlbumKey.decode(encoded) ?: AlbumKey.UNKNOWN
-                        val title = AlbumGrouping.albumTitle(key, groupMembers)
-                        val artist = AlbumGrouping.artistLabel(groupMembers, key)
-                        val cover = groupMembers.firstOrNull { !enrichments[it.id]?.coverFile.isNullOrBlank() }
-                            ?: groupMembers.firstOrNull { it.hasEmbeddedArt } ?: groupMembers.first()
-                        if (denseFont) {
-                            LibraryRowCard(
+                LaunchedEffect(query) {
+                    if (query != previousQuery && query.isNotBlank()) grid.requestScrollToItem(0)
+                    previousQuery = query
+                }
+                val denseFont = columns==1
+                IndexedPane(stops, { grid.firstVisibleItemIndex }, { grid.requestScrollToItem(it) }) {
+                    androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                        columns = GridCells.Fixed(columns),
+                        state = grid, modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(18.dp)
+                    ) {
+                        items(groups.size, key={ groups[it].first }) { index ->
+                            val (encoded, groupMembers) = groups[index]
+                            val key = AlbumKey.decode(encoded) ?: AlbumKey.UNKNOWN
+                            val title = AlbumGrouping.albumTitle(key, groupMembers)
+                            val artist = AlbumGrouping.artistLabel(groupMembers, key)
+                            val cover = groupMembers.firstOrNull { !enrichments[it.id]?.coverFile.isNullOrBlank() }
+                                ?: groupMembers.firstOrNull { it.hasEmbeddedArt } ?: groupMembers.first()
+                            if (denseFont) {
+                                LibraryRowCard(
+                                    title = title,
+                                    subtitle = "$artist · ${groupMembers.size} 首",
+                                    onClick = { if (onOpenAlbum != null) onOpenAlbum(key) else group = encoded },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    leading = {
+                                        TrackArtwork(
+                                            cover.id,
+                                            LibraryRepository.trackUri(cover.id),
+                                            64.dp,
+                                            12.dp,
+                                            coverFile = enrichments[cover.id]?.coverFile
+                                        )
+                                    }
+                                )
+                            } else {
+                            AlbumCard(
                                 title = title,
-                                subtitle = "$artist · ${groupMembers.size} 首",
+                                artist = artist,
+                                count = groupMembers.size,
                                 onClick = { if (onOpenAlbum != null) onOpenAlbum(key) else group = encoded },
-                                modifier = Modifier.fillMaxWidth(),
-                                leading = {
-                                    TrackArtwork(
-                                        cover.id,
-                                        LibraryRepository.trackUri(cover.id),
-                                        64.dp,
-                                        12.dp,
-                                        coverFile = enrichments[cover.id]?.coverFile
-                                    )
-                                }
-                            )
-                        } else {
-                        AlbumCard(
-                            title = title,
-                            artist = artist,
-                            count = groupMembers.size,
-                            onClick = { if (onOpenAlbum != null) onOpenAlbum(key) else group = encoded },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            TrackArtwork(
-                                cover.id,
-                                LibraryRepository.trackUri(cover.id),
-                                if (denseFont) 240.dp else 180.dp,
-                                14.dp,
-                                Modifier.fillMaxSize(),
-                                enrichments[cover.id]?.coverFile
-                            )
-                        }
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                TrackArtwork(
+                                    cover.id,
+                                    LibraryRepository.trackUri(cover.id),
+                                    if (denseFont) 240.dp else 180.dp,
+                                    14.dp,
+                                    Modifier.fillMaxSize(),
+                                    enrichments[cover.id]?.coverFile
+                                )
+                            }
+                            }
                         }
                     }
                 }
                 return@SaveableStateProvider
             }
-            val state = rememberLazyListState()
-            LaunchedEffect(query) { if (query.isNotBlank()) state.scrollToItem(0) }
-            LazyColumn(Modifier.fillMaxSize(),state=state,contentPadding=PaddingValues(horizontal=12.dp,vertical=8.dp)) {
-                if(tab==0 && query.isBlank() && !choosing && songs.isNotEmpty()) item {
-                    val played = remember(recent,songs) {
-                        val byId=songs.associateBy { it.id }
-                        recent.split(',').mapNotNull { byId[it.toLongOrNull()] }.take(10)
-                    }
-                    val latest = remember(added,songs) {
-                        val byId=songs.associateBy { it.id }
-                        added.split(',').mapNotNull { byId[it.toLongOrNull()] }.take(10)
-                    }
-                    var showAdded by rememberSaveable { mutableStateOf(false) }
-                    val useAdded = latest.isNotEmpty() && (showAdded || played.isEmpty())
-                    val featured = (if (useAdded) latest else played).ifEmpty {
-                        songs.sortedByDescending { !enrichments[it.id]?.coverFile.isNullOrBlank() }
-                            .distinctBy { it.album.ifBlank { it.id.toString() } }.take(10)
-                    }
-                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                        Text(when {useAdded->"最近添加";played.isNotEmpty()->"最近播放";else->"本地精选"},
-                            Modifier.weight(1f).padding(8.dp),style=MaterialTheme.typography.titleMedium,color=TextPrimary)
-                        if (played.isNotEmpty() && latest.isNotEmpty()) TextButton({ showAdded=!useAdded }) {
-                            Text(if(useAdded)"最近播放" else "最近添加")
+            val layoutKey = "${style.encode()}|${columns}|${systemDensity.density}|${systemDensity.fontScale}"
+            val restoreAnchor = remember(tab, group, songs, groups.size, query, layoutKey) {
+                if (tab==LibraryTab.FOLDERS && query.isBlank() && group.isNotBlank() &&
+                    viewPrefs.getString("anchorFolder",null)==group && viewPrefs.contains("anchorSong")) {
+                    val id=viewPrefs.getLong("anchorSong",0L)
+                    val anchor=songs.indexOfFirst { it.id==id }
+                    val offset = if (viewPrefs.getString("anchorStyle", null) == layoutKey)
+                        viewPrefs.getInt("anchorOffset", 0).coerceAtLeast(0) else 0
+                    if (anchor < 0) 0 to 0 else (anchor + groups.size) to offset
+                } else 0 to 0
+            }
+            val state = rememberLazyGridState(initialFirstVisibleItemIndex = restoreAnchor.first,
+                initialFirstVisibleItemScrollOffset = restoreAnchor.second)
+            if(tab==LibraryTab.FOLDERS && group.isNotBlank() && query.isBlank()) {
+                LaunchedEffect(state,group,songs,groups.size,layoutKey) {
+                    snapshotFlow {
+                        if (state.isScrollInProgress || state.layoutInfo.totalItemsCount == 0) null
+                        else state.firstVisibleItemIndex to state.firstVisibleItemScrollOffset
+                    }.collect { anchor ->
+                            val track = anchor?.let { songs.getOrNull(it.first - groups.size) }
+                            if (track != null && anchor != null) viewPrefs.edit().putString("anchorFolder",group)
+                                .putLong("anchorSong",track.id).putInt("anchorOffset",anchor.second)
+                                .putString("anchorStyle",layoutKey).apply()
                         }
-                    }
-                    LazyRow(horizontalArrangement=Arrangement.spacedBy(14.dp),contentPadding=PaddingValues(horizontal=8.dp)) {
-                        items(featured,key={it.id}) { t ->
-                            Column(Modifier.width(116.dp).clickable { onPlay(songs,songs.indexOf(t)) }) {
-                                TrackArtwork(t.id,LibraryRepository.trackUri(t.id),116.dp,16.dp,coverFile=enrichments[t.id]?.coverFile)
-                                Spacer(Modifier.height(8.dp))
-                                Text(t.title,maxLines=1,overflow=TextOverflow.Ellipsis,color=TextPrimary,style=MaterialTheme.typography.titleSmall)
-                                Text(MatchRules.artistLabel(t.artist,t.albumArtist).ifBlank { "未知歌手" },maxLines=1,overflow=TextOverflow.Ellipsis,color=TextSecondary,style=MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                    }
-                }
-                if(group.isNotBlank() && songs.isNotEmpty() && !choosing) item {
-                    val cover=songs.firstOrNull { !enrichments[it.id]?.coverFile.isNullOrBlank() } ?: songs.firstOrNull { it.hasEmbeddedArt } ?: songs.first()
-                    RecordHeader(group,tab,songs,enrichments[cover.id],cover)
-                }
-                if(songs.isNotEmpty()) item {
-                    val duration = remember(songs) { songs.sumOf { it.durationMs.coerceAtLeast(0L) } }
-                    Text("${songs.size} 首   ·   " + if(duration>0) formatMs(duration) else "时长未知",
-                        Modifier.padding(horizontal=8.dp,vertical=9.dp),color=TextSecondary,
-                        style=MaterialTheme.typography.labelMedium)
-                }
-                items(groups,key={it.first}) { (name, items) ->
-                    Row(Modifier.fillMaxWidth().clickable {
-                        if (tab == 2 && onOpenArtist != null) onOpenArtist(name) else group=name
-                    }.padding(8.dp),verticalAlignment=Alignment.CenterVertically) {
-                        val first = items.firstOrNull { !enrichments[it.id]?.coverFile.isNullOrBlank() } ?: items.firstOrNull { it.hasEmbeddedArt } ?: items.firstOrNull()
-                        if (tab == 2) Monogram(name, 48.dp)
-                        else if(first != null && tab!=1) TrackArtwork(first.id,LibraryRepository.trackUri(first.id),48.dp,
-                            coverFile=enrichments[first.id]?.coverFile)
-                        else Icon(if(tab==1) Icons.Rounded.Folder else Icons.Rounded.LibraryMusic,null,Modifier.size(46.dp),tint=Amber)
-                        Text(if(tab==1) name.substringAfterLast('/') else name,Modifier.weight(1f).padding(horizontal=12.dp),
-                            maxLines=2,overflow=TextOverflow.Ellipsis,color=TextPrimary)
-                        Text("${items.size} 首",color=TextSecondary)
-                    }
-                }
-                itemsIndexed(songs,key={_,t->t.id}) { i,t ->
-                    fun toggle() {
-                        selected=if(t.id in selected) selected-t.id else selected+t.id
-                    }
-                    Row(verticalAlignment=Alignment.CenterVertically) {
-                        if(choosing) Checkbox(t.id in selected,{toggle()})
-                        Box(Modifier.weight(1f)) {
-                            val row = if (albumView) ranks[t.id]?.let { t.copy(trackNumber=it,discNumber=0) } ?: t.copy(trackNumber=0,discNumber=0) else t
-                            TrackRow(row,enrichments[t.id],currentMediaId==t.id.toString(),isPlaying,{detail=t}) {
-                                if(choosing) toggle() else if(!albumPending) onPlay(songs,i)
-                            }
-                        }
-                    }
-                    HorizontalDivider(Modifier.padding(start=72.dp),color=TextSecondary.copy(alpha=.09f))
                 }
             }
+            LaunchedEffect(query) {
+                if (query != previousQuery && query.isNotBlank()) state.requestScrollToItem(0)
+                previousQuery = query
+            }
+            IndexedPane(stops, { state.firstVisibleItemIndex }, { state.requestScrollToItem(it) }) {
+                LazyVerticalGrid(GridCells.Fixed(columns),Modifier.fillMaxSize(),state=state,
+                    horizontalArrangement=Arrangement.spacedBy(10.dp),
+                    contentPadding=PaddingValues(horizontal=12.dp,vertical=4.dp)) {
+                    items(groups.size,key={ "group:"+groups[it].first },span={ GridItemSpan(maxLineSpan) }) { idx ->
+                        val (name, items)=groups[idx]
+                        Row(Modifier.fillMaxWidth().clickable {
+                            when {
+                                tab==LibraryTab.ARTISTS && onOpenArtist!=null -> onOpenArtist(name)
+                                tab==LibraryTab.FOLDERS -> visit(name)
+                                else -> group=name
+                            }
+                        }.padding(vertical=7.dp),verticalAlignment=Alignment.CenterVertically) {
+                            val first = items.firstOrNull { !enrichments[it.id]?.coverFile.isNullOrBlank() }
+                                ?: items.firstOrNull { it.hasEmbeddedArt } ?: items.firstOrNull()
+                            if(tab==LibraryTab.ARTISTS) Monogram(name,48.dp)
+                            else if (first!=null && tab!=LibraryTab.FOLDERS) TrackArtwork(first.id,LibraryRepository.trackUri(first.id),
+                                48.dp,coverFile=enrichments[first.id]?.coverFile)
+                            else Icon(if(tab==LibraryTab.FOLDERS) Icons.Rounded.Folder else Icons.Rounded.LibraryMusic,null,
+                                Modifier.size(44.dp),tint=Amber)
+                            Column(Modifier.weight(1f).padding(horizontal=10.dp)) {
+                                Text(if(tab==LibraryTab.FOLDERS) name.substringAfterLast('/') else name,maxLines=2,
+                                    overflow=TextOverflow.Ellipsis,color=TextPrimary)
+                                if(tab==LibraryTab.FOLDERS) Text(name,style=MaterialTheme.typography.bodySmall,
+                                    color=TextSecondary,maxLines=2,overflow=TextOverflow.Ellipsis)
+                                if(tab==LibraryTab.PLAYLISTS && name=="收藏") Text("内置歌单",style=MaterialTheme.typography.bodySmall,color=Amber)
+                            }
+                            Text("${items.size} 首",color=TextSecondary,style=MaterialTheme.typography.bodySmall)
+                            if(tab==LibraryTab.FOLDERS && recentFolders) IconButton({
+                                visits=visits-name
+                                val editor = viewPrefs.edit().putString("visits",visits.joinToString("\u0000"))
+                                if (viewPrefs.getString("anchorFolder", null) == name) {
+                                    editor.remove("anchorFolder").remove("anchorSong").remove("anchorOffset").remove("anchorStyle")
+                                }
+                                editor.apply()
+                            }) { Icon(Icons.Rounded.Close,"移除最近访问 · $name") }
+                            if(tab==LibraryTab.FOLDERS && flat) IconButton({
+                                val pinning = name !in pins
+                                pins = if (pinning) pins + name else pins - name
+                                // Keep the newly pinned item visible instead of anchoring the old first row.
+                                if (pinning && !recentFolders) state.requestScrollToItem(0)
+                                viewPrefs.edit().putStringSet("pins",pins).apply()
+                            }) {
+                                Icon(if(name in pins) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                    if(name in pins) "取消固定 · $name" else "固定文件夹 · $name",tint=if(name in pins) Amber else TextSecondary)
+                            }
+                        }
+                    }
+                    items(songs.size,key={songs[it].id}) { i ->
+                        val t=songs[i]
+                        fun toggle() {
+                            selected=if(t.id in selected) selected-t.id else selected+t.id
+                        }
+                        LibrarySong(t,enrichments[t.id]?.coverFile,style,columns>1,currentMediaId==t.id.toString(),
+                            isPlaying,choosing,t.id in selected,
+                            click={if(choosing) toggle() else onPlay(songs,i)},
+                            hold={choosing=true;toggle()},more={detail=t})
+                    }
+                }
+            }
+        }
+        }
         }
     }
     detail?.let { selectedTrack ->
         val t=data.firstOrNull { it.id==selectedTrack.id } ?: selectedTrack
         val meta = enrichments[t.id]
-        AlertDialog(onDismissRequest={detail=null},title={Text(t.title,maxLines=2,overflow=TextOverflow.Ellipsis)},text={
+        AlertDialog(onDismissRequest={detail=null},title={Text(t.title,Modifier.heightIn(max=160.dp).verticalScroll(rememberScrollState()))},text={
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 val status by AutoMatch.progress.collectAsState()
                 if(t.id in status.review) Text("有在线候选待确认",color=Amber)
@@ -455,10 +711,11 @@ internal fun LibraryScreen(
                 TextButton({onNext(t);detail=null}) {Text("下一首播放")}
                 TextButton({onAppend(listOf(t));detail=null}) {Text("加入播放队列")}
                 TextButton({target=listOf(t.id);detail=null}) {Text("加入歌单")}
-                if(tab==4 && group.isNotBlank()) {
+                if(tab==LibraryTab.PLAYLISTS && group.isNotBlank() && query.isBlank()) {
                     val ids=lists[group].orEmpty()
                     val index=ids.indexOf(t.id)
-                    Row {
+                    Row(Modifier.horizontalScroll(rememberScrollState())) {
+                        TextButton({save(group,listOf(t.id)+(ids-t.id));detail=null},enabled=index>0){Text("置顶")}
                         for(dir in listOf(-1,1)) TextButton({
                             save(group,ids.toMutableList().apply { add(index+dir,removeAt(index)) });detail=null
                         },enabled=index>=0 && index+dir in ids.indices){Text(if(dir<0)"上移" else "下移")}
@@ -469,29 +726,20 @@ internal fun LibraryScreen(
             }
         },confirmButton={TextButton({detail=null}) {Text("完成")}})
     }
-    target?.let { ids ->
-        AlertDialog(onDismissRequest={target=null},title={Text("加入歌单")},text={
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                lists.forEach { (name,old) -> TextButton({save(name,old+ids);target=null}){Text(name)} }
-            }
-        },confirmButton={TextButton({naming=""}) {Text("新建歌单")}})
-    }
+    target?.let { ids -> PlaylistDestination(ids) { target=null } }
     naming?.let { old ->
-        var name by remember {mutableStateOf(old)}
-        AlertDialog(onDismissRequest={naming=null},title={Text("歌单名称")},text={
-            OutlinedTextField(name,{name=it.take(48)},singleLine=true)
-        },confirmButton={TextButton({
-            val newName=name.trim()
-            if(old.isBlank()) save(newName,target.orEmpty())
-            else {
-                val ids=lists[old].orEmpty()
-                prefs.edit().remove(old).putString(newName,ids.joinToString(",")).apply()
-                lists=lists-old+(newName to ids)
-                group=newName
-                undo=null
-            }
-            naming=null;target=null
-        },enabled=name.isNotBlank() && name.trim() !in lists){Text("保存")}})
+        PlaylistNameDialog(old, {naming=null}) { name ->
+            val ok = if (old.isBlank()) appendSongs(edits,context,name,emptyList(),true)
+                else PlaylistStore.rename(prefs,old,name)
+            if (ok) {
+                onQueryChange("")
+                search=false
+                group=name
+                historyEdits.removeAll { it.first == name || it.first == old }
+                naming=null
+                if (old.isBlank() && data.isNotEmpty()) picking=name
+            } else notifyPlaylist(context,"名称已占用或保存失败")
+        }
     }
 }
 
@@ -499,21 +747,32 @@ internal fun LibraryScreen(
 internal fun rememberPrefs(name:String) = LocalContext.current.getSharedPreferences(name, Context.MODE_PRIVATE)
 
 private class BrowseResult(val owner: BrowseSnapshot, val groups: List<Pair<String,List<TrackEntity>>>,
-    val songs: List<TrackEntity>)
+    val songs: List<TrackEntity>, val groupLetters: Map<String, String>, val songStops: List<LetterStop>)
 
-private class BrowseSnapshot(val data: List<TrackEntity>, val query:String, val tab:Int, val group:String,
+private class BrowseSnapshot(val data: List<TrackEntity>, val query:String, val tab:LibraryTab, val group:String,
     val sort:BrowseOrder, val lists:Map<String,List<Long>>, val recent:String, val albumOrder:AlbumOrder?,
-    val albumIndex: AlbumIndex) {
-    fun build(): BrowseResult {
-        val matches = if(query.isBlank()) data else data.filter { t -> listOf(t.title,t.artist,t.album,t.albumArtist,t.displayName,t.folder,t.mimeType)
-            .any { it.contains(query.trim(),true) } }
+    val albumIndex: AlbumIndex, val flat:Boolean, val recursive:Boolean, val lookup: LibraryLookup) {
+    suspend fun build(): BrowseResult {
+        val context = kotlin.coroutines.coroutineContext
+        val terms = query.trim().split(Regex("""\s+""")).filter { it.isNotEmpty() }
+        val albums = tab == LibraryTab.ALBUMS && group.isEmpty()
+        // Search whole albums below, so one matching track never shrinks the card's count or artwork.
+        val matches = if (terms.isEmpty() || albums) data else data.filter { t ->
+            context.ensureActive()
+            terms.all { term ->
+                lookup.matches(t.title, term) || lookup.matches(t.artist, term) ||
+                    lookup.matches(t.album, term) || lookup.matches(t.albumArtist, term) ||
+                    lookup.matches(t.folder.substringAfterLast('/'), term) ||
+                    t.folder.contains(term, true) || t.displayName.contains(term, true) || t.mimeType.contains(term, true)
+            }
+        }
         val groups = linkedMapOf<String,MutableList<TrackEntity>>()
         fun put(key:String,t:TrackEntity) { groups.getOrPut(key){mutableListOf()}.add(t) }
         val songs = mutableListOf<TrackEntity>()
-        if (tab == 5) {
+        if (tab == LibraryTab.RECENT) {
             val byId = matches.associateBy { it.id }
             songs.addAll(recent.split(',').mapNotNull { byId[it.toLongOrNull()] })
-        } else if (tab == 4) {
+        } else if (tab == LibraryTab.PLAYLISTS) {
             val byId = matches.associateBy { it.id }
             for ((name, ids) in lists) {
                 val members = ids.mapNotNull { byId[it] }
@@ -522,16 +781,21 @@ private class BrowseSnapshot(val data: List<TrackEntity>, val query:String, val 
                     groups[name] = members.toMutableList()
             }
         } else for (t in matches) {
+            context.ensureActive()
             when (tab) {
-                0 -> songs.add(t)
-                1 -> {
+                LibraryTab.SONGS -> songs.add(t)
+                LibraryTab.FOLDERS -> {
                     val path = t.folder.ifBlank { "未分类" }.trim('/')
                     val prefix = if (group.isEmpty()) "" else "$group/"
-                    if (path == group) songs.add(t)
-                    else if (path.startsWith(prefix)) put(prefix + path.removePrefix(prefix).substringBefore('/'), t)
+                    when {
+                        flat && group.isEmpty() -> put(path,t)
+                        path == group -> songs.add(t)
+                        recursive && group.isNotEmpty() && path.startsWith(prefix) -> songs.add(t)
+                        !flat && path.startsWith(prefix) -> put(prefix + path.removePrefix(prefix).substringBefore('/'),t)
+                    }
                 }
-                2 -> if (group.isEmpty()) t.artists().forEach { put(it,t) } else if (group in t.artists()) songs.add(t)
-                3 -> {
+                LibraryTab.ARTISTS -> if (group.isEmpty()) t.artists().forEach { put(it,t) } else if (group in t.artists()) songs.add(t)
+                LibraryTab.ALBUMS -> {
                     val key = albumIndex.keyOf(t.id) ?: AlbumKey.UNKNOWN
                     if (group.isEmpty()) put(key.encode(),t) else if (group == key.encode()) songs.add(t)
                 }
@@ -539,7 +803,7 @@ private class BrowseSnapshot(val data: List<TrackEntity>, val query:String, val 
         }
         val ordering = LibraryOrdering(sort)
         when {
-            tab == 3 -> if (albumOrder != null) {
+            tab == LibraryTab.ALBUMS -> if (albumOrder != null) {
                 // Relative order inside the verified id sequence; works for search-filtered subsets too.
                 val rank = HashMap<Long, Int>()
                 albumOrder.ids.forEachIndexed { index, id -> if (id !in rank) rank[id] = index }
@@ -551,21 +815,58 @@ private class BrowseSnapshot(val data: List<TrackEntity>, val query:String, val 
             }
             // 未核验专辑：保持曲库流的顺序（持久化的首次入库顺序 addedOrder），
             // 绝不按标题、拼音、文件名或本地碟/曲号推测重排。
-            tab < 3 -> songs.sortWith(ordering.songs)
+            tab == LibraryTab.SONGS || tab == LibraryTab.FOLDERS || tab == LibraryTab.ARTISTS ->
+                songs.sortWith { left, right ->
+                    context.ensureActive()
+                    val x = lookup.field(left, sort.field)
+                    val y = lookup.field(right, sort.field)
+                    val section = if (x == null || y == null) 0 else lookup.compareSections(x, y, sort.descending)
+                    if (section != 0) section else ordering.songs.compare(left, right)
+                }
         }
         fun label(name: String) = when(tab) {
-            1 -> name.substringAfterLast('/')
-            3 -> {
+            LibraryTab.FOLDERS -> name.substringAfterLast('/')
+            LibraryTab.ALBUMS -> {
                 val members = groups[name].orEmpty()
                 val key = AlbumKey.decode(name)
                 if (key != null) AlbumGrouping.albumTitle(key, members) else AlbumGrouping.albumTitle(members)
             }
             else -> name
         }
-        val ordered = groups.toList().sortedWith { a,b ->
-            val c = ordering.text(label(a.first), label(b.first))
+        val names = groups.keys.associateWith { context.ensureActive(); label(it) }
+        val indexed = tab == LibraryTab.ARTISTS || tab == LibraryTab.FOLDERS || albums
+        val filtered = if (!albums || terms.isEmpty()) groups.toList() else groups.toList().filter { (id, members) ->
+            context.ensureActive()
+            val artist = AlbumGrouping.artistLabel(members, AlbumKey.decode(id) ?: AlbumKey.UNKNOWN)
+            terms.all { term ->
+                lookup.matches(names.getValue(id), term) || lookup.matches(artist, term) ||
+                    members.any { t ->
+                        lookup.matches(t.artist, term) || lookup.matches(t.albumArtist, term) ||
+                            (t.year > 0 && term == t.year.toString()) || lookup.matches(t.title, term) ||
+                            t.displayName.contains(term, true) || t.folder.contains(term, true) || t.mimeType.contains(term, true)
+                    }
+            }
+        }
+        val ordered = filtered.sortedWith { a,b ->
+            context.ensureActive()
+            if (tab == LibraryTab.PLAYLISTS && (a.first == "收藏") != (b.first == "收藏"))
+                return@sortedWith if (a.first == "收藏") -1 else 1
+            val x = names.getValue(a.first)
+            val y = names.getValue(b.first)
+            val section = if (indexed) lookup.compareSections(x, y, sort.descending) else 0
+            if (section != 0) return@sortedWith section
+            val c = ordering.text(x, y)
             if (c != 0) c else a.first.compareTo(b.first)
         }
-        return BrowseResult(this,ordered,songs)
+        val letters = if (indexed) ordered.associate { it.first to lookup.section(names.getValue(it.first)) }
+            else emptyMap()
+        val songIndex = linkedMapOf<String, Int>()
+        if (ordered.isEmpty() && tab in setOf(LibraryTab.SONGS, LibraryTab.ARTISTS, LibraryTab.FOLDERS)) {
+            songs.forEachIndexed { i, track ->
+                context.ensureActive()
+                lookup.field(track, sort.field)?.let { songIndex.putIfAbsent(lookup.section(it), i) }
+            }
+        }
+        return BrowseResult(this, ordered, songs, letters, songIndex.map { LetterStop(it.key, it.value) })
     }
 }

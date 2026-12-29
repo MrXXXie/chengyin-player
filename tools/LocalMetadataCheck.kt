@@ -88,6 +88,43 @@ fun main() {
     eq(p2["uri:a-jpg"], listOf(11L), "cover priority then name tie-break")
     eq(p2["uri:b-folder"], listOf(12L), "folder accepted (case-insensitive)")
 
+    // ---- scopedPlan: volume identity, mixed albums, album-name, Artwork subfolder fallback ----
+    fun scoped(id: Long, album: String, folder: String, mime: String = "audio/flac", name: String = "01.flac") =
+        TrackEntity(id, "t", "a", album, 1000, mime, 100, name, folder = folder)
+    val scopedTracks = listOf(
+        scoped(1, "Shared Album", "primary/Music/Shared"),
+        scoped(2, "Shared Album", "sd/Music/Shared"),
+        scoped(3, "Named Album", "primary/Music/Named"),
+        scoped(4, "Mixed One", "primary/Music/Mixed"),
+        scoped(5, "Mixed Two", "primary/Music/Mixed"),
+        scoped(6, "Best Harvest SACD", "primary/Music/Best Harvest SACD", mime = "audio/x-dsd-iso", name = "Best Harvest SACD.iso"),
+        scoped(7, "Art Album", "primary/Music/ArtAlbum")
+    )
+    val scopedImages = listOf(
+        LocalImage("primary/Music/Shared", "cover.jpg", "uri:primary-shared"),
+        LocalImage("primary/Music/Named", "Named Album.jpg", "uri:named-album"),
+        LocalImage("primary/Music/Mixed", "cover.jpg", "uri:mixed-cover"),
+        LocalImage("primary/Music/Mixed", "Mixed One.jpg", "uri:mixed-one"),
+        LocalImage("primary/Music/Best Harvest SACD/Artwork", "folder.jpg", "uri:sacd-artwork"),
+        LocalImage("primary/Music/ArtAlbum/Artwork", "folder.jpg", "uri:art-subfolder")
+    )
+    val scoped = LocalArtworkPlan.scopedPlan(scopedTracks, scopedTracks.map { it.id }.toSet(), scopedImages)
+    eq(scoped["uri:primary-shared"], listOf(1L), "volume isolation: only primary track gets its cover")
+    eq(scoped["uri:named-album"], listOf(3L), "album-name image in single-album folder")
+    eq(scoped["uri:mixed-cover"], null, "mixed album folder rejects generic cover")
+    eq(scoped["uri:mixed-one"], null, "mixed album folder does not guess by album-name image")
+    eq(scoped["uri:sacd-artwork"], listOf(6L), "Artwork/folder.jpg fallback for single-album ISO")
+    eq(scoped["uri:art-subfolder"], listOf(7L), "Artwork/folder.jpg fallback for single-album folder")
+    val discTracks = listOf(
+        scoped(8, "Disc Album", "primary/Music/Multi/CD1"),
+        scoped(9, "Disc Album", "primary/Music/Multi/CD2")
+    )
+    val discPlan = LocalArtworkPlan.scopedPlan(
+        discTracks, setOf(8L, 9L), listOf(LocalImage("primary/Music/Multi/CD2", "cover.jpg", "uri:cd2-own")))
+    eq(discPlan["uri:cd2-own"], listOf(9L), "sibling disc cover stays with its own disc")
+    check(LocalArtworkPlan.candidateFolder("primary/Music/A/Artwork", setOf("primary/music/a"))) { "child folder allowed" }
+    check(!LocalArtworkPlan.candidateFolder("primary/Music/A/Artwork/Deep", setOf("primary/music/a"))) { "deeper folder rejected" }
+
     // ---- cover cache retention policy ----
     val dir = Files.createTempDirectory("cy-cache-policy").toFile()
     try {

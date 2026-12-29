@@ -1,4 +1,5 @@
 import java.util.Properties
+import java.nio.charset.CharacterCodingException
 import org.gradle.api.GradleException
 
 plugins {
@@ -11,7 +12,16 @@ plugins {
 // 缺失时 debug 构建正常；任何 release 打包/签名任务会在任务图就绪时失败，绝不回退 debug 签名。
 val keystorePropsFile = rootProject.file("keystore.properties")
 val keystoreProps = Properties().apply {
-    if (keystorePropsFile.isFile) keystorePropsFile.inputStream().use { load(it) }
+    if (keystorePropsFile.isFile) {
+        // UTF-8 (optionally BOM), retaining legacy ISO-8859-1 and Java property escapes.
+        val bytes = keystorePropsFile.readBytes()
+        val text = try {
+            bytes.decodeToString(throwOnInvalidSequence = true).removePrefix("\uFEFF")
+        } catch (_: CharacterCodingException) {
+            bytes.toString(Charsets.ISO_8859_1)
+        }
+        text.reader().use { load(it) }
+    }
 }
 val hasReleaseSigning = keystorePropsFile.isFile
 val signingMode = if (!hasReleaseSigning) "standard" else
@@ -26,6 +36,10 @@ val releaseSigning: Map<String, String> = if (!hasReleaseSigning) emptyMap() els
             ?: error("keystore.properties 缺少必填项：$key（该文件禁止提交到仓库）")
     }
 
+val revision = providers.gradleProperty("sourceSha").orNull ?: "unknown"
+val qaBuild = providers.gradleProperty("qa").orNull == "true"
+val fullLossless = providers.gradleProperty("losslessCodecs").orNull == "true"
+
 android {
     namespace = "dev.localaudio.player"
     compileSdk = 36
@@ -35,14 +49,31 @@ android {
         applicationId = "dev.localaudio.player"
         minSdk = 34
         targetSdk = 36
-        versionCode = 17
-        versionName = "1.5.0-alpha.1"
+        if (qaBuild) {
+            testInstrumentationRunner = "dev.localaudio.player.OfflineTraceProbe"
+        }
+        versionCode = 31
+        require(revision == "unknown" || revision.matches(Regex("[0-9a-f]{40}")))
+        buildConfigField("String", "SOURCE_SHA", "\"$revision\"")
+        buildConfigField("int", "SCHEMA_VERSION", "1")
+        manifestPlaceholders["traceRevision"] = revision
+        manifestPlaceholders["traceCode"] = versionCode.toString()
+        versionName = "1.5.0-rc.5"
         manifestPlaceholders["appLabel"] = "澄音"
         ndk {
-            abiFilters += "arm64-v8a"
+            val qaAbi = providers.gradleProperty("qaAbi").orNull
+            require(qaAbi == null || (qaBuild &&
+                qaAbi in setOf("arm64-v8a", "x86_64"))) { "qaAbi 仅用于 arm64-v8a 或 x86_64 独立验收构建" }
+            if (qaAbi == "x86_64") {
+                require(listOf("liboboe.so", "libc++_shared.so").all {
+                    project.file("src/main/jniLibs/x86_64/$it").isFile
+                }) { "请按 docs/CODECS.md 在隔离构建副本准备 x86_64 运行库" }
+            }
+            abiFilters += (qaAbi ?: "arm64-v8a")
         }
         externalNativeBuild {
             cmake {
+                arguments += "-DCHENGYIN_REQUIRE_CODECS=" + (if (fullLossless) "ON" else "OFF")
                 cppFlags += "-std=c++17"
             }
         }
@@ -76,9 +107,9 @@ android {
         debug {
             isMinifyEnabled = false
             // QA 验收包：-Pqa=true 时使用独立包名 dev.localaudio.player.qa.integration，与资料验收隔离。
-            if (providers.gradleProperty("qa").orNull == "true") {
+            if (qaBuild) {
                 applicationIdSuffix = ".qa.integration"
-                manifestPlaceholders["appLabel"] = "澄音 1.5 验收"
+                manifestPlaceholders["appLabel"] = "澄音 1.5 RC5"
             }
         }
         release {
@@ -97,11 +128,12 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {
         resources {
-            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            merges += setOf("META-INF/AL2.0", "META-INF/LGPL2.1")
         }
     }
 }
@@ -155,7 +187,22 @@ gradle.taskGraph.whenReady {
                 "debug 构建与 lintRelease 不受影响。"
         )
     }
+    if (qaBuild) throw GradleException("正式构建禁止使用 -Pqa=true 或 QA 专用 ABI。")
+    if (!fullLossless) throw GradleException("正式构建必须准备无损解码库并指定 -PlosslessCodecs=true。")
+    if (revision == "unknown" || revision.all { it == '0' }) {
+        throw GradleException("正式构建必须通过 -PsourceSha 指定当前源码的完整 Git 提交号。")
+    }
     if (signingMode == "lineage") {
         logger.warn("A1 lineage 模式：Gradle 只产出未签名 release APK（app-release-unsigned.apk），发布前必须执行受控 apksigner --lineage 步骤。")
     }
 }
+
+// Keep the corresponding notices available offline even when the optional codecs are linked.
+val syncLegalAssets = tasks.register<Sync>("syncLegalAssets") {
+    from(rootProject.projectDir) {
+        include("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "licenses/**", "docs/CODECS.md")
+    }
+    into(layout.buildDirectory.dir("generated/legalAssets/legal"))
+}
+android.sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/legalAssets").get().asFile)
+tasks.named("preBuild").configure { dependsOn(syncLegalAssets) }

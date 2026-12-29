@@ -73,47 +73,64 @@ private class DsfSource(
     private val baseOffset: Long,
     private val dataStart: Long,
     private val blockSize: Int,
+    private val reverseBits: Boolean,
     override val channels: Int,
     override val dsdRate: Int,
     override val totalByteFrames: Long
 ) : DsdSource {
     private var pos = 0L
-    private val scratch = Array(channels) { ByteArray(8192) }
-    override val description: String =
-        "DSF ${dsdRateName(dsdRate)}（${dsdRate}Hz → DoP ${dsdRate / 16}Hz/24bit）"
+    // One contiguous planar group (or several for small blocks). A seek inside
+    // the window reuses it. Memory is bounded by the validated DSF block size.
+    private val groupBytes = blockSize * channels
+    private val groups = maxOf(1, 65536 / groupBytes)
+    // Metadata scans never call read(). Only the single decoding worker needs these buffers.
+    private val planar by lazy(LazyThreadSafetyMode.NONE) { ByteArray(groups * groupBytes) }
+    private val window by lazy(LazyThreadSafetyMode.NONE) { ByteBuffer.wrap(planar) }
+    private val interleaved by lazy(LazyThreadSafetyMode.NONE) { ByteArray(8192 * channels) }
+    private var firstBlock = -1L
+    private var cachedBlocks = 0
+    override val description = "DSF ${dsdRateName(dsdRate)}（${dsdRate}Hz · 源 1 bit）"
+
+    private fun refill(block: Long) {
+        val remaining = (totalByteFrames - 1) / blockSize + 1 - block
+        val count = minOf(groups.toLong(), remaining).toInt()
+        window.clear()
+        window.limit(count * groupBytes)
+        val offset = baseOffset + dataStart + block * groupBytes
+        while (window.hasRemaining()) {
+            if (channel.read(window, offset + window.position()) <= 0) throw EOFException("DSF 块读取不完整")
+        }
+        firstBlock = block
+        cachedBlocks = count
+    }
 
     override fun read(out: ByteBuffer, maxByteFrames: Int): Int {
         if (pos >= totalByteFrames) return -1
-        val frames = minOf(
-            maxByteFrames.toLong(),
-            totalByteFrames - pos,
-            (out.remaining() / channels).toLong()
-        ).toInt()
+        val frames = minOf(maxByteFrames, out.remaining() / channels, 8192)
+            .toLong().coerceAtMost(totalByteFrames - pos).toInt()
         if (frames <= 0) return 0
-        if (frames > 8192) throw IllegalStateException("DSF 读取块过大")
-        for (c in 0 until channels) {
-            val dst = scratch[c]
-            var idx = 0
-            var j = pos
-            while (idx < frames) {
-                val block = j / blockSize
-                val off = (j % blockSize).toInt()
-                val take = minOf(frames - idx, blockSize - off)
-                val fileOff = baseOffset + dataStart + (block * channels + c) * blockSize + off
-                dsdReadFullyAt(channel, fileOff, dst, idx, take)
-                idx += take
-                j += take
-            }
-        }
-        val p0 = out.position()
-        for (i in 0 until frames) {
+        val planar = this.planar
+        val interleaved = this.interleaved
+        var done = 0
+        while (done < frames) {
+            val block = pos / blockSize
+            if (block < firstBlock || block >= firstBlock + cachedBlocks) refill(block)
+            val offset = (pos % blockSize).toInt()
+            val n = minOf(frames - done, blockSize - offset)
             for (c in 0 until channels) {
-                // DSF stores DSD LSB-first; DoP expects the oldest bit in bit 7.
-                out.put(DSD_BIT_REVERSE[scratch[c][i].toInt() and 0xFF])
+                val from = (block - firstBlock).toInt() * groupBytes + c * blockSize + offset
+                var to = done * channels + c
+                for (i in from until from + n) {
+                    val byte = planar[i]
+                    interleaved[to] = if (reverseBits) DSD_BIT_REVERSE[byte.toInt() and 255] else byte
+                    to += channels
+                }
             }
+            done += n
+            pos += n
         }
-        pos += frames
-        return out.position() - p0
+        out.put(interleaved, 0, frames * channels)
+        return frames * channels
     }
 
     override fun seekToByteFrame(frame: Long): Boolean {
@@ -138,7 +155,7 @@ private class DffSource(
 ) : DsdSource {
     private var pos = 0L
     override val description: String =
-        "DFF ${dsdRateName(dsdRate)}（${dsdRate}Hz → DoP ${dsdRate / 16}Hz/24bit）"
+        "DFF ${dsdRateName(dsdRate)}（${dsdRate}Hz · 源 1 bit）"
 
     override fun read(out: ByteBuffer, maxByteFrames: Int): Int {
         if (pos >= totalByteFrames) return -1
@@ -178,6 +195,7 @@ private class DffSource(
 }
 
 internal fun parseDsf(ch: FileChannel, closeables: List<Closeable>, base: Long, fileLen: Long): DsdSource {
+    require(fileLen >= 28) { "DSF 头截断" }
     val header=ByteArray(28)
     dsdReadFullyAt(ch,base,header,0,28)
     require(String(header,0,4,Charsets.US_ASCII)=="DSD " &&
@@ -188,10 +206,13 @@ internal fun parseDsf(ch: FileChannel, closeables: List<Closeable>, base: Long, 
     var blockSize = 0
     var sampleCount = 0L
     var fmtSeen = false
+    var reverseBits = true
     var dataStart = -1L
     var dataSize = 0L
     val hdr = ByteArray(12)
-    while (off + 12 <= fileLen) {
+    var chunks = 0
+    while (off <= fileLen - 12) {
+        require(++chunks <= 65536) { "DSD 容器块数超限" }
         dsdReadFullyAt(ch, base + off, hdr, 0, 12)
         val id = String(hdr, 0, 4, Charsets.US_ASCII)
         val csize = dsdLe64(hdr, 4)
@@ -212,10 +233,11 @@ internal fun parseDsf(ch: FileChannel, closeables: List<Closeable>, base: Long, 
                 val bs = dsdLe32(f, 32)
                 if (formatVersion != 1) throw IllegalStateException("DSF 版本 $formatVersion 不支持")
                 if (formatId != 0) throw IllegalStateException("DSF 编码 $formatId 不支持（仅 DSD raw）")
-                if (bits != 1) throw IllegalStateException("DSF 位深 $bits 异常")
-                if (chCount !in 1..8 || rate <= 0 || rate % 16 != 0 || bs !in 1..1048576 || samples <= 0 || samples % 16L != 0L) {
+                if (bits != 1 && bits != 8) throw IllegalStateException("DSF 位深 $bits 异常")
+                if (chCount !in 1..8 || rate <= 0 || rate % 16 != 0 || bs !in 1..1048576 || samples <= 0 || samples % 8L != 0L) {
                     throw IllegalStateException("DSF 参数非法：ch=$chCount rate=$rate block=$bs")
                 }
+                reverseBits = bits == 1
                 channels = chCount
                 dsdRate = rate
                 blockSize = bs
@@ -238,10 +260,11 @@ internal fun parseDsf(ch: FileChannel, closeables: List<Closeable>, base: Long, 
     require(dataSize % blockBytes == 0L && sampleCount / 8 <= blocks * blockSize) { "DSF 数据块截断" }
     val byteFrames = sampleCount / 8
     if (byteFrames <= 0) throw IllegalStateException("DSF 没有可播放的 DSD 数据")
-    return DsfSource(ch, closeables, base, dataStart, blockSize, channels, dsdRate, byteFrames)
+    return DsfSource(ch, closeables, base, dataStart, blockSize, reverseBits, channels, dsdRate, byteFrames)
 }
 
 internal fun parseDff(ch: FileChannel, closeables: List<Closeable>, base: Long, fileLen: Long): DsdSource {
+    require(fileLen >= 16) { "DFF 头截断" }
     val form=ByteArray(16)
     dsdReadFullyAt(ch,base,form,0,16)
     require(String(form,0,4,Charsets.US_ASCII)=="FRM8" &&
@@ -255,7 +278,9 @@ internal fun parseDff(ch: FileChannel, closeables: List<Closeable>, base: Long, 
     var dataStart = -1L
     var dataSize = 0L
     val hdr = ByteArray(12)
-    while (off + 12 <= fileLen) {
+    var chunks = 0
+    while (off <= fileLen - 12) {
+        require(++chunks <= 65536) { "DSD 容器块数超限" }
         dsdReadFullyAt(ch, base + off, hdr, 0, 12)
         val id = String(hdr, 0, 4, Charsets.US_ASCII)
         val size = dsdBe64(hdr, 4)
@@ -271,6 +296,7 @@ internal fun parseDff(ch: FileChannel, closeables: List<Closeable>, base: Long, 
                 var sub = payload + 4
                 val subEnd = (payload + size).coerceAtMost(fileLen)
                 while (sub + 12 <= subEnd) {
+                    require(++chunks <= 65536) { "DFF 子块数超限" }
                     val sh = ByteArray(12)
                     dsdReadFullyAt(ch, base + sub, sh, 0, 12)
                     val sid = String(sh, 0, 4, Charsets.US_ASCII)
@@ -317,7 +343,7 @@ internal fun parseDff(ch: FileChannel, closeables: List<Closeable>, base: Long, 
         throw IllegalStateException("DFF 压缩格式 ${compression.trim()} 暂不支持（仅 DSD raw）")
     }
     if (dataStart < 0) throw IllegalStateException("DFF 缺少 DSD 数据块")
-    require(dataSize % (2 * channels) == 0L) { "DFF 末尾非完整 DoP 帧" }
+    require(dataSize % channels == 0L) { "DFF 末尾非完整声道帧" }
     val byteFrames = dataSize / channels
     if (byteFrames <= 0) throw IllegalStateException("DFF 没有可播放数据")
     return DffSource(ch, closeables, base, dataStart, channels, dsdRate, byteFrames)

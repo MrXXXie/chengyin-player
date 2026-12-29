@@ -1,25 +1,17 @@
 package dev.localaudio.player.ui
 
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.Modifier
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import androidx.compose.foundation.*
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.*
+import dev.localaudio.player.data.playlist.PlaylistStore
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import dev.localaudio.player.data.*
 import dev.localaudio.player.ui.theme.*
 import kotlinx.coroutines.delay
 
@@ -55,8 +47,8 @@ internal fun SleepDialog(close: () -> Unit) {
 
 @Composable
 internal fun ListeningActions(id: Long) {
-    val prefs = rememberPrefs("playlists")
-    var favorite by remember(id) { mutableStateOf(id.toString() in prefs.getString("收藏","").orEmpty().split(',')) }
+    val prefs = rememberPrefs(PlaylistStore.PREFS)
+    val favorite = id in playlistSnapshot()[PlaylistStore.FAVORITES].orEmpty()
     var timer by remember { mutableStateOf(false) }
     var remaining by remember { mutableLongStateOf(0) }
     val deadline = SleepTimer.deadline
@@ -67,52 +59,14 @@ internal fun ListeningActions(id: Long) {
         } while(remaining>0)
     }
     IconButton({
-        val ids = prefs.getString("收藏","").orEmpty().split(',').mapNotNull(String::toLongOrNull).toMutableSet()
+        val ids = PlaylistStore.readAll(prefs)[PlaylistStore.FAVORITES].orEmpty().toMutableSet()
         if (!ids.add(id)) ids.remove(id)
-        favorite = id in ids
-        prefs.edit().putString("收藏",ids.joinToString(",")).apply()
-    },enabled=id>=0) {
+        PlaylistStore.write(prefs,PlaylistStore.FAVORITES,ids.toList())
+    },enabled=id != -1L) {
         Icon(if(favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
             if(favorite)"取消收藏" else "收藏", tint=if(favorite)Amber else TextSecondary)
     }
     if (remaining>0) TextButton({timer=true}) {Text(formatMs(remaining))}
     else IconButton({timer=true}) {Icon(Icons.Rounded.Bedtime,"睡眠定时",tint=TextSecondary)}
     if(timer) SleepDialog {timer=false}
-}
-
-@Composable
-internal fun RecordHeader(name:String, category:Int, songs:List<TrackEntity>, info:TrackEnrichment?,first:TrackEntity) {
-    val uri=LibraryRepository.trackUri(first.id)
-    val accent=rememberArtworkColor(first.id,uri,info?.coverFile)
-    val shape=RoundedCornerShape(20.dp)
-    val title=when(category) {
-        1 -> name.substringAfterLast('/')
-        3 -> AlbumGrouping.albumTitle(songs)
-        else -> name
-    }
-    val byline=when(category) {
-        3 -> AlbumGrouping.artistLabel(songs)
-        2 -> "${songs.map { it.album }.distinct().size} 张专辑"
-        else -> "${songs.map { it.artist }.distinct().size} 位歌手"
-    }
-    Row(Modifier.fillMaxWidth().padding(vertical=8.dp).clip(shape)
-        .background(Brush.linearGradient(listOf(accent.copy(alpha=.32f),Surface1))).padding(14.dp),
-        verticalAlignment=Alignment.CenterVertically) {
-        Box(Modifier.width(108.dp),contentAlignment=Alignment.CenterStart) {
-            Box(Modifier.align(Alignment.CenterEnd).size(88.dp).background(Color(0xff101114),CircleShape)
-                .border(1.dp,Amber.copy(alpha=.38f),CircleShape),contentAlignment=Alignment.Center) {
-                for(r in 1..5) Box(Modifier.size((26+r*10).dp).border(1.dp,Color.White.copy(alpha=.09f),CircleShape))
-            }
-            TrackArtwork(first.id,uri,88.dp,corner=if(category==2)44.dp else 10.dp,coverFile=info?.coverFile)
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title,color=TextPrimary,fontSize=20.sp,lineHeight=24.sp,fontWeight=FontWeight.Bold,
-                maxLines=2,overflow=TextOverflow.Ellipsis)
-            Text(byline,color=TextSecondary,maxLines=1,overflow=TextOverflow.Ellipsis)
-            Spacer(Modifier.height(5.dp))
-            Text(songs.map {formatLabel(it.mimeType)}.distinct().take(3).joinToString("  ·  "),
-                color=Amber,style=MaterialTheme.typography.labelMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
-        }
-    }
 }

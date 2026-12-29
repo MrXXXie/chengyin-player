@@ -20,7 +20,12 @@ Key points:
 - **AutoEq headphone library** (736 presets from oratory1990 measurements) —
   MIT License, Copyright (c) 2018-2022 Jaakko Pasanen; text in
   `licenses/AutoEq-LICENSE.txt`; data in `app/src/main/assets/headphones.json`.
-- Optional online metadata providers (iTunes Search, NetEase Cloud Music public
-  endpoints, LRCLIB) receive only text metadata; see `NOTICE` and `README.md`.
+- Optional online metadata providers (iTunes Search, LRCLIB) receive only text metadata; see `NOTICE` and `README.md`.
 
 No proprietary or personal content is included in this repository.
+
+Native codec source components (see docs/CODECS.md for build options and archive paths)
+- FFmpeg 9.1, FFmpeg contributors, LGPL-2.1-or-later for the intended limited build.
+  See licenses/ffmpeg-9.1-COPYING.LGPLv2.1.txt and the upstream source notices.
+- WavPack 5.9.0, Copyright (c) 1998 - 2025 David Bryant, BSD-3-Clause.
+  See licenses/wavpack-5.9.0-COPYING.txt for full conditions and disclaimer.

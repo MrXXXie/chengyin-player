@@ -1,4 +1,6 @@
 import dev.localaudio.player.data.TrackEnrichment
+import dev.localaudio.player.data.store.Json
+import dev.localaudio.player.data.store.exactLong
 import dev.localaudio.player.data.backup.*
 
 private var passed = 0
@@ -28,6 +30,19 @@ private fun decodeOne(c: CorrectionBackup): Pair<CorrectionBackup?, List<String>
 }
 
 fun main() {
+    for ((raw, expected) in listOf(
+        "9.007199254740993e15" to 9007199254740993L,
+        "9007199254740993.0" to 9007199254740993L,
+        "9223372036854775807.0" to Long.MAX_VALUE,
+        "-9.223372036854775808E18" to Long.MIN_VALUE,
+        "9223372036854775808.0" to null,
+        "9007199254740992.1" to null,
+        "1e-99999999" to null,
+        "1.0e-1" to null,
+        "1.50e1" to 15L
+    )) {
+        expect(Json.parse(raw).exactLong() == expected) { "exact integer decoding failed for $raw" }
+    }
     roundTrip()
     versionAndStructureRejections()
     sizeLimits()

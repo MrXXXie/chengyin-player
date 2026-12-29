@@ -4,6 +4,9 @@ import dev.localaudio.player.playback.TrackQueue
 
 // Standalone JVM checks. Compile with TrackQueue.kt, no Android runtime or audio files needed.
 fun main() {
+    val before = TrackQueue(listOf(1,2,3)).select(1).changeMode(PlayMode.SHUFFLE).step(true)!!
+    val restored = TrackQueue(before.items,before.selected,before.mode,before.previousItems(),before.remainingItems())
+    check(restored.step(false)?.selected==1 && before.step(true)==restored.step(true))
     val range = ImportPolicy(1024,1048576)
     check(range.accepts(1024) && range.accepts(1048576))
     check(!range.accepts(1023) && !range.accepts(1048577) && !range.accepts(-1))
