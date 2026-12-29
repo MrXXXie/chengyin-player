@@ -102,13 +102,16 @@ internal class DirectWorkerProbe(
         override fun openStream(format: StreamFormat): PcmOutput {
             check(state.value == DacState.READY)
             state.value = DacState.STREAMING
-            // Stress mode retains only the current stream, not every seek's history.
+            val next = Sink(this, format)
+            // lastOrNull() reads size and element separately. Do not shrink the list
+            // between those reads while a stress seek replaces a closed stream.
             if (audit != null) {
                 check(streams.lastOrNull()?.closed != false)
-                streams.clear()
                 audit.streamOpened()
-            }
-            return Sink(this, format).also { streams.add(it) }
+                if (streams.isEmpty()) streams.add(next) else streams[0] = next
+                check(streams.size == 1)
+            } else streams.add(next)
+            return next
         }
         override fun close() {
             if (audit != null) check(closed.count != 0L) { "duplicate fake session close" }
