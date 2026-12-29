@@ -70,7 +70,8 @@ internal fun PulsePlayer(
 ) {
     var analysis by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     if(analysis) SignalView(id,usb,dsd,t.playing,title,{ TransportBar(t,compact=true) }) { analysis=false }
-    val tint by animateColorAsState(accent, tween(500), label = "sleeveTint")
+    val reduced=rememberReduceMotion()
+    val tint by animateColorAsState(accent, tween(if(reduced) 0 else 500), label = "sleeveTint")
     BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(
         listOf(tint.copy(.45f), lerp(Color(0xFF2B464B), tint, .13f).copy(.69f), Color(0xCF273849))))
         .windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 8.dp, vertical = 5.dp)) {
@@ -111,8 +112,14 @@ internal fun PulsePlayer(
                         }
                 }.combinedClickable(onClick = back, onClickLabel = "返回曲库",
                     onLongClick = appearance, onLongClickLabel = "播放页外观")) {
+                val previousIndex=remember { mutableIntStateOf(t.index) }
+                val direction=remember(id) { if(t.index<previousIndex.intValue) -1 else 1 }
+                SideEffect { previousIndex.intValue=t.index }
                 AnimatedContent(Triple(id, uri, file), transitionSpec = {
-                    (fadeIn(tween(260)) + scaleIn(tween(300), initialScale = .95f)) togetherWith fadeOut(tween(180))
+                    if(reduced) fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                    else (slideInHorizontally(tween(340)){ direction*it/4 } +
+                    fadeIn(tween(230)) + scaleIn(tween(340), initialScale = .94f)) togetherWith
+                        (fadeOut(tween(195)) + slideOutHorizontally(tween(270)){ -direction*it/5 })
                 }, label = "sleeve") { src ->
                     if (src.first >= 0) TrackArtwork(src.first, src.second, side, 18.dp, coverFile = src.third)
                     else Box(Modifier.size(side).background(Brush.linearGradient(

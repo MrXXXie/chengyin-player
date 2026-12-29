@@ -50,6 +50,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -174,14 +179,21 @@ internal fun AlbumDetailScreen(
     val coverId = coverTrack?.id ?: 0L
     val coverUri = coverTrack?.let { LibraryRepository.trackUri(it.id) }
     val coverFile = coverTrack?.let { enrichments[it.id]?.coverFile }
-    val accent = rememberArtworkColor(coverId, coverUri, coverFile)
+    val reduced=rememberReduceMotion()
+    val ink=rememberSleeveInk(rememberArtworkBitmap(coverId,coverUri,coverFile=coverFile))
+    val accent by animateColorAsState(rememberArtworkColor(coverId, coverUri, coverFile),label="albumTint")
+    val scope=rememberCoroutineScope()
+    val activeRow=remember(entries,currentMediaId) {
+        entries.indexOfFirst { it is AlbumEntry.Song && it.track.id.toString()==currentMediaId }
+    }
+    val inset=with(LocalDensity.current) { 104.dp.roundToPx() }
 
     val playable = !albumPending && ordered.isNotEmpty()
     val hasVerifyRow = !albumPending &&
         (albumMessage.isNotBlank() || (albumActionLabel != null && onAlbumAction != null))
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize().background(Obsidian)) {
-        val split = sacd && maxWidth >= 680.dp
+        val split = maxWidth >= 680.dp && (sacd || maxWidth>maxHeight)
         val side = if (split) minOf(maxWidth * 0.42f, 420.dp) else 0.dp
         val hero: @Composable () -> Unit = {
                 AlbumHero(
@@ -194,7 +206,15 @@ internal fun AlbumDetailScreen(
                     formats = formats,
                     coverTrack = coverTrack,
                     enrichments = enrichments,
-                    accent = accent,
+                    accent = accent, ink = ink,
+                    artworkMotion = if(split || reduced) Modifier else Modifier.graphicsLayer {
+                        val offset=if(listState.firstVisibleItemIndex==0) listState.firstVisibleItemScrollOffset else 0
+                        val fraction=(offset/size.height.coerceAtLeast(1f)).coerceIn(0f,1f)
+                        translationY=offset*.22f
+                        scaleX=1f-fraction*.16f
+                        scaleY=scaleX
+                        alpha=1f-fraction*.55f
+                    },
                     onOpenArtist = onOpenArtist
                 )
         }
@@ -218,7 +238,18 @@ internal fun AlbumDetailScreen(
                         onShuffle = { if (playable) onShuffle(ordered) },
                         enabled = playable
                     )
-                    AddSongsButton(ordered, playable)
+                    if (activeRow>=0 && playable) {
+                        Row(verticalAlignment=Alignment.CenterVertically) {
+                            Box(Modifier.weight(1f)) { AddSongsButton(ordered,playable) }
+                            TextButton(onClick={
+                                val target=activeRow+(if(split) 2 else 3)+(if(hasVerifyRow) 1 else 0)
+                                scope.launch {
+                                    if(reduced) listState.scrollToItem(target,-inset)
+                                    else listState.animateScrollToItem(target,-inset)
+                                }
+                            }) { Text("定位当前曲",color=TextPrimary) }
+                        }
+                    } else AddSongsButton(ordered, playable)
                     if (albumPending) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
@@ -364,7 +395,7 @@ private fun AlbumHero(
     formats: List<String>,
     coverTrack: TrackEntity?,
     enrichments: Map<Long, TrackEnrichment>,
-    accent: Color,
+    accent: Color, ink:SleeveInk, artworkMotion:Modifier,
     onOpenArtist: (String) -> Unit
 ) {
     Column(
@@ -384,9 +415,12 @@ private fun AlbumHero(
             .padding(top = 56.dp, start = 20.dp, end = 20.dp, bottom = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        Box(Modifier.fillMaxWidth().then(artworkMotion),contentAlignment=Alignment.Center) {
+            DotPrint(ink,Modifier.align(Alignment.CenterStart).size(176.dp))
+            DotPrint(ink,Modifier.align(Alignment.CenterEnd).size(176.dp).graphicsLayer { scaleX=-1f })
         Box(
             modifier = Modifier
-                .size(224.dp)
+                .size(206.dp)
                 .shadow(
                     elevation = 24.dp,
                     shape = RoundedCornerShape(24.dp),
@@ -399,7 +433,7 @@ private fun AlbumHero(
                 TrackArtwork(
                     trackId = coverTrack.id,
                     uri = LibraryRepository.trackUri(coverTrack.id),
-                    size = 224.dp,
+                    size = 206.dp,
                     corner = 24.dp,
                     coverFile = enrichments[coverTrack.id]?.coverFile
                 )
@@ -421,7 +455,8 @@ private fun AlbumHero(
                 }
             }
         }
-        Spacer(Modifier.height(20.dp))
+        }
+        Spacer(Modifier.height(15.dp))
         Text(
             text = "专辑",
             style = MaterialTheme.typography.labelMedium,

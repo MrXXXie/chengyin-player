@@ -39,6 +39,7 @@ internal fun AfterglowLyrics(title:String, artist:String, lines:List<LyricLine>,
     val light = TextPrimary.luminance() < .5f
     val bright = lerp(ink.primary, if (light) Color.Black else Color.White, if(light) .62f else .52f)
     val prefs = rememberPrefs("lyrics")
+    var drift by rememberSaveable { mutableStateOf(prefs.getBoolean("drift",true)) }
     var words by rememberSaveable { mutableStateOf(prefs.getBoolean("sweep",true)) }
     var layers by rememberSaveable { mutableStateOf(prefs.getBoolean("layers",true)) }
     val hasExtra = remember(lines) { lines.any { it.secondary.isNotEmpty() } }
@@ -49,7 +50,7 @@ internal fun AfterglowLyrics(title:String, artist:String, lines:List<LyricLine>,
     val playing = lines.binarySearchBy(position) { it.timeMs }.let { if (it < 0) -it - 2 else it }
     LaunchedEffect(dragged) { if (dragged && lines.isNotEmpty()) following = false }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        FlowingLight(ink,moving,Modifier.matchParentSize())
+        FlowingLight(ink,moving && drift,Modifier.matchParentSize())
         val wide = maxWidth >= 580.dp && maxWidth > maxHeight
         val compact = maxHeight < 420.dp
         val side = if (wide) minOf(maxWidth*.32f, maxHeight*.43f) else 50.dp
@@ -73,7 +74,10 @@ internal fun AfterglowLyrics(title:String, artist:String, lines:List<LyricLine>,
                 }
             }
             val cover: @Composable () -> Unit = {
-                TrackArtwork(id,uri,side,if(wide)16.dp else 10.dp,Modifier.clickable(onClick=close),file)
+                TrackArtwork(id,uri,side,if(wide)16.dp else 10.dp,Modifier.clickable(onClickLabel="切换背景流动") {
+                    drift=!drift
+                    prefs.edit().putBoolean("drift",drift).apply()
+                },file)
             }
             if(!wide) Row(Modifier.fillMaxWidth().padding(horizontal=22.dp,vertical=6.dp),
                 verticalAlignment=Alignment.CenterVertically) { cover(); heading() }

@@ -19,6 +19,11 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
@@ -578,6 +583,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                     )
             )
             androidx.compose.runtime.CompositionLocalProvider(LocalLook provides look.style, LocalCovered provides (showEq || lyricsTrackId != null || showBottomNav || showTools || importing || matching != null || showAuto)) {
+            val motion = pulse && !rememberReduceMotion()
             SharedTransitionLayout {
                 val shared = this
                 androidx.compose.material3.Scaffold(
@@ -600,10 +606,12 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                             AnimatedVisibility(visible = tab != MainTab.PLAYER && hasNowPlaying,
                                 modifier = if (detail != null && hasNowPlaying) Modifier.navigationBarsPadding()
                                     else Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
-                                enter = fadeIn(), exit = fadeOut()) {
+                                enter = fadeIn(tween(if(motion) 255 else 0)),
+                                exit = fadeOut(tween(if(motion) 155 else 0))) {
                                 val visibility = this
                                 val miniCover = with(shared) {
-                                    Modifier.sharedElement(rememberSharedContentState("cover:$activeId"), visibility)
+                                    Modifier.sharedElement(rememberSharedContentState("cover:$activeId"), visibility,
+                                        boundsTransform = { _,_ -> tween(if(motion) 370 else 0, easing=FastOutSlowInEasing) })
                                 }
                                 if (usbState.enabled) {
                                     if (usbState.active || usbState.title.isNotBlank()) {
@@ -676,10 +684,23 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                         }
                     }
                 ) { padding ->
-                    AnimatedContent(targetState = tab to detail.takeIf { tab == MainTab.LIBRARY }, label = "mainTab") { (current, route) ->
+                    AnimatedContent(targetState = tab to detail.takeIf { tab == MainTab.LIBRARY }, label = "mainTab",
+                        transitionSpec = {
+                            when {
+                                !motion -> fadeIn(tween(110)) togetherWith fadeOut(tween(90))
+                                targetState.first == MainTab.PLAYER ->
+                                    (fadeIn(tween(240)) + slideInVertically(tween(350)){ it/5 }) togetherWith
+                                        (fadeOut(tween(180)) + scaleOut(tween(300),targetScale=.95f))
+                                initialState.first == MainTab.PLAYER ->
+                                    (fadeIn(tween(250)) + scaleIn(tween(330),initialScale=.95f)) togetherWith
+                                        (fadeOut(tween(220)) + slideOutVertically(tween(320)){ it/5 })
+                                else -> fadeIn(tween(180)) togetherWith fadeOut(tween(150))
+                            }
+                        }) { (current, route) ->
                         val visibility = this
                         val fullCover = with(shared) {
-                            Modifier.sharedElement(rememberSharedContentState("cover:$activeId"), visibility)
+                            Modifier.sharedElement(rememberSharedContentState("cover:$activeId"), visibility,
+                                        boundsTransform = { _,_ -> tween(if(motion) 370 else 0, easing=FastOutSlowInEasing) })
                         }
                         Box(
                             modifier = Modifier

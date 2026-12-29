@@ -98,21 +98,28 @@ internal fun DotPrint(ink:SleeveInk, modifier:Modifier) {
 @Composable
 internal fun FlowingLight(ink:SleeveInk, moving:Boolean, modifier:Modifier) {
     val reduced = rememberReduceMotion()
-    val phase = if (moving && !reduced) rememberInfiniteTransition(label="glow").animateFloat(
-        0f, 6.283185f, infiniteRepeatable(tween(26000, easing=LinearEasing)), label="orbit")
-        else rememberUpdatedState(0f)
+    val phase = remember { Animatable(0f) }
+    LaunchedEffect(moving,reduced) {
+        if (!moving || reduced) return@LaunchedEffect
+        while (kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]?.isActive == true) {
+            val remaining = (1f - phase.value).coerceIn(0f,1f)
+            phase.animateTo(1f,tween((remaining*19000).toInt().coerceAtLeast(1),easing=LinearEasing))
+            phase.snapTo(0f)
+        }
+    }
     val base = Obsidian
     Canvas(modifier) {
         drawRect(base)
-        val t = phase.value
+        val t = phase.value*6.283185f
         val w = size.width
         val h = size.height
         fun wash(color: Color, x: Float, y: Float) {
-            drawRect(Brush.radialGradient(listOf(color.copy(.38f),color.copy(0f)), Offset(w*x,h*y),size.maxDimension*.78f))
+            drawRect(Brush.radialGradient(listOf(color.copy(.52f),color.copy(0f)), Offset(w*x,h*y),size.maxDimension*.78f))
         }
         wash(ink.primary,.25f+.22f*cos(t),.12f+.21f*sin(t))
         wash(ink.second,.86f+.19f*sin(t),.48f+.21f*cos(t))
-        wash(ink.third,.14f+.20f*sin(t),.90f+.13f*cos(t))
-        drawRect(base.copy(.28f))
+        wash(ink.third,.22f+.26f*sin(t),.89f+.19f*cos(t))
+        wash(lerp(ink.primary,ink.third,.5f),.48f+.48f*cos(t*2f),.52f+.36f*sin(t))
+        drawRect(Brush.horizontalGradient(listOf(base.copy(.12f),base.copy(.46f),base.copy(.12f))))
     }
 }
