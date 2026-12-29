@@ -481,13 +481,16 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
         val systemDarkNow = isSystemInDarkTheme()
 
         var showEq by rememberSaveable { mutableStateOf(false) }
-        val pulse = look.style == 3
+        val nova = look.style == 4
+        val pulse = look.style == 3 || nova
         var pulseInfo by rememberSaveable { mutableStateOf(false) }
-        var browser by rememberSaveable { mutableStateOf("") }
+        var browser by rememberSaveable {
+            mutableStateOf(if (nova && tabs == DEFAULT_BOTTOM_TABS) "home" else "")
+        }
         var pulseQuery by rememberSaveable { mutableStateOf("") }
         val pulseDock: @Composable () -> Unit = {
             PulseDock(
-                library = { browser = "library" },
+                library = { browser = if (nova) "home" else "library" },
                 eq = { showEq = true },
                 search = { browser = "search" },
                 menu = { settingsOpen = true }
@@ -961,30 +964,20 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                 }
             }
             if (browser.isNotEmpty()) FullScreenOverlay({ browser = "" }) {
-                PulseBrowser(browser == "search", pulseQuery, { pulseQuery = it },
-                    resolvedData, resolvedAlbumIndex, libraryLookup, enrichments,
-                    close = { browser = "" }, search = { browser = "search" },
-                    category = { page ->
+                val categoryAction: (LibraryTab) -> Unit = { page ->
                         browser = ""
                         detail = null
                         request = page to ""
                         selectTab(MainTab.LIBRARY)
-                    },
-                    queue = { browser = ""; transport.show() },
-                    player = { browser = ""; selectTab(MainTab.PLAYER) },
-                    album = { song ->
+                }
+                val albumAction: (TrackEntity) -> Unit = { song ->
                         resolvedAlbumIndex.keyOf(song.id)?.let {
                             detail = "album:" + it.encode()
                             browser = ""
                             selectTab(MainTab.LIBRARY)
                         }
-                    },
-                    artist = { name ->
-                        detail = "artist:$name"
-                        browser = ""
-                        selectTab(MainTab.LIBRARY)
-                    },
-                    play = { list, index ->
+                }
+                val playAction: (List<TrackEntity>, Int) -> Unit = { list, index ->
                         val song = list[index]
                         browser = ""
                         if (UsbDirectStore.snapshot().enabled) {
@@ -997,7 +990,26 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                             playFrom(list, index, controller)
                             selectTab(MainTab.PLAYER)
                         } else scope.launch { snackbar.showSnackbar("正在连接播放服务") }
-                    })
+                }
+                if (browser == "home" && nova) {
+                    AfterglowHome(resolvedData, resolvedAlbumIndex, enrichments,
+                        resolvedData.firstOrNull { it.id == activeId }, transport, playbackPosition, playbackDuration,
+                        library = { browser = "" }, category = categoryAction,
+                        search = { browser = "search" }, settings = { browser = ""; settingsOpen = true },
+                        addMusic = { browser = ""; scanNow() },
+                        player = { browser = ""; selectTab(MainTab.PLAYER) },
+                        lyrics = { browser = ""; if (activeId >= 0) lyricsTrackId = activeId },
+                        openAlbum = albumAction, play = playAction)
+                } else PulseBrowser(browser == "search", pulseQuery, { pulseQuery = it },
+                    resolvedData, resolvedAlbumIndex, libraryLookup, enrichments,
+                    close = { browser = "" }, search = { browser = "search" },
+                    category = categoryAction, queue = { browser = ""; transport.show() },
+                    player = { browser = ""; selectTab(MainTab.PLAYER) }, album = albumAction,
+                    artist = { name ->
+                        detail = "artist:$name"
+                        browser = ""
+                        selectTab(MainTab.LIBRARY)
+                    }, play = playAction)
             }
             val applyLook: (Look) -> Unit = { next ->
                 val clean = next.copy(themeMode = next.themeMode.takeIf { it == "light" || it == "dark" || it == "system" } ?: "system")
@@ -1009,6 +1021,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                 val stored = clean.copy(light = resolved)
                 stored.save(context)
                 dev.localaudio.player.ui.theme.lightPalette.value = resolved
+                if (stored.style == 4 && look.style != 4) browser = "home"
                 look = stored
             }
             if (settingsOpen) {
@@ -1085,6 +1098,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                 }
                 androidx.compose.runtime.key(lyricsId) {
                     LyricsScreen(
+                        immersive = nova, moving = playbackWasPlaying && !showEq && !settingsOpen,
                         controls = { TransportBar(transport, compact = true) },
                         title = cleanText(le?.title ?: lt?.title ?: usbState.title, "歌词"),
                         artist = cleanText(le?.artist ?: lt?.artist ?: usbState.artist, "未知艺术家"),

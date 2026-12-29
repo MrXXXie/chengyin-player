@@ -72,6 +72,11 @@ internal fun PulsePlayer(
     BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(
         listOf(tint.copy(.45f), lerp(Color(0xFF2B464B), tint, .13f).copy(.69f), Color(0xCF273849))))
         .windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 8.dp, vertical = 5.dp)) {
+        val afterglow = LocalLook.current == 4
+        val ink = if (afterglow) rememberSleeveInk(rememberArtworkBitmap(id,uri,coverFile = file)) else null
+        if (ink != null) {
+            DotPrint(ink,Modifier.align(Alignment.BottomEnd).size(180.dp).graphicsLayer { alpha = .20f })
+        }
         val wide = maxWidth > maxHeight && maxWidth >= 548.dp
         val side = if (wide) minOf(maxWidth * .49f, maxHeight)
             else minOf(maxWidth, (maxHeight - 285.dp).coerceAtLeast(148.dp), 550.dp)

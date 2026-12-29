@@ -90,7 +90,8 @@ data class LyricLine(
     val text: String,
     val tokens: List<LyricToken>,
     val voice: Int = 0,
-    val explicitWords: Boolean = false
+    val explicitWords: Boolean = false,
+    val secondary: List<String> = emptyList()
 )
 
 private val LINE_TIME_RE = Regex("""\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?]""")
@@ -211,11 +212,13 @@ fun parseEnhancedLyrics(lrc: String): List<LyricLine> {
     }
     if (entries.isEmpty()) return emptyList()
     entries.sortBy { it.timeMs }
-    // Remove exact duplicate timestamps (keep the richer/longer line).
+    // Keep distinct text at a shared timestamp as secondary lines, never invent a translation.
+    val companions = entries.groupBy { it.timeMs }
+    // Keep explicit timing when available.
     val dedup = ArrayList<RawLine>()
     for (e in entries) {
         if (dedup.isNotEmpty() && dedup.last().timeMs == e.timeMs) {
-            if (e.plain.length > dedup.last().plain.length) dedup[dedup.lastIndex] = e
+            if (e.explicit && !dedup.last().explicit) dedup[dedup.lastIndex] = e
         } else {
             dedup.add(e)
         }
@@ -260,7 +263,9 @@ fun parseEnhancedLyrics(lrc: String): List<LyricLine> {
                 tokens.add(LyricToken(chars[ci].toString(), start, max(start + 60L, end), ci, ci + 1))
             }
         }
-        out.add(LyricLine(e.timeMs, e.plain, tokens, e.voice, e.explicit))
+        val secondary = companions[e.timeMs].orEmpty().asSequence().map { it.plain }
+            .filter { it != e.plain }.distinct().take(2).toList()
+        out.add(LyricLine(e.timeMs, e.plain, tokens, e.voice, e.explicit, secondary))
     }
     return out
 }
@@ -285,6 +290,8 @@ fun LyricsScreen(
     uri: android.net.Uri?,
     coverFile: String?,
     onSeek: ((Long) -> Unit)?,
+    immersive: Boolean = false,
+    moving: Boolean = false,
     controls: @Composable () -> Unit = {},
     onDismiss: () -> Unit
 ) {
@@ -295,6 +302,15 @@ fun LyricsScreen(
         enrichment?.lyricsPlain?.takeIf { it.isNotBlank() }?.let { raw ->
             sanitizeLyricLines(raw).map { it.trim() }.filter { it.isNotEmpty() }
         }.orEmpty()
+    }
+    if (immersive) {
+        Dialog(onDismissRequest = onDismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+            SyncDialogBars()
+            AfterglowLyrics(title, artist, synced, plainLines, trackId, uri, coverFile, positionMs, durationMs,
+                moving, onSeek, controls, onDismiss)
+        }
+        return
     }
     val source = enrichment?.lyricsSource.orEmpty()
     val hasLyrics = synced.isNotEmpty() || plainLines.isNotEmpty()
@@ -525,10 +541,11 @@ fun LyricsScreen(
 }
 
 @Composable
-private fun KaraokeLine(
+internal fun KaraokeLine(
     line: LyricLine,
     positionMs: Long,
     voice: Int,
+    highlight: androidx.compose.ui.graphics.Color = Amber,
     modifier: Modifier = Modifier
 ) {
     val measurer = rememberTextMeasurer()
@@ -569,7 +586,7 @@ private fun KaraokeLine(
                 color = baseColor,
                 topLeft = Offset(offsetX, 0f)
             )
-            val luminous = Amber
+            val luminous = highlight
             for (token in line.tokens) {
                 if (token.charStart >= line.text.length) continue
                 val endChar = (token.charEnd - 1).coerceIn(token.charStart, line.text.length - 1)

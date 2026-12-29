@@ -35,7 +35,7 @@ import java.io.File
 
 internal val LocalLook = staticCompositionLocalOf { 0 }
 
-internal data class Look(val style:Int=3,val photo:String="",val scope:Int=2,val fit:Boolean=false,val opacity:Float=.55f,val light:Boolean=false,val themeMode:String="system") {
+internal data class Look(val style:Int=4,val photo:String="",val scope:Int=2,val fit:Boolean=false,val opacity:Float=.55f,val light:Boolean=false,val themeMode:String="system") {
     fun save(context:Context) {
         val mode = themeMode.takeIf { it=="light" || it=="dark" || it=="system" } ?: "system"
         // "light" is what MainActivity reads at startup; system mode is resolved by the caller.
@@ -46,7 +46,7 @@ internal data class Look(val style:Int=3,val photo:String="",val scope:Int=2,val
         }
         lightPalette.value=effectiveLight
         context.getSharedPreferences("appearance",0).edit().putBoolean("light", mode=="light")
-            .putString("themeMode", mode).putInt("preview160Style",style).putString("photo",photo)
+            .putString("themeMode", mode).putInt("preview162Style",style).putString("photo",photo)
             .putInt("scope",scope).putBoolean("fit",fit).putFloat("opacity",opacity).apply()
     }
     companion object {
@@ -59,7 +59,7 @@ internal data class Look(val style:Int=3,val photo:String="",val scope:Int=2,val
                 // Legacy data has no themeMode: derive a manual mode from the old light flag.
                 else -> if (light) "light" else "dark"
             }
-            Look(it.getInt("preview160Style",3).coerceIn(0,3),it.getString("photo","").orEmpty(),it.getInt("scope",2),
+            Look(it.getInt("preview162Style", it.getInt("preview160Style",3).let { n -> if (n == 3) 4 else n }).coerceIn(0,4),it.getString("photo","").orEmpty(),it.getInt("scope",2),
                 it.getBoolean("fit",false),it.getFloat("opacity",.55f),light,mode)
         }
     }
@@ -99,12 +99,13 @@ internal fun Wallpaper(look: Look) {
 private val AppearanceMaxWidth = 640.dp
 private val AppearanceCardShape = RoundedCornerShape(14.dp)
 private val AppearanceSegmentShape = RoundedCornerShape(12.dp)
-private val AppearanceStyleLabels = listOf("曜石黄铜", "纯净极简", "沉浸氛围", "律动")
+private val AppearanceStyleLabels = listOf("曜石黄铜", "纯净极简", "沉浸氛围", "律动", "余晖")
 private val AppearanceStyleHints = listOf(
     "黄铜强调色 · 居中布局",
     "黑白极简 · 圆润控件",
     "封面氛围 · 左对齐布局",
-    "律动 · 封面叠字、波形控制、快捷导航"
+    "律动 · 封面叠字、波形控制、快捷导航",
+    "余晖 · 封面三色、点阵首页和沉浸歌词"
 )
 private val AppearanceThemeModes = listOf(
     "system" to "跟随系统",
@@ -200,7 +201,7 @@ internal fun AppearanceScreen(original: Look, apply: (Look) -> Unit, close: () -
                             Wallpaper(draft)
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Box(
-                                    Modifier.size(listOf(66, 48, 80, 84)[draft.style].dp)
+                                    Modifier.size(listOf(66, 48, 80, 84, 90)[draft.style].dp)
                                         .background(
                                             if (draft.style == 2) Teal else Surface3,
                                             RoundedCornerShape(if (draft.style == 1) 26.dp else 10.dp)
@@ -225,10 +226,10 @@ internal fun AppearanceScreen(original: Look, apply: (Look) -> Unit, close: () -
                         AppearanceCaption("跟随系统会随系统深浅色自动切换")
 
                         AppearanceSectionHeader("播放页面外观")
-                        AppearanceSegmented(
-                            AppearanceStyleLabels.mapIndexed { index, label -> index to label },
-                            draft.style.coerceIn(0, AppearanceStyleLabels.lastIndex)
-                        ) { index -> draft = draft.copy(style = index) }
+                        AppearanceStyleLabels.mapIndexed { i, label -> i to label }.chunked(3).forEach { row ->
+                            AppearanceSegmented(row, draft.style) { index -> draft = draft.copy(style = index) }
+                            Spacer(Modifier.height(6.dp))
+                        }
                         AppearanceCaption(
                             AppearanceStyleHints.getOrElse(draft.style) { AppearanceStyleHints[0] }
                         )
