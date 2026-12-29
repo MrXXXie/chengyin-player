@@ -1,5 +1,7 @@
 # 澄音 CHENGYIN 长期开发计划与接手指南
 
+> [Preview 5 流光](docs/UI160P5.md) · 721b0cc / 37。本地分支 feature/160-flow，U1–U4 交互增量。仅完成源码，独立验收待 DeepSeek，未沿用 P4 的验收结论。
+
 > [Preview 4 双声道源码交接](docs/UI160P4.md) · 9950c5e / 36。U4、U3、M2、歌词校准增量。按用户分工仅实现，构建、测试和验收交 DeepSeek Harness，所有新增断言均 NOT RUN。
 
 > [光谱预览 3](docs/UI160P3.md) · 996b451 · 本地开发分支。歌词手动查询、专辑动效和 PCM 信号分析已接入。模拟器抽测完成，待独立真机、真实歌词命中与音频回归。
