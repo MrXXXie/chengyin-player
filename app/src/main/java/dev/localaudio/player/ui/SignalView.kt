@@ -26,6 +26,9 @@ import dev.localaudio.player.ui.theme.*
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
+import androidx.lifecycle.Lifecycle
 import androidx.compose.runtime.saveable.rememberSaveable
 import dev.localaudio.player.audio.*
 import kotlinx.coroutines.*
@@ -46,7 +49,8 @@ internal fun SignalView(id:Long, usb:Boolean, dsd:Boolean, active:Boolean, title
                 IconButton(close) { Icon(Icons.Rounded.Close,"收起",tint=TextPrimary) }
             }
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                key(id,usb,dsd,active) {
+                val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+                if(lifecycle.isAtLeast(Lifecycle.State.STARTED)) key(id,usb,dsd,active) {
                     when {
                         dsd -> Text("DSD 直通不解析为 PCM，无法显示频谱和电平。",Modifier.padding(vertical=30.dp),color=TextSecondary)
                         !active -> Text("开始播放 PCM 音乐后显示实时信号",Modifier.padding(vertical=30.dp),color=TextSecondary)
@@ -114,7 +118,7 @@ private fun ScopeReadout(usb:Boolean) {
             if(!fresh || bands.isEmpty()) return@Canvas
             val step=size.width/bands.size
             if(waterfall) {
-                revision.let {
+                if(revision!=0) {
                     val h=size.height/96
                     history.forEachIndexed { row,values ->
                         values.forEachIndexed { i,v ->

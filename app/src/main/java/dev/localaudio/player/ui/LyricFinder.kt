@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.*
 import dev.localaudio.player.ui.theme.*
 
 import androidx.compose.foundation.lazy.*
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.window.Dialog
@@ -45,7 +46,7 @@ internal fun LyricFinder(id:Long,title:String,artist:String,album:String,ms:Long
     var picked by remember { mutableStateOf<LyricChoice?>(null) }
     var message by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    fun back() { if(picked!=null) {picked=null; message=""} else close() }
+    fun back() { if(picked!=null && !busy) {picked=null; message=""} else close() }
     Dialog(onDismissRequest={back()},properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
         SyncDialogBars()
         val keyboard=LocalFocusManager.current
@@ -53,7 +54,7 @@ internal fun LyricFinder(id:Long,title:String,artist:String,album:String,ms:Long
         Column(Modifier.fillMaxSize().background(Obsidian).windowInsetsPadding(WindowInsets.safeDrawing)
             .imePadding().padding(horizontal=18.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically) {
-                IconButton({back()}) { Icon(Icons.Rounded.ArrowBack,"返回",tint=TextPrimary) }
+                IconButton({back()}) { Icon(Icons.AutoMirrored.Rounded.ArrowBack,"返回",tint=TextPrimary) }
                 Text(if(selected==null) "在线找歌词" else "歌词预览",Modifier.weight(1f),color=TextPrimary,
                     fontWeight=FontWeight.Bold,fontSize=20.sp)
                 Text("LRCLIB",color=TextSecondary,fontSize=13.sp)

@@ -160,8 +160,8 @@ internal fun AlbumDetailScreen(
     }
     val totalMs = remember(tracks) { tracks.sumOf { it.durationMs.coerceAtLeast(0L) } }
     val sacd = tracks.isNotEmpty() && tracks.all { it.mimeType == "audio/x-dsd-iso" }
-    val durationText = remember(totalMs, sacd) {
-        if (!sacd || totalMs <= 0) detailDuration(totalMs)
+    val durationText = remember(totalMs) {
+        if (totalMs <= 0) "时长未知"
         else {
             val seconds = totalMs / 1000
             if (seconds < 3600) formatMs(totalMs)
@@ -193,8 +193,8 @@ internal fun AlbumDetailScreen(
         (albumMessage.isNotBlank() || (albumActionLabel != null && onAlbumAction != null))
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize().background(Obsidian)) {
-        val split = maxWidth >= 680.dp && (sacd || maxWidth>maxHeight)
-        val side = if (split) minOf(maxWidth * 0.42f, 420.dp) else 0.dp
+        val split = (maxWidth >= 680.dp && sacd) || (maxWidth >= 580.dp && maxWidth > maxHeight)
+        val side = if (split) minOf(maxWidth * 0.40f, 420.dp) else 0.dp
         val hero: @Composable () -> Unit = {
                 AlbumHero(
                     title = title,
@@ -704,20 +704,6 @@ private fun AlbumTrackRow(
 }
 
 /** 总时长摘要：不足 1 分钟显示秒，>=1 小时显示小时/分钟。 */
-private fun detailDuration(ms: Long): String {
-    val total = ms.coerceAtLeast(0L) / 1000L
-    if (total <= 0L) return "时长未知"
-    val h = total / 3600L
-    val m = (total % 3600L) / 60L
-    val s = total % 60L
-    return when {
-        h > 0L && m > 0L -> "${h} 小时 ${m} 分钟"
-        h > 0L -> "${h} 小时"
-        m > 0L -> "${m} 分钟"
-        else -> "${s} 秒"
-    }
-}
-
 /**
  * 专辑艺人展示名：AlbumGrouping.artistLabel 在 albumArtist 由索引吸收而来、成员本身没有
  * albumArtist 标签时可能只拿到折叠后的名字；这里尽量从成员原始标签恢复大小写拼写。

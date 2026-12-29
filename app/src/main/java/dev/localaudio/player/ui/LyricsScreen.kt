@@ -432,7 +432,7 @@ fun LyricsScreen(
                             Text("暂无歌词", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                "可在播放页点击「校正资料」补全歌词；支持 LRC / 增强逐字 LRC",
+                                "点击顶部搜索按钮在线找歌词，支持 LRC / 增强逐字 LRC",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary,
                                 textAlign = TextAlign.Center
