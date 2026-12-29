@@ -228,7 +228,7 @@ class PlaybackService : MediaSessionService() {
         val renderers = if (mode == OutputMode.EXCLUSIVE) {
             OboeRenderersFactory(this, OboeAudioOutputProvider(deviceId))
         } else {
-            DefaultRenderersFactory(this)
+            dev.localaudio.player.audio.MeteredRenderers(this)
         }
         val p = ExoPlayer.Builder(this, renderers)
             .setAudioAttributes(audioAttributes(), true)

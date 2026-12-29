@@ -894,7 +894,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                             },
                                             back = { selectTab(MainTab.LIBRARY) },
                                             lyrics = { if (activeId >= 0) lyricsTrackId = activeId },
-                                            info = { pulseInfo = true },
+                                            usb = useUacTrack, dsd = item?.looksLikeDsd() == true, info = { pulseInfo = true },
                                             more = { item?.let { moreTrack = it } },
                                             appearance = { appearanceOpen = true })
                                     } else if (usbState.enabled) {

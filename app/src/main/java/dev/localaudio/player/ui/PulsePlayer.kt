@@ -66,8 +66,10 @@ internal fun PulsePlayer(
     title: String, artist: String, album: String, summary: String,
     position: Long, duration: Long, accent: Color, dock: @Composable () -> Unit,
     canSeek: Boolean, seek: (Long) -> Unit, back: () -> Unit, lyrics: () -> Unit,
-    info: () -> Unit, more: () -> Unit, appearance: () -> Unit
+    usb:Boolean, dsd:Boolean, info: () -> Unit, more: () -> Unit, appearance: () -> Unit
 ) {
+    var analysis by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    if(analysis) SignalView(id,usb,dsd,t.playing,title,{ TransportBar(t,compact=true) }) { analysis=false }
     val tint by animateColorAsState(accent, tween(500), label = "sleeveTint")
     BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(
         listOf(tint.copy(.45f), lerp(Color(0xFF2B464B), tint, .13f).copy(.69f), Color(0xCF273849))))
@@ -147,7 +149,7 @@ internal fun PulsePlayer(
                     horizontalArrangement = Arrangement.SpaceBetween) {
                     Row(Modifier.background(Ink.copy(.42f), CircleShape)) {
                         PulseKey(Icons.Rounded.Subtitles, "歌词", if (id >= 0) lyrics else null)
-                        PulseKey(Icons.Rounded.Palette, "外观与壁纸", appearance)
+                        PulseKey(Icons.Rounded.GraphicEq, "信号分析", { analysis=true })
                     }
                     Text(if (t.index in t.rows.indices) "${t.index+1} / ${t.rows.size}" else "队列",
                         Modifier.weight(1f).heightIn(min = 48.dp).clickable(onClick = t.show)
