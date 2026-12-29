@@ -160,7 +160,9 @@ private fun timeToMs(min: String, sec: String, frac: String): Long {
 }
 
 /** Parses plain or enhanced LRC. Returns sorted lines with word tokens (implicit if no <tags>). */
-fun parseEnhancedLyrics(lrc: String): List<LyricLine> {
+fun parseEnhancedLyrics(lrc: String): List<LyricLine> = parseLyricLayers(lrc, false)
+
+private fun parseLyricLayers(lrc: String, layered: Boolean): List<LyricLine> {
     if (lrc.isBlank()) return emptyList()
     val rawLines = sanitizeLyricLines(lrc)
     val globalOffset = rawLines.firstNotNullOfOrNull { line ->
@@ -213,12 +215,14 @@ fun parseEnhancedLyrics(lrc: String): List<LyricLine> {
     if (entries.isEmpty()) return emptyList()
     entries.sortBy { it.timeMs }
     // Keep distinct text at a shared timestamp as secondary lines, never invent a translation.
-    val companions = entries.groupBy { it.timeMs }
+    val companions = if (layered) entries.groupBy { it.timeMs } else emptyMap()
     // Keep explicit timing when available.
     val dedup = ArrayList<RawLine>()
     for (e in entries) {
         if (dedup.isNotEmpty() && dedup.last().timeMs == e.timeMs) {
-            if (e.explicit && !dedup.last().explicit) dedup[dedup.lastIndex] = e
+            if (if (layered) e.explicit && !dedup.last().explicit else e.plain.length > dedup.last().plain.length) {
+                dedup[dedup.lastIndex] = e
+            }
         } else {
             dedup.add(e)
         }
@@ -295,8 +299,8 @@ fun LyricsScreen(
     controls: @Composable () -> Unit = {},
     onDismiss: () -> Unit
 ) {
-    val synced = remember(enrichment?.lyricsSynced) {
-        enrichment?.lyricsSynced?.takeIf { it.isNotBlank() }?.let { parseEnhancedLyrics(it) }.orEmpty()
+    val synced = remember(enrichment?.lyricsSynced, immersive) {
+        enrichment?.lyricsSynced?.takeIf { it.isNotBlank() }?.let { parseLyricLayers(it, immersive) }.orEmpty()
     }
     val plainLines = remember(enrichment?.lyricsPlain) {
         enrichment?.lyricsPlain?.takeIf { it.isNotBlank() }?.let { raw ->

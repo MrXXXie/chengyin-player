@@ -39,7 +39,7 @@ internal fun AfterglowHome(tracks:List<TrackEntity>, index:AlbumIndex, tags:Map<
     val shelf by produceState<Shelf?>(null, tracks, index) {
         value = withContext(Dispatchers.Default) {
             Shelf(tracks.sumOf { it.durationMs.coerceAtLeast(0) },
-                tracks.sortedByDescending { it.addedOrder }.asSequence()
+                tracks.asReversed().sortedByDescending { it.addedOrder }.asSequence()
                     .distinctBy { index.keyOf(it.id) }.take(14).toList(), ArtistIndex.build(tracks,index).size)
         }
     }

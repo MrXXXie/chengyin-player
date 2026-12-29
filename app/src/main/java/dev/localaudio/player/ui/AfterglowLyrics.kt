@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.*
 import dev.localaudio.player.ui.theme.*
 
 import android.net.Uri
+import kotlin.math.abs
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.lazy.*
 import androidx.compose.runtime.saveable.rememberSaveable
