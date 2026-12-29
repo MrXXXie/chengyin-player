@@ -415,10 +415,19 @@ internal fun supplement(track: TrackEntity, old: TrackEnrichment?, candidate: Tr
         (current.album.isBlank() || MatchRules.artwork(current.album, cand.album))
     val lyrics = !base.hasLyrics && track.localLyrics.isBlank() && cand.hasLyrics
     // Supplement never writes albumArtist (iTunes song artistName is not the album artist).
-    // A still-blank title adopts the clean candidate title so the record passes save()'s title check.
-    val adoptTitle = base.title.isBlank() && cand.title.isNotBlank()
+    // Keep a still-present local title when there is no stored correction yet; only adopt
+    // the candidate title when both stored and resolved local titles are blank.
+    val localTitle = if (base.title.isBlank() && current.title.isNotBlank()) {
+        MatchRules.cleanMetadataField(current.title)
+    } else null
+    val adoptTitle = base.title.isBlank() && localTitle == null && cand.title.isNotBlank()
     return base.copy(
-        title = if (adoptTitle) cand.title else base.title,
+        title = when {
+            base.title.isNotBlank() -> base.title
+            localTitle != null -> localTitle
+            adoptTitle -> cand.title
+            else -> base.title
+        },
         artist = if (current.artist.isBlank()) cand.artist else base.artist,
         album = if (current.album.isBlank()) cand.album else base.album,
         coverFile = if (art) cand.coverFile else base.coverFile,

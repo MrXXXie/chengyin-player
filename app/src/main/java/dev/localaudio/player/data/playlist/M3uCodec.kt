@@ -1,6 +1,10 @@
 package dev.localaudio.player.data.playlist
 
 import java.text.Normalizer
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
 import java.util.Locale
 
 /**
@@ -79,12 +83,48 @@ object M3uCodec {
         "http", "https", "rtsp", "rtsps", "ftp", "ftps", "sftp", "mms", "mmsh", "mmst",
         "rtmp", "rtmps", "smb", "udp", "rtp", "icy", "ssh", "ws", "wss",
     )
+    private const val ARTIST_TAG = "#EXTARTIST:"
+    private val GB18030: Charset = Charset.forName("GB18030")
 
     private data class Pending(val title: String, val artist: String, val durationSec: Long)
 
     private sealed interface LocationCheck {
         data class Ok(val location: String) : LocationCheck
         data class Skip(val warning: String) : LocationCheck
+    }
+
+    /**
+     * Decode an M3U file's raw bytes.
+     *
+     * UTF-8 (with optional BOM) is the default. Strict validation avoids silently
+     * replacing legacy GBK/GB18030 text with U+FFFD; if the bytes are not valid
+     * UTF-8, fall back to GB18030 (a superset of GBK/GB2312). UTF-16 BOMs are
+     * honored as well. Truly undecodable input still falls back to lossy UTF-8.
+     */
+    fun decode(bytes: ByteArray): String {
+        if (bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()) {
+            return String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
+        }
+        if (bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte()) {
+            return String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
+        }
+        if (bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte()) {
+            return String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
+        }
+        strictDecode(bytes, Charsets.UTF_8)?.let { return it }
+        strictDecode(bytes, GB18030)?.let { return it }
+        return String(bytes, Charsets.UTF_8)
+    }
+
+    private fun strictDecode(bytes: ByteArray, charset: Charset): String? {
+        val decoder = charset.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+        return try {
+            decoder.decode(ByteBuffer.wrap(bytes)).toString()
+        } catch (_: CharacterCodingException) {
+            null
+        }
     }
 
     /**
@@ -102,6 +142,7 @@ object M3uCodec {
         val warnings = ArrayList<String>()
         var playlistName: String? = null
         var pending: Pending? = null
+        var pendingArtistTag: String? = null
 
         val body = if (text.startsWith("\uFEFF")) text.substring(1) else text
         val lines = if (body.isEmpty()) emptyList() else body.split("\r\n", "\n", "\r")
@@ -124,9 +165,15 @@ object M3uCodec {
                 continue
             }
             if (trimmed.startsWith("#")) {
+                if (trimmed.startsWith(ARTIST_TAG, ignoreCase = true)) {
+                    val raw = trimmed.substring(ARTIST_TAG.length)
+                    pendingArtistTag = cleanInline(raw, portable = false, max = MAX_FIELD)
+                    continue
+                }
                 if (trimmed.startsWith("#EXTINF:", ignoreCase = true)) {
                     if (pending != null) warnings.add("第 $lineNo 行：上一条 #EXTINF 后没有位置行，已忽略")
-                    pending = parseExtinf(trimmed.substring(8), lineNo, warnings)
+                    pending = parseExtinf(trimmed.substring(8), lineNo, warnings, pendingArtistTag)
+                    pendingArtistTag = null
                     continue
                 }
                 if (trimmed.startsWith("#PLAYLIST:", ignoreCase = true)) {
@@ -141,6 +188,7 @@ object M3uCodec {
             }
             val ext = pending
             pending = null
+            pendingArtistTag = null
             when (val check = checkLocation(trimmed, lineNo, base)) {
                 is LocationCheck.Skip -> if (check.warning.isNotEmpty()) warnings.add(check.warning)
                 is LocationCheck.Ok -> {
@@ -155,6 +203,7 @@ object M3uCodec {
             }
         }
         if (pending != null) warnings.add("末尾的 #EXTINF 后没有位置行，已忽略")
+        if (pendingArtistTag != null) warnings.add("末尾的 #EXTARTIST 后没有对应的 #EXTINF，已忽略")
         return M3uParseResult(entries, warnings, emptyList(), playlistName)
     }
 
@@ -175,6 +224,12 @@ object M3uCodec {
         for (entry in entries) {
             val location = entry.location.trim()
             if (location.isEmpty() || location.any(::isUnsafeLocationChar)) continue
+            val max = if (portable) PORTABLE_FIELD else MAX_FIELD
+            val artist = cleanInline(entry.artist, portable, max)
+            val title = cleanInline(entry.title, portable, max)
+            if (needsArtistTag(artist, title)) {
+                out.append(ARTIST_TAG).append(artist).append('\n')
+            }
             out.append(extinfLine(entry, portable)).append('\n')
             out.append(location).append('\n')
         }
@@ -183,6 +238,15 @@ object M3uCodec {
 
     /** 单条 `#EXTINF:<秒或-1>,<艺人> - <标题>` 行（不含换行），清洗换行/控制符/bidi 控制符。 */
     fun extinf(entry: M3uEntry): String = extinfLine(entry, portable = false)
+
+    /**
+     * `#EXTINF:"artist - title"` is ambiguous when the artist contains " - " or
+     * when an empty artist leaves a title containing " - ". Only those entries
+     * get an `#EXTARTIST:` line so ordinary M3U stays byte-compatible; external
+     * players ignore the extra tag and our parser can round-trip exactly.
+     */
+    private fun needsArtistTag(artist: String, title: String): Boolean =
+        artist.contains(" - ") || (artist.isEmpty() && title.contains(" - "))
 
     private fun extinfLine(entry: M3uEntry, portable: Boolean): String {
         val max = if (portable) PORTABLE_FIELD else MAX_FIELD
@@ -195,20 +259,40 @@ object M3uCodec {
 
     private fun reject(message: String) = M3uParseResult(emptyList(), emptyList(), listOf(message))
 
-    private fun parseExtinf(payload: String, lineNo: Int, warnings: MutableList<String>): Pending {
+    private fun parseExtinf(
+        payload: String,
+        lineNo: Int,
+        warnings: MutableList<String>,
+        artistTag: String? = null,
+    ): Pending {
         val comma = payload.indexOf(',')
         val head = (if (comma >= 0) payload.substring(0, comma) else payload).trim()
         val rest = if (comma >= 0) payload.substring(comma + 1) else ""
         val duration = parseDuration(head, lineNo, warnings)
-        val separator = rest.indexOf(" - ")
         val rawArtist: String
         val rawTitle: String
-        if (separator >= 0) {
-            rawArtist = rest.substring(0, separator)
-            rawTitle = rest.substring(separator + 3)
+        if (artistTag != null) {
+            rawArtist = artistTag
+            rawTitle = if (artistTag.isEmpty()) {
+                rest
+            } else {
+                val prefix = "$artistTag - "
+                if (rest.startsWith(prefix)) {
+                    rest.substring(prefix.length)
+                } else {
+                    val separator = rest.indexOf(" - ")
+                    if (separator >= 0) rest.substring(separator + 3) else rest
+                }
+            }
         } else {
-            rawArtist = ""
-            rawTitle = rest
+            val separator = rest.indexOf(" - ")
+            if (separator >= 0) {
+                rawArtist = rest.substring(0, separator)
+                rawTitle = rest.substring(separator + 3)
+            } else {
+                rawArtist = ""
+                rawTitle = rest
+            }
         }
         val dirty = (rawArtist + rawTitle).any { it.isISOControl() || it in BIDI_AND_INVISIBLE || it in LINE_BREAKERS }
         val artist = cleanInline(rawArtist, portable = false, max = MAX_FIELD)

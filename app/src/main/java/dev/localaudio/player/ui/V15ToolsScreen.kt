@@ -398,7 +398,7 @@ private fun PlaylistM3uSection(
                         if (bytes == null) {
                             M3uImportUi.Failed("无法读取所选文件，请重新选择")
                         } else {
-                            val text = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF")
+                            val text = M3uCodec.decode(bytes)
                             val parsed = M3uCodec.parse(text)
                             val displayName = runCatching { boundedRead { displayNameOf(context.applicationContext, pickedUri) } }.getOrNull()
                             if (parsed.entries.isEmpty()) {

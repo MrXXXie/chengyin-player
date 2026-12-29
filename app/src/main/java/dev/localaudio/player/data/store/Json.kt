@@ -11,7 +11,11 @@ sealed interface JsonValue {
     data class Obj(val fields: Map<String, JsonValue>) : JsonValue
     data class Arr(val items: List<JsonValue>) : JsonValue
     data class Str(val value: String) : JsonValue
-    data class Num(val value: Double) : JsonValue
+    /**
+     * [raw] keeps the exact JSON number lexeme so 64-bit integer IDs survive
+     * parse/stringify without passing through a lossy Double round-trip.
+     */
+    data class Num(val value: Double, val raw: String? = null) : JsonValue
     data class Bool(val value: Boolean) : JsonValue
     data object Null : JsonValue
 }
@@ -51,6 +55,11 @@ object Json {
             is JsonValue.Null -> out.append("null")
             is JsonValue.Bool -> out.append(if (value.value) "true" else "false")
             is JsonValue.Num -> {
+                val raw = value.raw
+                if (raw != null) {
+                    out.append(raw)
+                    return
+                }
                 val number = value.value
                 require(!number.isNaN() && !number.isInfinite()) { "JSON 不支持非有限数值" }
                 if (number == number.toLong().toDouble() && kotlin.math.abs(number) < 9.0e15) {
@@ -243,9 +252,10 @@ object Json {
                 if (atEnd() || source[index] !in '0'..'9') throw JsonParseException("指数部分非法")
                 while (index < source.length && source[index] in '0'..'9') index++
             }
-            val value = source.substring(start, index).toDoubleOrNull() ?: throw JsonParseException("数值超出范围")
+            val raw = source.substring(start, index)
+            val value = raw.toDoubleOrNull() ?: throw JsonParseException("数值超出范围")
             if (value.isNaN() || value.isInfinite()) throw JsonParseException("数值超出范围")
-            return JsonValue.Num(value)
+            return JsonValue.Num(value, raw)
         }
 
         private fun peek(): Char? = if (index < source.length) source[index] else null
@@ -253,21 +263,47 @@ object Json {
 }
 
 fun jsonValue(value: String?): JsonValue = if (value == null) JsonValue.Null else JsonValue.Str(value)
-fun jsonValue(value: Long?): JsonValue = if (value == null) JsonValue.Null else JsonValue.Num(value.toDouble())
-fun jsonValue(value: Int?): JsonValue = if (value == null) JsonValue.Null else JsonValue.Num(value.toDouble())
+fun jsonValue(value: Long?): JsonValue = if (value == null) JsonValue.Null else JsonValue.Num(value.toDouble(), value.toString())
+fun jsonValue(value: Int?): JsonValue = if (value == null) JsonValue.Null else JsonValue.Num(value.toDouble(), value.toString())
 fun jsonValue(value: Boolean): JsonValue = JsonValue.Bool(value)
 fun jsonObject(vararg pairs: Pair<String, JsonValue>): JsonValue.Obj = JsonValue.Obj(linkedMapOf(*pairs))
 fun jsonArray(items: List<JsonValue>): JsonValue.Arr = JsonValue.Arr(items)
 fun jsonStrings(items: Iterable<String>): JsonValue.Arr = JsonValue.Arr(items.map { JsonValue.Str(it) })
-fun jsonLongs(items: Iterable<Long>): JsonValue.Arr = JsonValue.Arr(items.map { JsonValue.Num(it.toDouble()) })
+fun jsonLongs(items: Iterable<Long>): JsonValue.Arr = JsonValue.Arr(items.map { JsonValue.Num(it.toDouble(), it.toString()) })
 
 fun JsonValue?.asObject(): JsonValue.Obj? = this as? JsonValue.Obj
 fun JsonValue?.asArray(): JsonValue.Arr? = this as? JsonValue.Arr
 fun JsonValue?.asString(): String? = (this as? JsonValue.Str)?.value
-fun JsonValue?.asLong(): Long? = (this as? JsonValue.Num)?.value?.takeIf { it.isFinite() }?.toLong()
-fun JsonValue?.asInt(): Int? = (this as? JsonValue.Num)?.value?.takeIf { it.isFinite() }?.toInt()
+fun JsonValue?.asLong(): Long? {
+    val num = this as? JsonValue.Num ?: return null
+    val raw = num.raw
+    if (raw != null) {
+        raw.toLongOrNull()?.let { return it }
+        if (raw.none { it == '.' || it == 'e' || it == 'E' }) return null
+    }
+    return num.value.takeIf { it.isFinite() }?.toLong()
+}
+fun JsonValue?.asInt(): Int? = asLong()?.takeIf { it in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong() }?.toInt()
 fun JsonValue?.asDouble(): Double? = (this as? JsonValue.Num)?.value?.takeIf { it.isFinite() }
 fun JsonValue?.asBool(): Boolean? = (this as? JsonValue.Bool)?.value
+
+/**
+ * Exact 64-bit integer decoding: integer lexemes are preserved beyond 2^53.
+ * Legacy/in-memory Double values are accepted only inside the 2^53 safe range.
+ */
+fun JsonValue?.exactLong(): Long? {
+    val num = this as? JsonValue.Num ?: return null
+    val raw = num.raw
+    if (raw != null) {
+        raw.toLongOrNull()?.let { return it }
+        if (raw.none { it == '.' || it == 'e' || it == 'E' }) return null
+    }
+    val number = num.value
+    if (!number.isFinite()) return null
+    if (number != kotlin.math.floor(number)) return null
+    if (number > 9.007199254740992E15 || number < -9.007199254740992E15) return null
+    return number.toLong()
+}
 
 fun JsonValue.Obj.field(name: String): JsonValue? = fields[name]
 fun JsonValue.Obj.string(name: String): String? = fields[name].asString()

@@ -3,6 +3,7 @@ package dev.localaudio.player.data.backup
 import dev.localaudio.player.data.store.Json
 import dev.localaudio.player.data.store.JsonParseException
 import dev.localaudio.player.data.store.JsonValue
+import dev.localaudio.player.data.store.exactLong
 import dev.localaudio.player.data.store.field
 import dev.localaudio.player.data.store.jsonLongs
 import dev.localaudio.player.data.store.jsonObject
@@ -45,7 +46,7 @@ object BackupCodec {
         })
         val corrections = JsonValue.Arr(doc.corrections.map { c ->
             jsonObject(
-                "trackId" to JsonValue.Num(c.trackId.toDouble()),
+                "trackId" to jsonValue(c.trackId),
                 "title" to jsonValue(c.title),
                 "artist" to jsonValue(c.artist),
                 "album" to jsonValue(c.album),
@@ -411,11 +412,8 @@ object BackupCodec {
     }
 
     private fun strictPositiveLong(value: JsonValue?): Long? {
-        val number = (value as? JsonValue.Num)?.value ?: return null
-        if (!number.isFinite() || number <= 0.0) return null
-        if (number > Long.MAX_VALUE.toDouble()) return null
-        if (number != floor(number)) return null
-        return number.toLong()
+        val id = value.exactLong() ?: return null
+        return id.takeIf { it > 0L }
     }
 
     private fun numberText(value: Double): String =

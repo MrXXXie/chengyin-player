@@ -2,6 +2,7 @@ package dev.localaudio.player.data.playbackstate
 
 import dev.localaudio.player.data.store.Json
 import dev.localaudio.player.data.store.JsonValue
+import dev.localaudio.player.data.store.exactLong
 import dev.localaudio.player.data.store.jsonLongs
 import dev.localaudio.player.data.store.jsonObject
 import dev.localaudio.player.data.store.jsonValue
@@ -83,8 +84,6 @@ object PlaybackStateCodec {
     const val MAX_UPCOMING = 5_000
     const val END_GUARD_MS = 1_500L
     const val MAX_CHARS = 16 * 1024 * 1024
-
-    private const val MAX_SAFE_DOUBLE = 9.007199254740992E15
 
     /** 编码前先清洗，保证落盘内容始终满足不变量。 */
     fun encode(memo: PlaybackMemo): String {
@@ -267,10 +266,6 @@ object PlaybackStateCodec {
      * 其余返回 null（由调用方回退默认值或丢弃该条目）。
      */
     private fun JsonValue?.strictLong(): Long? {
-        val number = (this as? JsonValue.Num)?.value ?: return null
-        if (!number.isFinite()) return null
-        if (number != kotlin.math.floor(number)) return null
-        if (number > MAX_SAFE_DOUBLE || number < -MAX_SAFE_DOUBLE) return null
-        return number.toLong()
+        return exactLong()
     }
 }
