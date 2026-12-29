@@ -15,12 +15,15 @@ import kotlin.math.*
 /** A short-lived subscription. Never holds a codec buffer or changes its position. */
 internal class SystemScope {
     companion object { @Volatile var visible: SystemScope? = null }
-    class Block(val time:Long, val rate:Int, val encoding:Int, val channels:Int, val bytes:ByteBuffer)
+    class Block(val time:Long, val rate:Int, val encoding:Int, val channels:Int, val bytes:ByteBuffer, val epoch:Long)
     private val slots = AtomicReferenceArray<Block?>(96)
+    @Volatile var epoch=0L
+        private set
     private var next = 0
     @Volatile var clock = Long.MIN_VALUE
     @Volatile var owner:Any? = null
     fun clear() {
+        epoch++
         clock = Long.MIN_VALUE
         for (i in 0 until slots.length()) slots.set(i,null)
         next = 0
@@ -48,6 +51,7 @@ internal class SystemScope {
                 ((data.get().toInt() and 255) shl 8) or (data.get().toInt() shl 16))/8388608f
             else -> data.int/2147483648f
         }
+        analyzer.beginWindow()
         var n=0
         var peak=0f
         var squares=0.0
@@ -60,7 +64,7 @@ internal class SystemScope {
             n++
         }
         return analyzer.compute().toList() to SpectrumStore.Levels(peak,sqrt(squares/(2*n)).toFloat(),
-            n,block.time*block.rate/1000000,(clock-block.time)/1000)
+            n,block.time*block.rate/1000000,(clock-block.time)/1000,analyzer.snapshot(n,block.channels==1))
     }
 }
 
@@ -114,7 +118,7 @@ internal class AnalysisSink(delegate: AudioSink):ForwardingAudioSink(delegate) {
                 val count=min(buffer.remaining()/stride,1024)*stride
                 val bytes=ByteArray(count)
                 buffer.duplicate().get(bytes)
-                tap.put(SystemScope.Block(presentationTimeUs,rate,encoding,channels,ByteBuffer.wrap(bytes)))
+                tap.put(SystemScope.Block(presentationTimeUs,rate,encoding,channels,ByteBuffer.wrap(bytes),tap.epoch))
                 last=presentationTimeUs
             }
         }
