@@ -41,12 +41,12 @@ def main():
             driver,
         )))
         subprocess.run([
-            "java", "-cp", str(lib / "*"), "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
+            "java", "-Xmx512m", "-XX:ActiveProcessorCount=2", "-cp", str(lib / "*"), "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
             "-no-stdlib", "-no-reflect", "-jvm-target", "17", "-classpath", cp,
             "-d", tests, *sources,
         ], check=True)
         for name in CHECKS:
-            subprocess.run(["java", "-cp", str(tests) + os.pathsep + cp, f"{name}CheckKt"],
+            subprocess.run(["java", "-Xmx256m", "-XX:ActiveProcessorCount=2", "-cp", str(tests) + os.pathsep + cp, f"{name}CheckKt"],
                            cwd=ROOT, check=True, timeout=90)
 
 

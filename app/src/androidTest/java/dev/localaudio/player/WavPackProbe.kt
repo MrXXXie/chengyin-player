@@ -16,8 +16,6 @@ internal fun checkHybrid(context: Context, dir: File) {
     check(absent.exceptionOrNull()?.message?.contains(".wvc") == true) { "hybrid core not refused" }
 
     val open = WavPackNative.javaClass.declaredMethods.single { it.name == "open" }.apply { isAccessible = true }
-    val reference = ByteBuffer.wrap(File(dir, "pair.ref").readBytes()).order(ByteOrder.LITTLE_ENDIAN)
-    val output = ByteBuffer.allocateDirect(997 * 8).order(ByteOrder.LITTLE_ENDIAN)
     fun verify(name: String, goodFrames: Int, region: Boolean = false) {
         fun descriptor(file: String) = ParcelFileDescriptor.open(
             File(dir, if (region) "region-$file" else file), ParcelFileDescriptor.MODE_READ_ONLY)
@@ -30,30 +28,7 @@ internal fun checkHybrid(context: Context, dir: File) {
                     offset, wvc.statSize - extra, info) as Long
             }
         }
-        if (h in -3L..0L) {
-            check(goodFrames == 0 && h != -2L) { "$name open=$h" }
-            return
-        }
-        try {
-            check(info.contentEquals(longArrayOf(44100, 2, 16, 44100, 1)))
-            var frames = 0
-            while (true) {
-                val count = WavPackNative.read(h, output, 997)
-                if (count <= 0) {
-                    check(frames == goodFrames && count == (if (goodFrames == 44100) 0 else -1)) {
-                        "$name frames=$frames status=$count"
-                    }
-                    break
-                }
-                check(frames + count <= goodFrames) { "$name exposed an invalid block" }
-                repeat(count * 2) { i ->
-                    check(output.getInt(i * 4) == reference.getShort(frames * 4 + i * 2).toInt() shl 16)
-                }
-                frames += count
-            }
-        } finally {
-            WavPackNative.close(h)
-        }
+        verifyHybrid(dir, name, info, h, goodFrames)
     }
     verify("pair.wvc", 44100)
     verify("pair.wvc", 44100, region = true)
@@ -61,4 +36,53 @@ internal fun checkHybrid(context: Context, dir: File) {
     verify("first.wvc", 0)
     verify("second.wvc", 4096)
     verify("cut.wvc", 4096)
+}
+
+internal fun verifyHybrid(dir: File, name: String, info: LongArray, h: Long, goodFrames: Int) {
+    val reference = ByteBuffer.wrap(File(dir, "pair.ref").readBytes()).order(ByteOrder.LITTLE_ENDIAN)
+    val output = ByteBuffer.allocateDirect(997 * 8).order(ByteOrder.LITTLE_ENDIAN)
+    if (h in -3L..0L) {
+        check(goodFrames == 0 && h != -2L) { "$name open=$h" }
+        return
+    }
+    try {
+        check(info.contentEquals(longArrayOf(44100, 2, 16, 44100, 1)))
+        var frames = 0
+        while (true) {
+            val count = WavPackNative.read(h, output, 997)
+            if (count <= 0) {
+                check(frames == goodFrames && count == (if (goodFrames == 44100) 0 else -1)) {
+                    "$name frames=$frames status=$count"
+                }
+                break
+            }
+            check(frames + count <= goodFrames) { "$name exposed an invalid block" }
+            repeat(count * 2) { i ->
+                check(output.getInt(i * 4) == reference.getShort(frames * 4 + i * 2).toInt() shl 16)
+            }
+            frames += count
+        }
+    } finally {
+        WavPackNative.close(h)
+    }
+}
+
+/** Only the subrange is allocated; this is not a test of a four-gigabyte recording. */
+internal fun checkSparseView(dir: File) {
+    val offset = (1L shl 32) + 17
+    val open = WavPackNative.javaClass.declaredMethods.single { it.name == "open" }.apply { isAccessible = true }
+    val sparse = File(dir, "large.tmp")
+    java.io.RandomAccessFile(sparse, "rw").use { out ->
+        out.seek(offset)
+        out.write(File(dir, "pair.wv").readBytes())
+    }
+    ParcelFileDescriptor.open(sparse, ParcelFileDescriptor.MODE_READ_ONLY).use { wv ->
+        ParcelFileDescriptor.open(File(dir, "pair.wvc"), ParcelFileDescriptor.MODE_READ_ONLY).use { wvc ->
+            val info = LongArray(5)
+            fun attach(size: Long) = open.invoke(WavPackNative, wv.fd, offset, size,
+                wvc.fd, 0L, wvc.statSize, info) as Long
+            check(attach(-1L) == -1L)
+            verifyHybrid(dir, "sparse", info, attach(wv.statSize - offset), 44100)
+        }
+    }
 }

@@ -16,7 +16,9 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
+import java.util.Random
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /** No real device, focus, Service or user library. Exercise the production worker, not a second pump. */
@@ -48,17 +50,25 @@ internal class DirectWorkerProbe(
     }
 
     private enum class Fault {
-        NONE, NO_PERMISSION, CLOCK_ERROR, LOST_AT_DRAIN, LOST_ON_WRITE, LOST_ON_CLOSE, CLOSE_ERROR, BAD_FLAC, WRONG_RATE, HOLD, FAST
+        NONE, NO_PERMISSION, CLOCK_ERROR, LOST_AT_DRAIN, LOST_ON_WRITE, LOST_ON_CLOSE, CLOSE_ERROR,
+        BAD_FLAC, WRONG_RATE, HOLD, FAST, CLOCKED
     }
 
     private val sessions = CopyOnWriteArrayList<Session>()
-    private var fault = Fault.NONE
-    private var mode = DsdOutputMode.AUTO
+    @Volatile private var fault = Fault.NONE
+    @Volatile private var mode = DsdOutputMode.AUTO
+    @Volatile private var stressAudit: DirectStressAudit? = null
+    @Volatile private var stressSession: Session? = null
     private val host = object : DirectHost {
         override fun find(context: Context, name: String) =
             DirectDevice("SIMULATED", "0_0", "Probe", { fault != Fault.NO_PERMISSION }) { request ->
-                check(request == mode && sessions.lastOrNull()?.closed?.count != 1L)
-                Session(fault).also(sessions::add)
+                val audit = stressAudit
+                check(request == mode && (if (audit == null) sessions.lastOrNull() else stressSession)?.closed?.count != 1L)
+                if (audit == null) Session(fault).also(sessions::add)
+                else {
+                    audit.sessionOpened()
+                    Session(fault, audit).also { stressSession = it }
+                }
             }
         override fun startService(context: Context) {
             // Simulate an immediate focus grant. No Android audio session is started.
@@ -66,7 +76,7 @@ internal class DirectWorkerProbe(
         }
     }
 
-    private class Session(val fault: Fault) : DirectSession {
+    private class Session(val fault: Fault, val audit: DirectStressAudit? = null) : DirectSession {
         val streams = CopyOnWriteArrayList<Sink>()
         val closed = CountDownLatch(1)
         @Volatile var hold = fault == Fault.HOLD
@@ -92,12 +102,20 @@ internal class DirectWorkerProbe(
         override fun openStream(format: StreamFormat): PcmOutput {
             check(state.value == DacState.READY)
             state.value = DacState.STREAMING
+            // Stress mode retains only the current stream, not every seek's history.
+            if (audit != null) {
+                check(streams.lastOrNull()?.closed != false)
+                streams.clear()
+                audit.streamOpened()
+            }
             return Sink(this, format).also { streams.add(it) }
         }
         override fun close() {
+            if (audit != null) check(closed.count != 0L) { "duplicate fake session close" }
             streams.lastOrNull()?.close()
             state.value = DacState.CLOSED
             closed.countDown()
+            audit?.sessionClosed()
             if (fault == Fault.CLOSE_ERROR) throw DacException(DacErrorCode.TRANSFER, "synthetic close")
         }
     }
@@ -109,26 +127,45 @@ internal class DirectWorkerProbe(
         @Volatile var drained = false
         private var draining = false
         private var attempts = 0
+        private var startNs = 0L
+        @Volatile var written = 0L
+            private set
         private val frame = format.bytesPerFrame
         override val bitPerfect = MutableStateFlow<BitPerfectState>(BitPerfectState.Unverifiable("simulation"))
         override val writableBytes get() = 65536
         override val latencyFrames get() = 0L
         override val playedFrames: Long get() = when {
             owner.state.value == DacState.LOST -> 0L
-            owner.fault == Fault.LOST_AT_DRAIN -> minOf(data.size() / frame, 374850).toLong()
-            else -> data.size().toLong() / frame * if (format.dsdBitRate == null) 1 else format.subslotBytes
+            owner.fault == Fault.LOST_AT_DRAIN -> minOf(written / frame, 374850L)
+            else -> written / frame * if (format.dsdBitRate == null) 1 else format.subslotBytes
         }
         override fun write(buffer: ByteBuffer): Int {
             check(!closed && !flushed && !draining)
-            if (owner.fault == Fault.LOST_ON_WRITE && data.size() > 0)
+            if (owner.fault == Fault.LOST_ON_WRITE && written > 0)
                 throw DacException(DacErrorCode.DEVICE_LOST, "synthetic loss")
-            if (owner.hold && owner.streams.size == 1 && data.size() > 0) return 0
+            if (owner.hold && (owner.audit != null || owner.streams.size == 1) && written > 0) return 0
+            owner.audit?.let { audit ->
+                val n = minOf(buffer.remaining(), 8192 * frame)
+                audit.write(format, buffer, n)
+                buffer.position(buffer.position() + n)
+                written += n
+                return n
+            }
             if (++attempts % 11 == 0) return 0
             // Model a consuming bus, including Native's ring (it can absorb short/zero writes).
             if (owner.fault != Fault.FAST && format.encoding == StreamEncoding.DSD_NATIVE && attempts % 6 == 0) Thread.sleep(1)
             val n = minOf(buffer.remaining(), 397 * frame)
             check(n % frame == 0)
+            // Extra control group, not a relaxation of the original accelerated one-session test.
+            // The SDK ring can otherwise accept the entire 186 ms DSD64 fixture in ~14 ms.
+            if (owner.fault == Fault.CLOCKED) {
+                if (startNs == 0L) startNs = System.nanoTime()
+                val deadline = startNs + (written + n) / frame * 1_000_000_000L / format.sampleRate
+                val remaining = deadline - System.nanoTime()
+                if (remaining > 0) TimeUnit.NANOSECONDS.sleep(remaining)
+            }
             data.write(ByteArray(n).also { buffer.get(it) })
+            written += n
             return n
         }
         override fun pause() {}
@@ -148,6 +185,7 @@ internal class DirectWorkerProbe(
             if (!closed) {
                 closed = true
                 if (owner.state.value == DacState.STREAMING) owner.state.value = DacState.READY
+                owner.audit?.streamClosed(drained, flushed)
             }
         }
     }
@@ -174,8 +212,7 @@ internal class DirectWorkerProbe(
         await("worker exit") {
             if (current.get(null) != null || sessions.isEmpty()) return@await false
             // The main-thread EOF callback may still be replacing the old worker.
-            instrumentation.waitForIdleSync()
-            current.get(null) == null && sessions.all { it.closed.count == 0L }
+            idleOnMain() && sessions.all { it.closed.count == 0L }
         }
         check(!state.active && !state.focusHeld && state.focusRequest == 0L) { state.message }
     }
@@ -196,7 +233,7 @@ internal class DirectWorkerProbe(
         await("session") { sessions.isNotEmpty() }
         act(sessions.first())
         finish()
-        if (fault == Fault.NONE || fault == Fault.HOLD) {
+        if (fault == Fault.NONE || fault == Fault.HOLD || fault == Fault.CLOCKED) {
             check(!state.isError) { state.message }
             check(sessions.flatMap { it.streams }.all {
                 it.closed && (it.drained xor it.flushed) && (fault == Fault.HOLD || it.drained)
@@ -378,6 +415,288 @@ internal class DirectWorkerProbe(
         report.appendLine("DIRECT PASS")
     }
 
+    // Wait for the actual production executor as well as its main-thread handoff.
+    private fun stressBarrier() {
+        val executor = field("requests").get(null) as ExecutorService
+        executor.submit {}.get(15, TimeUnit.SECONDS)
+        instrumentation.waitForIdleSync()
+        executor.submit {}.get(15, TimeUnit.SECONDS)
+    }
+
+    // An EOF handler clears current and opens the next worker in the same main-thread
+    // callback. Even an idle barrier followed by a background read can see a later
+    // track's transient null. Inspect both fields *inside* one main-thread turn.
+    private fun idleOnMain(): Boolean {
+        var idle = false
+        instrumentation.runOnMainSync { idle = current.get(null) == null && !state.active }
+        return idle
+    }
+
+    private fun stressIdle(sample: (() -> Unit)? = null) {
+        val end = SystemClock.elapsedRealtime() + 600_000
+        var nextSample = SystemClock.elapsedRealtime() + 5_000
+        while (true) {
+            if (current.get(null) == null && !state.active) {
+                stressBarrier()
+                if (idleOnMain()) return
+            }
+            val now = SystemClock.elapsedRealtime()
+            check(now < end) { "stress worker timeout: ${state.message}" }
+            if (now >= nextSample) {
+                sample?.invoke()
+                nextSample = now + 5_000
+            }
+            Thread.sleep(20)
+        }
+    }
+
+    private fun liveSession(): Session? {
+        val worker = current.get(null) ?: return null
+        val f = worker.javaClass.getDeclaredField("session").apply { isAccessible = true }
+        return f.get(worker) as? Session
+    }
+
+    private fun awaitLive(index: Int): Session {
+        await("live stress track $index") {
+            val s = liveSession()
+            state.trackId == Long.MIN_VALUE + index && state.active && !state.paused &&
+                state.focusHeld && s?.closed?.count == 1L &&
+                s.streams.lastOrNull()?.let { !it.closed && it.written > 0 } == true
+        }
+        return checkNotNull(liveSession())
+    }
+
+    private fun pcmExpected(name: String): DirectStressAudit.Expected {
+        val (rate, bits, slot) = when (name) {
+            "stress-a.wav", "stress-b.wav", "same.wav" -> Triple(44100, 16, 2)
+            "hi.flac" -> Triple(96000, 32, 4)
+            "wide.wav" -> Triple(48000, 32, 4)
+            "hi.m4a" -> Triple(192000, 32, 4)
+            else -> error("No PCM expectation for $name")
+        }
+        return DirectStressAudit.Expected(StreamEncoding.PCM, rate, bits, slot, reference(name))
+    }
+
+    private fun dsdExpected(name: String, mode: DsdOutputMode): DirectStressAudit.Expected {
+        val rate = 44100 * name.takeWhile(Char::isDigit).toInt()
+        val raw = reference(name)
+        val stride = if (mode == DsdOutputMode.NATIVE) 8 else 4
+        val padded = raw + ByteArray((stride - raw.size % stride) % stride) { 0x69 }
+        if (mode == DsdOutputMode.NATIVE)
+            return DirectStressAudit.Expected(StreamEncoding.DSD_NATIVE, rate / 32, 1, 4, padded)
+        val out = ByteArrayOutputStream()
+        for (i in padded.indices step 4) for (ch in 0..1) {
+            out.write(padded[i + 2 + ch].toInt())
+            out.write(padded[i + ch].toInt())
+            out.write(if (i % 8 == 0) 5 else 250)
+        }
+        return DirectStressAudit.Expected(StreamEncoding.DOP, rate / 16, 24, 3, out.toByteArray())
+    }
+
+    private fun stressPlay(names: List<String>, mode: DsdOutputMode,
+                           expected: List<DirectStressAudit.Expected>, sample: (() -> Unit)? = null) {
+        val audit = checkNotNull(stressAudit)
+        audit.expect(expected)
+        start(names, mode, Fault.FAST)
+        stressIdle(sample)
+        check(!state.isError && !state.active && !state.focusHeld &&
+            player.queue.value.selected?.id == Long.MIN_VALUE + names.lastIndex) {
+            "unexpected final track: ${state.trackId}, ${state.message}"
+        }
+        audit.verify()
+        audit.assertReleased()
+    }
+
+    private data class StressCounts(var continuous: Int = 0, var controls: Int = 0,
+                                    var losses: Int = 0, var stale: Int = 0)
+
+    private fun stressControls(round: Int, counts: StressCounts) {
+        val random = Random(0x434859L + round)
+        val names = List(3) { "ten.wav" }
+        start(names, DsdOutputMode.AUTO, Fault.HOLD)
+        awaitLive(0)
+        // Each batch first exercises a real running writer, a stale focus grant and
+        // a paused seek, then sends a burst of seeded rapid controls.
+        repeat(48) {
+            val session = checkNotNull(liveSession())
+            val oldStream = checkNotNull(session.streams.lastOrNull())
+            player.pause()
+            check(state.paused && !state.focusHeld)
+            player.pauseOrResume()
+            val expired = state.focusRequest
+            check(expired != 0L)
+            player.pause()
+            player.grant(expired)
+            check(state.paused && !state.focusHeld && state.focusRequest == 0L)
+            counts.stale++
+            val target = 500L + random.nextInt(8000)
+            player.seekTo(target)
+            await("paused stress seek") { oldStream.closed }
+            check(oldStream.flushed && !oldStream.drained && state.paused && state.positionMs == target)
+            player.pauseOrResume()
+            val fresh = state.focusRequest
+            check(fresh != 0L && fresh != expired)
+            player.grant(fresh)
+            val index = (state.trackId - Long.MIN_VALUE).toInt()
+            awaitLive(index)
+            repeat(64) {
+                when (random.nextInt(7)) {
+                    0 -> player.pause()
+                    1 -> {
+                        if (state.paused) {
+                            player.pauseOrResume()
+                            val token = state.focusRequest
+                            if (token != 0L) player.grant(token)
+                        } else player.pause()
+                    }
+                    2 -> player.seekTo(1L + random.nextInt(9500))
+                    3 -> player.step(context, true)
+                    4 -> player.step(context, false)
+                    5 -> player.select(context, random.nextInt(3))
+                    else -> {
+                        val stale = state.focusRequest
+                        player.pause()
+                        player.grant(stale)
+                    }
+                }
+                counts.controls++
+            }
+            // Make the final request explicit; do not mistake a queued skip for
+            // an exercised decoder. The next batch waits for this exact writer.
+            val last = random.nextInt(3)
+            player.select(context, last)
+            awaitLive(last)
+        }
+        player.stop()
+        stressBarrier()
+        check(!state.active && !state.focusHeld && current.get(null) == null)
+        checkNotNull(stressAudit).assertReleased()
+    }
+
+    private fun stressLosses(counts: StressCounts) {
+        repeat(2) { iteration ->
+            start(listOf("ten.wav"), DsdOutputMode.AUTO, Fault.HOLD)
+            val session = awaitLive(0)
+            player.pause()
+            var stale = 0L
+            if (iteration == 1) {
+                player.pauseOrResume()
+                stale = state.focusRequest
+                check(stale != 0L)
+                player.pause()
+            }
+            session.state.value = DacState.LOST
+            if (stale != 0L) {
+                player.grant(stale)
+                counts.stale++
+            }
+            stressIdle()
+            check(state.isError && state.reselect && !state.active && !state.focusHeld &&
+                state.focusRequest == 0L && player.selectedDeviceName().isBlank()) {
+                "lost device did not release focus: ${state.message}"
+            }
+            checkNotNull(stressAudit).assertReleased()
+            counts.losses++
+        }
+    }
+
+    private fun stressFormats() {
+        val pcm = listOf("same.wav", "hi.flac", "wide.wav", "hi.m4a", "same.wav")
+        stressPlay(pcm, DsdOutputMode.AUTO, pcm.map(::pcmExpected))
+        for (mode in listOf(DsdOutputMode.NATIVE, DsdOutputMode.DOP)) {
+            for (rate in listOf(64, 128, 256, 512)) {
+                val name = "${rate}a.dsf"
+                stressPlay(listOf(name), mode, listOf(dsdExpected(name, mode)))
+            }
+            val mixed = listOf("64a.dsf", "128b.dff", "64c.dsf")
+            stressPlay(mixed, mode, mixed.map { dsdExpected(it, mode) })
+        }
+    }
+
+    fun runStress(rounds: Int) {
+        require(rounds in 1..20)
+        check(dir.isDirectory && current.get(null) == null && player.queue.value.items.isEmpty())
+        check((0 until 1024).none { locations.containsKey(Long.MIN_VALUE + it) })
+        val audit = DirectStressAudit()
+        val counts = StressCounts()
+        fun sample(round: Int, stage: String): DirectStressMemory {
+            val memory = DirectStressMemory.read(dir)
+            report.appendLine("""STRESS_SAMPLE {"round":$round,"stage":"$stage",${memory.json()}}""")
+            return memory
+        }
+        fun stage(round: Int, name: String, block: () -> Unit) {
+            val start = SystemClock.elapsedRealtime()
+            block()
+            val elapsed = SystemClock.elapsedRealtime() - start
+            report.appendLine("""STRESS_STAGE {"round":$round,"stage":"$name","elapsed_ms":$elapsed}""")
+        }
+        field("host").set(null, host)
+        stressAudit = audit
+        var primary: Throwable? = null
+        try {
+            PlaybackCheckpoints.init(context)
+            player.setEnabled(context, true)
+            val a = pcmExpected("stress-a.wav")
+            val b = pcmExpected("stress-b.wav")
+            stage(0, "warm") {
+                stressPlay(List(8) { if (it % 2 == 0) "stress-a.wav" else "stress-b.wav" },
+                    DsdOutputMode.AUTO, List(8) { if (it % 2 == 0) a else b })
+            }
+            val warm = sample(0, "warm")
+            for (round in 1..rounds) {
+                sample(round, "continuous-start")
+                val names = List(1024) { if (it % 2 == 0) "stress-a.wav" else "stress-b.wav" }
+                stage(round, "continuous") {
+                    stressPlay(names, DsdOutputMode.AUTO, List(1024) { if (it % 2 == 0) a else b }) {
+                        sample(round, "continuous-running")
+                    }
+                }
+                counts.continuous += names.size
+                sample(round, "continuous-done")
+                stage(round, "controls") { stressControls(round, counts) }
+                sample(round, "controls-done")
+                stage(round, "loss") { stressLosses(counts) }
+                sample(round, "loss-done")
+                stage(round, "formats") { stressFormats() }
+                sample(round, "formats-done")
+            }
+            player.stop()
+            stressBarrier()
+            // Let bounded decoder/prefetch pools retire their idle threads.
+            stage(rounds, "settle") { Thread.sleep(16_000) }
+            stressBarrier()
+            val end = sample(rounds, "settled")
+            audit.assertReleased()
+            check(end.fixtureFd == 0 && end.fd <= warm.fd + 8 && end.threads <= warm.threads + 8) {
+                "resources not returned: warm=$warm end=$end"
+            }
+            report.appendLine("""STRESS_STATS {"source":"${BuildConfig.SOURCE_SHA}","rounds":$rounds,"continuous_tracks":${counts.continuous},"controls":${counts.controls},"losses":${counts.losses},"focus_stale":${counts.stale},${audit.counters()}}""")
+        } catch (t: Throwable) {
+            primary = t
+            throw t
+        } finally {
+            val cleanup = runCatching {
+                // Disable first, even if an interrupted worker cannot be joined.
+                player.setEnabled(context, false)
+                stressBarrier()
+                audit.assertReleased()
+            }.exceptionOrNull()
+            try {
+                stressAudit = null
+                stressSession = null
+                field("host").set(null, AndroidDirectHost)
+                for (i in 0 until 1024) locations.remove(Long.MIN_VALUE + i)
+                context.deleteSharedPreferences(dir.name)
+            } finally {
+                if (cleanup != null) {
+                    val original = primary
+                    if (original != null) original.addSuppressed(cleanup) else throw cleanup
+                }
+            }
+        }
+        report.appendLine("STRESS PASS")
+    }
+
     private fun checkDsd() {
         for (mode in listOf(DsdOutputMode.NATIVE, DsdOutputMode.DOP)) {
             fun expected(raw: ByteArray): ByteArray {
@@ -415,15 +734,17 @@ internal class DirectWorkerProbe(
                 check(offset == names.size)
                 report.appendLine("  accelerated sessions=${sessions.size} reopens=${sessions.size - 1}")
             }
-            test("$mode DSD64-128-64") {
+            fun crossRate(fault: Fault) {
                 val names = listOf("64a.dsf", "128b.dff", "64c.dsf")
-                val streams = play(names, mode).streams
+                val streams = play(names, mode, fault).streams
                 val divider = if (mode == DsdOutputMode.NATIVE) 32 else 16
                 check(streams.map { it.format.sampleRate } == listOf(64, 128, 64).map { 44100 * it / divider })
                 streams.zip(names).forEach { (s, n) ->
                     check(s.data.toByteArray().contentEquals(expected(reference(n)))) { n }
                 }
             }
+            test("$mode DSD64-128-64") { crossRate(Fault.NONE) }
+            if (mode == DsdOutputMode.NATIVE) test("Native clocked DSD64-128-64") { crossRate(Fault.CLOCKED) }
         }
     }
 }
