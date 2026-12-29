@@ -8,6 +8,14 @@ import android.view.accessibility.AccessibilityNodeInfo as Node
 import dev.localaudio.player.audio.UsbDirectStore
 import dev.localaudio.player.data.LibraryRepository
 import dev.localaudio.player.data.TrackEntity
+import dev.localaudio.player.data.TrackEnrichment
+import dev.localaudio.player.data.looksLikeDsd
+import dev.localaudio.player.data.resolved
+import dev.localaudio.player.data.playbackstate.PlaybackMemo
+import dev.localaudio.player.data.playbackstate.PlaybackQueueItem
+import dev.localaudio.player.data.playbackstate.PlaybackRestorePlanner
+import dev.localaudio.player.ui.LibraryIcu
+import dev.localaudio.player.ui.SystemQueueLookup
 import dev.localaudio.player.ui.LibraryLookup
 import dev.localaudio.player.ui.TrackSearch
 import java.io.File
@@ -25,15 +33,42 @@ import kotlinx.coroutines.runBlocking
 internal class LibrarySearchProbe(private val runner: Instrumentation, private val report: StringBuilder) {
     fun run() {
         runBlocking { compare() }
+        queueLookup()
         latestResult()
     }
 
+    private fun queueLookup() {
+        val song = TrackEntity(51L, "Original", "Artist", "Album", 60000, "audio/flac", 2048L, "file.flac")
+        val library = listOf(song, song.copy(id = 52L, displayName = "dsd.DSF"),
+            song.copy(id = 53L, mimeType = "audio/x-dsd-iso"), song.copy(id = 54L, codec = "DSD128"),
+            song.copy(id = 55L, durationMs = -1), song.copy(id = 56L))
+        val correction = mapOf(51L to TrackEnrichment(51L, title = "Corrected"))
+        val indexed = library.associateBy { it.id }
+        val lazy = SystemQueueLookup(indexed, correction)
+        val original = library.filterNot { it.looksLikeDsd() }.associate { t ->
+            val info = t.resolved(correction[t.id])
+            t.id to PlaybackQueueItem(t.id, LibraryRepository.trackUri(t.id).toString(),
+                info.title, info.artist, info.album, t.durationMs.coerceAtLeast(0))
+        }
+        for (id in 51L..57L) check(lazy[id] == original[id])
+        check(lazy[51L]?.title == "Corrected" && SystemQueueLookup(indexed, emptyMap())[51L]?.title == "Original")
+        val queue = listOf(51L, 51L, 52L, 53L, 54L, 57L, 55L).map { PlaybackQueueItem(it) }
+        for (i in queue.indices) {
+            val memo = PlaybackMemo(queue = queue, index = i, positionMs = 9000, wasPlaying = true)
+            val subset = lazy.forRestore(memo)
+            check(subset.keys == setOf(51L, 55L))
+            check(PlaybackRestorePlanner.plan(memo, subset) == PlaybackRestorePlanner.plan(memo, original))
+        }
+        report.appendLine("PASS queue-lookup corrections, DSD exclusion, missing, duplicate and resume")
+    }
+
     /** Extra stress pass. The original audio worker and all byte/close checks stay intact. */
-    fun withSearchLoad(stress: () -> Unit) = runBlocking {
+    fun withSearchLoad(rows: Int, stress: () -> Unit) = runBlocking {
+        require(rows == 10000 || rows == 30000 || rows == 50000)
         val context = runner.targetContext
-        check(File(context.filesDir, "cy-synthetic-10k-v1").isFile)
+        check(File(context.filesDir, "cy-synthetic-${rows / 1000}k-v1").isFile)
         val tracks = LibraryRepository(context).tracks.first()
-        check(tracks.size == 10000 && tracks.withIndex().all { (i, t) ->
+        check(tracks.size == rows && tracks.withIndex().all { (i, t) ->
             t.id == 1_000_000L + i && t.location.isEmpty() && t.displayName == "QA" + i.toString().padStart(5, '0') + ".flac"
         })
         var overlap = 0
@@ -58,13 +93,16 @@ internal class LibrarySearchProbe(private val runner: Instrumentation, private v
             background.cancelAndJoin()
         }
         check(overlap > 0)
-        report.appendLine("SEARCH_LOAD rows=10000 queries=$total active=$overlap")
+        report.appendLine("SEARCH_LOAD rows=$rows queries=$total active=$overlap")
         Unit
     }
 
     private suspend fun compare() {
         val lookup = LibraryLookup()
         val icu = Transliterator.getInstance("Han-Latin; Latin-ASCII")
+        check(LibraryIcu.nativeAvailable)
+        val expanded = "音乐".repeat(2100)
+        check(LibraryIcu.convert(expanded) == icu.transliterate(expanded))
         val names = listOf("星河 Track", "夜曲", "東京 版", "重庆 Live", "音乐 2026", "风雨 A  B",
             "ＡＢＣ０１", "Καλημέρα Σς", "R&B", "Été", "A\u0301ccent", "😀🎧", "İzmir",
             "Iıİi", "ß", "未分类", "<unknown>", "서울", "قمر", "\u0000", "𐐀", "1".repeat(520))
@@ -74,14 +112,19 @@ internal class LibrarySearchProbe(private val runner: Instrumentation, private v
                 albumArtist = if (i % 3 == 0) "合辑艺人" else "", folder = "收藏/九月 ${i % 10}")
         }
         // Use the original full-string ICU path, including its 512-char reading limit.
-        for (s in names + tracks.map { it.title } + listOf("长安 1.0", "周杰伦 (Live)", "中国 a-b", "漢字  2020!")) {
+        for (s in names + tracks.map { it.title } + listOf("长安 1.0", "周杰伦 (Live)", "中国 a-b", "漢字  2020!",
+                "重庆 1", "ABＣ 1", "Long Ⅳ", "ß 42", "中文 \u0301", "!! 1", "", "  ", "未知专辑")) {
             val source = Normalizer.normalize(s.take(512), Normalizer.Form.NFKC)
             val text = if (source.all { it.code < 128 }) source else icu.transliterate(source)
+            if (source.any { it.code >= 128 }) check(LibraryIcu.convert(source) == text)
             val upper = text.uppercase(Locale.ROOT)
             val spelling = upper.filter { it.isLetterOrDigit() }
             val initials = upper.filterIndexed { i, c -> c.isLetterOrDigit() && (i == 0 || !upper[i - 1].isLetterOrDigit()) }
             val key = lookup.reading(s)
             check(key.spelling == spelling && key.initials == initials) { "Changed transliteration of synthetic $s" }
+            val letter = spelling.firstOrNull()?.takeIf { it in 'A'..'Z' }?.toString() ?: "#"
+            val unknown = s in setOf("", "<unknown>", "未知歌手", "未知艺术家", "未知专辑", "未分类", "未知曲目", "—")
+            check(lookup.section(s) == if (unknown) "#" else letter) { "Changed letter for synthetic $s" }
         }
         val queries = (names + listOf("星", "xh", "xinghe", "xh 22", "九月 3", "shoucang", "jy", "jiuyue",
             "合辑艺人", "hjyr", "archive-29", "audio/flac", "R&B", "1", "520", "12", "012", "a",
@@ -106,7 +149,26 @@ internal class LibrarySearchProbe(private val runner: Instrumentation, private v
         val updated = TrackSearch(revised, lookup).also { it.prepare() }
         check(updated.filter(listOf("marker")) == listOf(revised[0]))
         check(search.filter(listOf("marker")).isEmpty())
+        // Adjacent rows share a bit above 32k. They must never share a match.
+        val filler = TrackEntity(1L, "f", "", "", 0L, "", 0L, "")
+        val a = filler.copy(id = 2L, title = "odd marker")
+        val b = filler.copy(id = 3L, title = "even token")
+        val tail = filler.copy(id = 4L, title = "last marker")
+        for (size in listOf(32768, 32769, 50000, 65536, 65537)) {
+            val large = List(size) { when (it) {
+                2 -> a
+                3 -> b
+                size - 1 -> tail
+                else -> filler
+            } }
+            val index = TrackSearch(large, LibraryLookup())
+            index.prepare()
+            check(index.filter(listOf("marker")) == listOf(a, tail))
+            check(index.filter(listOf("marker", "token")).isEmpty())
+            check(index.filter(listOf("token")) == listOf(b))
+        }
         report.appendLine("PASS search-equivalence rows=${tracks.size} queries=${queries.size}")
+        report.appendLine("PASS scale-index 32768 32769 50000 65536 65537 ICU parity")
     }
 
     private fun latestResult() {

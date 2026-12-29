@@ -30,6 +30,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.localaudio.player.data.*
@@ -38,11 +47,19 @@ import dev.localaudio.player.ui.theme.*
 
 private fun TrackEntity.artists() = MatchRules.artists(artist).ifEmpty { listOf("未知艺术家") }
 
+/** One accessible node per action; label the touch target, not its decorative child. */
+@Composable
+private fun LibraryAction(icon: ImageVector, label: String, enabled: Boolean = true, click: () -> Unit) {
+    IconButton(click, modifier = Modifier.semantics { contentDescription = label }, enabled = enabled) {
+        Icon(icon, null)
+    }
+}
+
 @Composable
 internal fun LibraryScreen(
     initialPage: String, lookup: LibraryLookup,
-    tracks: List<TrackEntity>, albumIndex: AlbumIndex, enrichments: Map<Long, TrackEnrichment>,
-    currentMediaId: String?, isPlaying: Boolean, query: String, onQueryChange: (String) -> Unit,
+    tracks: List<TrackEntity>, albumIndex: Lazy<AlbumIndex>, enrichments: Map<Long, TrackEnrichment>,
+    currentMediaId: String?, isPlaying: Boolean, queryState: MutableState<String>,
     onNext: (TrackEntity) -> Unit, onOnline: () -> Unit,
     onAppend: (List<TrackEntity>) -> Unit,
     onScan: () -> Unit, onMatch: (TrackEntity) -> Unit, transport: Transport,
@@ -52,6 +69,7 @@ internal fun LibraryScreen(
     onOpenAlbum: ((AlbumKey) -> Unit)? = null,
     onOpenArtist: ((String) -> Unit)? = null
 ) {
+    val (query, onQueryChange) = queryState
     val prefs = rememberPrefs(PlaylistStore.PREFS)
     val lists = playlistSnapshot()
     var picking by rememberSaveable { mutableStateOf<String?>(null) }
@@ -182,7 +200,7 @@ internal fun LibraryScreen(
     // The parent already resolves corrections and builds the same album index for detail pages.
     val data = tracks
     LaunchedEffect(albumIndex, tab, group) {
-        if (tab == LibraryTab.ALBUMS && group.isNotEmpty() && !albumIndex.contains(group)) group = ""
+        if (tab == LibraryTab.ALBUMS && group.isNotEmpty() && !albumIndex.value.contains(group)) group = ""
     }
     var deleting by remember(group) { mutableStateOf(false) }
     if (deleting) AlertDialog(onDismissRequest={deleting=false},title={Text("删除歌单？")},text={
@@ -241,7 +259,7 @@ internal fun LibraryScreen(
     val albumView = tab == LibraryTab.ALBUMS && !root
     val albumKey = remember(group) { AlbumKey.decode(group) }
     val members = remember(albumIndex,albumView,albumKey) {
-        if (albumView && albumKey != null) data.filter { albumIndex.keyOf(it.id) == albumKey } else emptyList()
+        if (albumView && albumKey != null) albumIndex.value.members(albumKey) else emptyList()
     }
     val albumTitle = remember(albumKey,members) {
         albumKey?.let { AlbumGrouping.albumTitle(it,members) } ?: AlbumGrouping.UNKNOWN_ALBUM
@@ -250,12 +268,13 @@ internal fun LibraryScreen(
     val albumPending = albumView && verified?.ready != true
     val historyIds = if (latest) added else recent
     val trackSearch = remember(data, lookup) { TrackSearch(data, lookup) }
+    val pages = remember(trackSearch, albumIndex) { RootPages() }
     val prepareTrackSearch = search && !(tab == LibraryTab.ALBUMS && group.isEmpty())
     LaunchedEffect(trackSearch, prepareTrackSearch) {
         if (prepareTrackSearch) withContext(Dispatchers.Default) { trackSearch.prepare() }
     }
     val snapshot = remember(trackSearch,tab,group,sort,lists,historyIds,verified?.order,albumIndex,flat,recursive) {
-        BrowseSnapshot(data,tab,group,sort,lists,historyIds,verified?.order,albumIndex,flat,recursive,lookup,trackSearch)
+        BrowseSnapshot(data,tab,group,sort,lists,historyIds,verified?.order,albumIndex,flat,recursive,lookup,trackSearch,pages)
     }
     DisposableEffect(snapshot) { onDispose { snapshot.cancel() } }
     SideEffect { snapshot.request(scope, query) }
@@ -330,9 +349,8 @@ internal fun LibraryScreen(
             if (verified != null) verified.action() else if (tab in setOf(LibraryTab.SONGS, LibraryTab.FOLDERS, LibraryTab.ARTISTS, LibraryTab.ALBUMS)) {
                 var sorting by remember(orderKey) { mutableStateOf(false) }
                 Box {
-                    IconButton({sorting=true}) {
-                        Icon(Icons.Rounded.Sort,"排序 · " + sort.field.label + if(sort.descending)" · 降序" else " · 升序")
-                    }
+                    LibraryAction(Icons.Rounded.Sort,
+                        "排序 · " + sort.field.label + if(sort.descending)" · 降序" else " · 升序") { sorting=true }
                     DropdownMenu(sorting,{sorting=false},containerColor=Surface1) {
                         if (!root) SortField.entries.filter { it != SortField.GROUP }.forEach { field ->
                             DropdownMenuItem({Text(field.label,color=if(sort.field==field) Amber else TextPrimary)},
@@ -346,14 +364,12 @@ internal fun LibraryScreen(
                     }
                 }
             }
-            IconButton({ if (search) closeSearch() else openSearch() }) {
-                Icon(if (search) Icons.Rounded.Close else Icons.Rounded.Search,
-                    if (search) "退出搜索" else "搜索", tint = TextPrimary)
-            }
-            IconButton({styleOpen=true}) { Icon(Icons.Rounded.GridView,"曲库显示") }
+            LibraryAction(if (search) Icons.Rounded.Close else Icons.Rounded.Search,
+                if (search) "退出搜索" else "搜索") { if (search) closeSearch() else openSearch() }
+            LibraryAction(Icons.Rounded.GridView,"曲库显示") { styleOpen=true }
             var extra by remember { mutableStateOf(false) }
             Box {
-                IconButton({extra=true}) { Icon(Icons.Rounded.MoreVert,"曲库菜单") }
+                LibraryAction(Icons.Rounded.MoreVert,"曲库菜单") { extra=true }
                 DropdownMenu(extra,{extra=false},containerColor=Surface1) {
                     DropdownMenuItem({Text("导入音乐")},{extra=false;onScan()})
                     DropdownMenuItem({Text("音乐资料管理")},{extra=false;onOnline()})
@@ -369,11 +385,11 @@ internal fun LibraryScreen(
                 onQueryChange(text)
             },
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp).focusRequester(searchFocus),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    autoCorrectEnabled = false, imeAction = androidx.compose.ui.text.input.ImeAction.Search),
                 placeholder = { Text(if (tab == LibraryTab.ALBUMS) "专辑、歌手、年份、拼音或首字母" else "歌曲、歌手、文件夹或拼音") },
                 trailingIcon = {
-                    if (query.isNotEmpty()) IconButton({ onQueryChange("") }) {
-                        Icon(Icons.Rounded.Clear, "清空搜索")
-                    }
+                    if (query.isNotEmpty()) LibraryAction(Icons.Rounded.Clear,"清空搜索") { onQueryChange("") }
                 }, singleLine = true)
             LaunchedEffect(focusSearch) {
                 if (focusSearch) {
@@ -403,6 +419,13 @@ internal fun LibraryScreen(
                             onLongClick = { tabEditor = true },
                             onLongClickLabel = "自定义分类栏"
                         )
+                        // Keep the click/long-click actions above and expose the
+                        // label and selected state together, not the underline.
+                        .clearAndSetSemantics {
+                            role = Role.Tab
+                            this.selected = active
+                            text = AnnotatedString(item.label)
+                        }
                         .padding(vertical = 6.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -488,20 +511,20 @@ internal fun LibraryScreen(
                     Icon(Icons.Rounded.PlayArrow,null)
                     Text(if(choosing) "播放 ${batch.size}" else "全部播放 · ${songs.size}")
                 }
-                IconButton({
+                LibraryAction(Icons.Rounded.Shuffle,"随机播放", batch.isNotEmpty() && !albumPending) {
                     val pool = if (dev.localaudio.player.audio.UsbDirectPlayer.isEnabled()) batch
                         else batch.filterNot { it.looksLikeDsd() }
                     if (pool.isEmpty()) onPlay(batch,0) else {
                         transport.change(PlayMode.SHUFFLE)
                         onPlay(pool,pool.indices.random())
                     }
-                },enabled=batch.isNotEmpty() && !albumPending) {Icon(Icons.Rounded.Shuffle,"随机播放")}
+                }
                 Spacer(Modifier.weight(1f))
                 if (choosing) TextButton({choosing=false;selected=emptySet()}) { Text("完成") }
-                else IconButton({target=batch.map { it.id }}) { Icon(Icons.Rounded.PlaylistAdd,"加入歌单") }
+                else LibraryAction(Icons.Rounded.PlaylistAdd,"加入歌单") { target=batch.map { it.id } }
                 var menu by remember { mutableStateOf(false) }
                 Box {
-                    IconButton({menu=true}) {Icon(Icons.Rounded.MoreVert,"列表操作")}
+                    LibraryAction(Icons.Rounded.MoreVert,"列表操作") { menu=true }
                     DropdownMenu(menu,{menu=false},containerColor=Surface1) {
                         if (tab==LibraryTab.PLAYLISTS && group.isNotBlank() && query.isBlank() && !choosing) {
                             DropdownMenuItem({Text("排列歌单")},{menu=false;sortingList=true},enabled=songs.size>1)
@@ -633,7 +656,8 @@ internal fun LibraryScreen(
                     previousQuery = query
                 }
                 Column(Modifier.fillMaxSize().verticalScroll(offset).padding(horizontal = 12.dp, vertical = 4.dp)) {
-                    for (i in songs.indices) key(songs[i].id) { songCell(i) }
+                    // Recycle layout nodes, but reset remembered state on identity change.
+                    for (i in songs.indices) ReusableContent(songs[i].id) { songCell(i) }
                 }
                 return@SaveableStateProvider
             }
@@ -776,15 +800,25 @@ internal fun rememberPrefs(name:String) = LocalContext.current.getSharedPreferen
 private class BrowseResult(val query: String, val groups: List<Pair<String,List<TrackEntity>>>,
     val songs: List<TrackEntity>, val groupLetters: Map<String, String>, val songStops: List<LetterStop>)
 
+// Retain only the last unfiltered order of the two data-only tabs, never history,
+// playlists, folders, corrections from an earlier library or previous queries.
+private class RootPages {
+    private val pages = mutableMapOf<LibraryTab, Pair<BrowseOrder, BrowseResult>>()
+    fun get(tab: LibraryTab, order: BrowseOrder) = pages[tab]?.takeIf { it.first == order }?.second
+    fun put(tab: LibraryTab, order: BrowseOrder, page: BrowseResult) {
+        if (tab == LibraryTab.SONGS || tab == LibraryTab.ALBUMS) pages[tab] = order to page
+    }
+}
+
 private class BrowseSnapshot(val data: List<TrackEntity>, val tab:LibraryTab, val group:String,
     val sort:BrowseOrder, val lists:Map<String,List<Long>>, val recent:String, val albumOrder:AlbumOrder?,
-    val albumIndex: AlbumIndex, val flat:Boolean, val recursive:Boolean, val lookup: LibraryLookup,
-    val trackSearch: TrackSearch) {
-    var result by mutableStateOf<BrowseResult?>(null)
+    val albumIndex: Lazy<AlbumIndex>, val flat:Boolean, val recursive:Boolean, val lookup: LibraryLookup,
+    val trackSearch: TrackSearch, val pages: RootPages) {
+    private var unfiltered = if (group.isEmpty()) pages.get(tab, sort) else null
+    var result by mutableStateOf(unfiltered)
         private set
     private var requested: String? = null
     private var pending: Job? = null
-    private var unfiltered: BrowseResult? = null
 
     fun cancel() { pending?.cancel() }
 
@@ -797,11 +831,14 @@ private class BrowseSnapshot(val data: List<TrackEntity>, val tab:LibraryTab, va
             result = unfiltered
             return
         }
-        pending = scope.launch {
+        pending = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
             val next = withContext(Dispatchers.Default) { build(query) }
             ensureActive()
             if (requested == query) {
-                if (query.isEmpty()) unfiltered = next
+                if (query.isEmpty()) {
+                    unfiltered = next
+                    if (group.isEmpty()) pages.put(tab, sort, next)
+                }
                 result = next
             }
         }
@@ -843,12 +880,13 @@ private class BrowseSnapshot(val data: List<TrackEntity>, val tab:LibraryTab, va
                 }
                 LibraryTab.ARTISTS -> if (group.isEmpty()) t.artists().forEach { put(it,t) } else if (group in t.artists()) songs.add(t)
                 LibraryTab.ALBUMS -> {
-                    val key = albumIndex.keyOf(t.id) ?: AlbumKey.UNKNOWN
+                    val key = albumIndex.value.keyOf(t.id) ?: AlbumKey.UNKNOWN
                     if (group.isEmpty()) put(key.encode(),t) else if (group == key.encode()) songs.add(t)
                 }
             }
         }
         val ordering = LibraryOrdering(sort)
+        val songIndex = linkedMapOf<String, Int>()
         when {
             tab == LibraryTab.ALBUMS -> if (albumOrder != null) {
                 // Relative order inside the verified id sequence; works for search-filtered subsets too.
@@ -862,14 +900,29 @@ private class BrowseSnapshot(val data: List<TrackEntity>, val tab:LibraryTab, va
             }
             // 未核验专辑：保持曲库流的顺序（持久化的首次入库顺序 addedOrder），
             // 绝不按标题、拼音、文件名或本地碟/曲号推测重排。
-            tab == LibraryTab.SONGS || tab == LibraryTab.FOLDERS || tab == LibraryTab.ARTISTS ->
-                songs.sortWith { left, right ->
+            tab == LibraryTab.SONGS || tab == LibraryTab.FOLDERS || tab == LibraryTab.ARTISTS -> {
+                val comparator = Comparator<TrackEntity> { left, right ->
                     context.ensureActive()
-                    val x = lookup.field(left, sort.field)
-                    val y = lookup.field(right, sort.field)
-                    val section = if (x == null || y == null) 0 else lookup.compareSections(x, y, sort.descending)
-                    if (section != 0) section else ordering.songs.compare(left, right)
+                    ordering.songs.compare(left, right)
                 }
+                if (songs.isNotEmpty() && lookup.field(songs.first(), sort.field) != null) {
+                    // Classify once, not twice per comparison and again for the rail.
+                    // Sorting each bucket preserves the old primary key and id tie-break.
+                    val buckets = mutableMapOf<String, MutableList<TrackEntity>>()
+                    for (t in songs) {
+                        context.ensureActive()
+                        val section = lookup.section(checkNotNull(lookup.field(t, sort.field)))
+                        buckets.getOrPut(section) { mutableListOf() }.add(t)
+                    }
+                    songs.clear()
+                    for (letter in buckets.keys.sortedWith { l, r -> lookup.compareLetters(l, r, sort.descending) }) {
+                        val rows = buckets.getValue(letter)
+                        rows.sortWith(comparator)
+                        if (groups.isEmpty()) songIndex[letter] = songs.size
+                        songs.addAll(rows)
+                    }
+                } else songs.sortWith(comparator)
+            }
         }
         fun label(name: String) = when(tab) {
             LibraryTab.FOLDERS -> name.substringAfterLast('/')
@@ -907,13 +960,6 @@ private class BrowseSnapshot(val data: List<TrackEntity>, val tab:LibraryTab, va
         }
         val letters = if (indexed) ordered.associate { it.first to lookup.section(names.getValue(it.first)) }
             else emptyMap()
-        val songIndex = linkedMapOf<String, Int>()
-        if (ordered.isEmpty() && tab in setOf(LibraryTab.SONGS, LibraryTab.ARTISTS, LibraryTab.FOLDERS)) {
-            songs.forEachIndexed { i, track ->
-                context.ensureActive()
-                lookup.field(track, sort.field)?.let { songIndex.putIfAbsent(lookup.section(it), i) }
-            }
-        }
         return BrowseResult(query, ordered, songs, letters, songIndex.map { LetterStop(it.key, it.value) })
     }
 }

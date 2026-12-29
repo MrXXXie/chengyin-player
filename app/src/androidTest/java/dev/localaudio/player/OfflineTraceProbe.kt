@@ -33,7 +33,8 @@ class OfflineTraceProbe : Instrumentation() {
                 report.appendLine("source=${BuildConfig.SOURCE_SHA} emulator only")
                 when (test) {
                     "grant", "saf", "release", "released" -> SafProbe(this, dir, report).run(test)
-                    "seed", "library" -> LibraryBenchmark(this, report).run(test)
+                    "seed", "library" -> LibraryBenchmark(this, report,
+                        options.getString("rows", "10000").toInt()).run(test)
                     "search" -> LibrarySearchProbe(this, report).run()
                     else -> error("Unknown suite")
                 }
@@ -52,7 +53,14 @@ class OfflineTraceProbe : Instrumentation() {
                 try {
                     if (options.getString("searchLoad") == "yes") {
                         check(stress != null)
-                        LibrarySearchProbe(this, report).withSearchLoad { worker.runStress(stress.toInt()) }
+                        val rows = options.getString("rows", "10000").toInt()
+                        LibrarySearchProbe(this, report).withSearchLoad(rows) {
+                            if (options.getString("jointUi") == "yes") {
+                                JointLibraryProbe(this, rows, report).run { stopUi ->
+                                    worker.runStress(stress.toInt(), stopUi)
+                                }
+                            } else worker.runStress(stress.toInt())
+                        }
                     } else if (stress == null) worker.run() else worker.runStress(stress.toInt())
                 } finally {
                     if (capture) {

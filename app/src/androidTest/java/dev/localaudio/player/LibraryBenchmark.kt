@@ -28,9 +28,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Disposable emulator only. Never overwrite, migrate by hand, or clear an existing library. */
-internal class LibraryBenchmark(private val runner: Instrumentation, private val report: StringBuilder) {
+internal class LibraryBenchmark(private val runner: Instrumentation, private val report: StringBuilder,
+                                private val rows: Int) {
+    init { require(rows == 10000 || rows == 30000 || rows == 50000) }
     private val ctx = runner.targetContext
-    private val marker = File(ctx.filesDir, "cy-synthetic-10k-v1")
+    private val marker = File(ctx.filesDir, "cy-synthetic-${rows / 1000}k-v1")
+    private val albums = rows / 20
     private fun key(i: Int) = "QA" + i.toString().padStart(5, '0')
     private fun name(i: Int) = (if (i % 2 == 0) "星河 " else "Delta ") + key(i)
     private fun track(i: Int): TrackEntity {
@@ -44,9 +47,9 @@ internal class LibraryBenchmark(private val runner: Instrumentation, private val
 
     private fun seed() = runBlocking {
         val dao = AppDatabase.get(ctx).trackDao()
-        val tracks = List(10000, ::track)
+        val tracks = List(rows, ::track)
         val covers = File(ctx.filesDir, "cy-qa-covers")
-        val art = List(500) { i -> TrackEnrichment(tracks[i * 20].id,
+        val art = List(albums) { i -> TrackEnrichment(tracks[i * 20].id,
             coverFile = File(covers, "$i.png").path, source = "benchmark") }
         if (!marker.isFile) {
             check(dao.count() == 0 && dao.corrections().isEmpty() && covers.mkdir()) { "Use a fresh QA emulator" }
@@ -63,8 +66,8 @@ internal class LibraryBenchmark(private val runner: Instrumentation, private val
         check(dao.snapshot() == tracks && dao.corrections() == art && art.all { validCoverFile(it.coverFile) })
         val shown = LibraryRepository(ctx).tracks.first()
         val index = AlbumGrouping.index(shown)
-        check(shown.size == 10000 && shown.groupBy { index.keyOf(it.id) }.let {
-            it.size == 500 && it.values.all { group -> group.size == 20 }
+        check(shown.size == rows && shown.groupBy { index.keyOf(it.id) }.let {
+            it.size == albums && it.values.all { group -> group.size == 20 }
         })
     }
 
@@ -84,7 +87,7 @@ internal class LibraryBenchmark(private val runner: Instrumentation, private val
         if (mode == "seed") return seed()
         check(marker.isFile)
         val ui = ProbeUi(runner)
-        val stats = JSONObject().put("source", BuildConfig.SOURCE_SHA)
+        val stats = JSONObject().put("source", BuildConfig.SOURCE_SHA).put("rows", rows)
         val samples = JSONObject()
         val frames = Collections.synchronizedList(mutableListOf<Long>())
         val dropped = AtomicInteger()
@@ -106,12 +109,13 @@ internal class LibraryBenchmark(private val runner: Instrumentation, private val
             runner.runOnMainSync { activity.window.addOnFrameMetricsAvailableListener(listener, Handler(thread.looper)) }
             row()
             stats.put("launch_to_row_us", now() - begin)
-            ui.await("10k library") { it.text?.toString() == "曲库 · 10000" }
+            ui.await("$rows library") { it.text?.toString() == "曲库 · $rows" }
             sample("loaded")
             click("搜索")
             val search = JSONArray()
             repeat(25) { j ->
-                val i = (101 + 374 * j) % 10000 + 1
+                // Same 25 inputs at 10k; spread the larger runs across their full ranges.
+                val i = (101 + 374 * j * (rows / 10000)) % rows + 1
                 val prefix = listOf("", "星河 ", "xinghe ", "xh ")[j % 4]
                 val term = prefix + key(i)
                 val field = ui.await("search") { it.isEditable }
@@ -124,7 +128,7 @@ internal class LibraryBenchmark(private val runner: Instrumentation, private val
             stats.put("search_us", search)
             sample("search")
             click("退出搜索")
-            ui.await("unfiltered") { it.text?.contains("全部播放 · 10000") == true }
+            ui.await("unfiltered") { it.text?.toString() == "全部播放 · $rows" }
             val first = row().text.toString()
             repeat(24) { step ->
                 val list = ui.await("scrollable rows") { it.isScrollable && it.childCount > 2 }
@@ -136,7 +140,7 @@ internal class LibraryBenchmark(private val runner: Instrumentation, private val
             check(first != row().text.toString()) { "Scroll did not change the visible row" }
             repeat(30) { i ->
                 click("专辑")
-                ui.await("500 albums") { it.text?.toString() == "找专辑 · 500" }
+                ui.await("$albums albums") { it.text?.toString() == "找专辑 · $albums" }
                 ui.await("album") { it.contentDescription?.startsWith("专辑：Series ") == true }
                 click("歌曲")
                 row()

@@ -174,6 +174,8 @@ def snapshot(sources):
         "tools/check_c2_align.py", "tools/c2_align.py", "tools/test_k17_idle.py",
         "tools/check_k17_idle.py", "server/metadata.py", "server/test_metadata.py",
         "tools/test_audio_trace.py", "tools/analyze_audio_trace.py",
+        "tools/test_library_scale.py", "tools/probe_direct_android.py", "tools/probe_reliability.py",
+        "tools/run_reliability.py",
         "app/src/main/java/dev/localaudio/player/audio/AudioTrace.kt",
         "docs/companion/SIMULATED-phone.csv", "docs/companion/SIMULATED-c2.csv",
         "app/src/main/java/dev/localaudio/player/data/OnlineMetadata.kt",
@@ -251,6 +253,8 @@ def main():
             tests = (
                 ("trace-contract", [*py, "-m", "unittest", "discover", "-s", ROOT / "tools",
                                     "-p", "test_audio_trace.py"]),
+                ("library-scale-contract", [*py, "-m", "unittest", "discover", "-s", ROOT / "tools",
+                                            "-p", "test_library_scale.py"]),
                 ("migration-6-7", [*py, ROOT / "tools/check_migration_6_7.py"]),
                 ("migration-current-sql", [*py, ROOT / "tools/check_host_migration.py"]),
                 ("c2-simulated", [*py, ROOT / "tools/check_c2_align.py"]),

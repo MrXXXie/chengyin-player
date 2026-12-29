@@ -345,7 +345,8 @@ internal fun formatDurationLong(ms: Long): String {
 }
 
 @Composable
-fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
+fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
+              library: kotlinx.coroutines.flow.StateFlow<List<TrackEntity>?>) {
     AppTheme {
         val context = LocalContext.current
         var look by remember { mutableStateOf(Look.load(context)) }
@@ -371,7 +372,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
         val tab = MainTab.entries.firstOrNull { it.name == tabName } ?: MainTab.LIBRARY
         fun selectTab(next: MainTab) { tabName = next.name }
         // A restored detail route must not be dismissed before Room emits its first snapshot.
-        val librarySnapshot by repository.tracks.collectAsStateWithLifecycle(initialValue = null)
+        val librarySnapshot by library.collectAsStateWithLifecycle()
         val tracks = librarySnapshot.orEmpty()
         LaunchedEffect(repository) { repository.refreshLegacySacd() }
         LaunchedEffect(tracks) { dev.localaudio.player.data.AutoMatch.restore(context, tracks) }
@@ -379,9 +380,10 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
         val usbState by UsbDirectStore.state.collectAsStateWithLifecycle()
         val snapshot = rememberPlayerSnapshot(controller)
         val corrections by EnrichmentStore.items.collectAsStateWithLifecycle()
+        // The queue, corrections and mini-player all use the same Room snapshot.
+        val byId = remember(tracks) { tracks.associateBy { it.id } }
         val enrichments = remember(tracks, corrections) {
             if (corrections.isEmpty()) return@remember corrections
-            val byId = tracks.associateBy { it.id }
             corrections.mapValues { (id, info) ->
                 val local = byId[id]
                 info.copy(title = info.title.ifBlank { local?.title.orEmpty() },
@@ -390,7 +392,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                     albumArtist = info.albumArtist.ifBlank { local?.albumArtist.orEmpty() })
             }
         }
-        val transport = rememberTransport(controller, usbState, enrichments, tracks)
+        val transport = rememberTransport(controller, usbState, enrichments, byId)
         val resolvedData = remember(tracks, enrichments) {
             if (enrichments.isEmpty()) return@remember tracks
             tracks.map { t ->
@@ -400,7 +402,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
             }
         }
         val libraryLookup = remember(resolvedData) { LibraryLookup() }
-        val resolvedAlbumIndex = remember(resolvedData) { AlbumGrouping.index(resolvedData) }
+        val resolvedAlbumIndex = remember(resolvedData) { lazy { AlbumGrouping.index(resolvedData) } }
         val snackbar = remember { SnackbarHostState() }
         val playbackSource = if (usbState.enabled) PlaybackSource.USB else PlaybackSource.SYSTEM
         val playbackPosition = if (usbState.enabled) usbState.positionMs else snapshot.positionMs
@@ -410,6 +412,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
         PlaybackSessionHost(
             controller = controller,
             tracks = tracks,
+            byId = byId,
             enrichments = enrichments,
             transport = transport,
             positionMs = playbackPosition,
@@ -420,8 +423,8 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
         )
         val systemTrackId = snapshot.mediaId.toLongOrNull() ?: -1L
         val uacTrackId = if (usbState.enabled) usbState.trackId else -1L
-        val uacTrack = tracks.firstOrNull { it.id == uacTrackId }
-        val systemTrack = tracks.firstOrNull { it.id == systemTrackId }
+        val uacTrack = byId[uacTrackId]
+        val systemTrack = byId[systemTrackId]
         fun playbackInfo(t: TrackEntity?, id: Long): TrackEnrichment? {
             val info = enrichments[id]
             if (t == null) return info
@@ -477,7 +480,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
         val backdrop = if (!wall && look.style != 1)
             rememberArtworkBitmap(activeId, activeUri, coverFile = activeCover) else null
         val uacActive = usbState.enabled && usbState.active
-        var libraryQuery by rememberSaveable { mutableStateOf("") }
+        val libraryQuery = rememberSaveable { mutableStateOf("") }
         val systemDarkNow = isSystemInDarkTheme()
 
         var importing by remember { mutableStateOf(false) }
@@ -708,7 +711,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                 val key = if (route.startsWith("album:")) AlbumKey.decode(route.removePrefix("album:")) else null
                                 if (key != null) {
                                     val members = remember(resolvedAlbumIndex, key, resolvedData) {
-                                        val ids = resolvedAlbumIndex.members(key).map { it.id }.toSet()
+                                        val ids = resolvedAlbumIndex.value.members(key).map { it.id }.toSet()
                                         resolvedData.filter { it.id in ids }
                                     }
                                     val verified = rememberAlbumOrder(members)
@@ -738,7 +741,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                 } else {
                                     val artistName = route.removePrefix("artist:")
                                     val artists = remember(resolvedData, resolvedAlbumIndex) {
-                                        ArtistIndex.build(resolvedData, resolvedAlbumIndex)
+                                        ArtistIndex.build(resolvedData, resolvedAlbumIndex.value)
                                     }
                                     val summary = artists.firstOrNull { AlbumGrouping.fold(it.name) == AlbumGrouping.fold(artistName) }
                                     if (summary != null) {
@@ -748,7 +751,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                             lookup = libraryLookup,
                                             artist = summary,
                                             tracks = resolvedData,
-                                            albumIndex = resolvedAlbumIndex,
+                                            albumIndex = resolvedAlbumIndex.value,
                                             enrichments = enrichments,
                                             currentMediaId = currentMediaId,
                                             isPlaying = playingNow,
@@ -821,8 +824,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                     } else {
                                         snapshot.isPlaying
                                     },
-                                    query = libraryQuery,
-                                    onQueryChange = { libraryQuery = it },
+                                    queryState = libraryQuery,
                                     onScan = scanNow,
                                     onPlay = { list, index ->
                                         val chosen = list[index]

@@ -34,8 +34,12 @@ def main():
     ap.add_argument("--wavpack", default="wavpack")
     ap.add_argument("--suite", choices=("saf", "library", "search", "all"), default="all")
     ap.add_argument("--rounds", type=int, default=3)
+    ap.add_argument("--rows", type=int, choices=(10000, 30000, 50000), default=10000,
+                    help="dedicated fresh emulator per size; larger runs require --suite library")
     ap.add_argument("--output", type=Path, required=True)
     args = ap.parse_args()
+    if args.rows != 10000 and args.suite != "library":
+        ap.error("Use --suite library for a scaled benchmark")
     if not re.fullmatch(r"emulator-[0-9]+", args.serial) or not 1 <= args.rounds <= 20:
         ap.error("Specify emulator-N and 1..20 rounds")
     if args.output.exists():
@@ -57,6 +61,7 @@ def main():
 
     def run(test):
         out = sh("am", "instrument", "-w", "-r", "-e", "reliability", test, "-e", "token", token,
+                 "-e", "rows", str(args.rows),
                  PACKAGE + ".test/dev.localaudio.player.OfflineTraceProbe")
         if not out.endswith("INSTRUMENTATION_CODE: -1") or "PASS " + test not in out.splitlines():
             raise SystemExit(out)
@@ -103,13 +108,18 @@ def main():
                     measurement = run("library")
                     record = json.loads(next(line[8:] for line in measurement.splitlines() if line.startswith("LIBRARY ")))
                     record["cold_total_ms"] = int(match[1])
-                    if len(record["search_us"]) != 25 or "cycle30" not in record["samples"]:
+                    if (record["rows"] != args.rows or len(record["search_us"]) != 25
+                            or "cycle30" not in record["samples"]):
                         raise SystemExit("Incomplete benchmark")
                     results["rounds"].append(record)
                     print("round", i + 1, "cold ms", record["cold_total_ms"], "frame p95 us", record["frame_p95_us"])
             if args.suite in ("search", "all"):
                 proof = run("search")
                 results["search"] = [s for s in proof.splitlines() if s.startswith("PASS search-")]
+                results["extra"] = [s for s in proof.splitlines() if s.startswith(("PASS queue-", "PASS scale-"))]
+                if results["extra"] != ["PASS scale-index 32768 32769 50000 65536 65537 ICU parity",
+                                        "PASS queue-lookup corrections, DSD exclusion, missing, duplicate and resume"]:
+                    raise SystemExit("Missing indexed search or system queue equivalence checks")
                 if len(results["search"]) != 2 or "PASS search-latest-clear-albums" not in results["search"]:
                     raise SystemExit("Missing search regression evidence")
         finally:

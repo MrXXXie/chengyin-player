@@ -17,9 +17,12 @@ import androidx.core.content.ContextCompat
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.flowWithLifecycle
 import dev.localaudio.player.data.AppDatabase
 import dev.localaudio.player.ui.LibraryLookup
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import com.google.common.util.concurrent.ListenableFuture
 import dev.localaudio.player.data.LibraryRepository
@@ -49,12 +52,16 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
         repository = LibraryRepository(applicationContext)
-        UsbDirectPlayer.init(applicationContext)
-        EnrichmentStore.init(applicationContext)
         // Overlap cold ICU initialization with the first Room read and UI setup.
         lifecycleScope.launch(Dispatchers.Default) {
             if (AppDatabase.get(applicationContext).trackDao().count() > 0) LibraryLookup.prepareReadings()
         }
+        // Subscribe at STARTED rather than after the first Compose layout. One Room
+        // collector per visible activity; stop observing while in the background.
+        val library = repository.tracks.flowWithLifecycle(lifecycle)
+            .stateIn(lifecycleScope, SharingStarted.Eagerly, null)
+        UsbDirectPlayer.init(applicationContext)
+        EnrichmentStore.init(applicationContext)
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED
@@ -86,7 +93,8 @@ class MainActivity : ComponentActivity() {
             }
             PlayerApp(
                 controller = controller,
-                repository = repository
+                repository = repository,
+                library = library
             )
         }
     }

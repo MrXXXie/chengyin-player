@@ -51,7 +51,7 @@ internal class Transport(
 
 @Composable
 internal fun rememberTransport(
-    controller: MediaController?, usb: UsbDirectState, metadata: Map<Long, TrackEnrichment>, tracks: List<dev.localaudio.player.data.TrackEntity>
+    controller: MediaController?, usb: UsbDirectState, metadata: Map<Long, TrackEnrichment>, library: Map<Long, TrackEntity>
 ): Transport {
     val context = LocalContext.current.applicationContext
     val prefs = remember { context.getSharedPreferences("transport", Context.MODE_PRIVATE) }
@@ -109,7 +109,6 @@ internal fun rememberTransport(
     val rawRows = if (direct) remember(queue.items) {
         queue.items.map { QueueRow(it.id.toString(), it.title, it.artist) }
     } else system
-    val library = remember(tracks) { tracks.associateBy { it.id } }
     val rows = remember(rawRows, metadata, library) {
         rawRows.map { row ->
             val id = row.id.toLongOrNull()

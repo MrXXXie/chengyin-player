@@ -15,6 +15,10 @@ internal class TrackSearch(
     private val lookup: LibraryLookup,
 ) {
     @Volatile private var index: Array<BitSet>? = null
+    // Bound the table to 32,768 bits per bucket. Above that a bit covers two
+    // adjacent records. This may admit more candidates, but cannot drop a match.
+    private val stride = if (data.size <= 32768) 1 else 2
+    private val slots = (data.size + stride - 1) / stride
 
     // Case folding like Char.equals(ignoreCase=true); don't expand a character
     // to multiple code points. Non-BMP query terms bypass the candidate filter.
@@ -28,10 +32,10 @@ internal class TrackSearch(
 
     /** Only the preparation coroutine writes the bitsets. Publish them together. */
     suspend fun prepare() {
-        // 1280 bits per track, at most 5 MiB. No copy of the library or query history.
-        if (index != null || data.size !in 256..32768) return
+        // At most 5 MiB of bit storage. No copy of the library or query history.
+        if (index != null || data.size !in 256..65536) return
         val ctx = coroutineContext
-        val result = Array(1280) { BitSet(data.size) }
+        val result = Array(1280) { BitSet(slots) }
         fun add(row: Int, value: String) {
             var previous = -1
             for (c in value) {
@@ -48,8 +52,9 @@ internal class TrackSearch(
             add(row, reading.spelling)
             add(row, reading.initials)
         }
-        data.forEachIndexed { i, t ->
-            if (i % 32 == 0) ctx.ensureActive()
+        data.forEachIndexed { position, t ->
+            if (position % 32 == 0) ctx.ensureActive()
+            val i = position / stride
             addName(i, t.title)
             addName(i, t.artist)
             addName(i, t.album)
@@ -74,8 +79,8 @@ internal class TrackSearch(
         if (terms.isEmpty()) return data
         val ctx = coroutineContext
         val bits = index
-        val candidates = if (bits == null) null else BitSet(data.size).apply {
-            set(0, data.size)
+        val candidates = if (bits == null) null else BitSet(slots).apply {
+            set(0, slots)
             for (term in terms) {
                 ctx.ensureActive()
                 if (term.any { it.isSurrogate() }) continue
@@ -89,12 +94,15 @@ internal class TrackSearch(
             }
         }
         val found = ArrayList<TrackEntity>()
-        var i = candidates?.nextSetBit(0) ?: 0
-        while (i in data.indices) {
+        var slot = candidates?.nextSetBit(0) ?: 0
+        while (slot in 0 until slots) {
             ctx.ensureActive()
-            val t = data[i]
-            if (terms.all { matches(t, it) }) found.add(t)
-            i = candidates?.nextSetBit(i + 1) ?: (i + 1)
+            val start = slot * stride
+            for (i in start until minOf(start + stride, data.size)) {
+                val t = data[i]
+                if (terms.all { matches(t, it) }) found.add(t)
+            }
+            slot = candidates?.nextSetBit(slot + 1) ?: (slot + 1)
         }
         return found
     }

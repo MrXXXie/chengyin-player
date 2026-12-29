@@ -164,6 +164,19 @@ def validate_stress(result, rounds):
         raise SystemExit(f"Invalid stress statistics: {e}") from e
 
 
+def validate_joint(result, rows, rounds):
+    receipts = [line for line in result.splitlines() if line.startswith("JOINT_UI ")]
+    match = len(receipts) == 1 and re.fullmatch(
+        rf"JOINT_UI rows={rows} queries=(\d+) active=(\d+) covers=(\d+) returns=(\d+) active_returns=(\d+)",
+        receipts[0])
+    if not match:
+        raise SystemExit("Missing simultaneous UI + audio evidence")
+    total, active, covers, trips, active_trips = map(int, match.groups())
+    if not (0 < active <= total and 5 <= covers <= total and trips == total // 5
+            and trips >= 1 and active_trips <= trips and (rounds < 20 or (active_trips > 0 and trips >= 10))):
+        raise SystemExit("Insufficient simultaneous UI + audio coverage")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("serial")
@@ -171,6 +184,9 @@ def main():
     parser.add_argument("--ffmpeg", default="ffmpeg")
     parser.add_argument("--wavpack", help="WavPack CLI for additional hybrid correction checks")
     parser.add_argument("--search-load", action="store_true", help="additional stress pass on seeded CyReliabilityQA")
+    parser.add_argument("--rows", type=int, choices=(10000, 30000, 50000), default=10000)
+    parser.add_argument("--joint-ui", action="store_true",
+                        help="also exercise on-screen search, covers and background/return during --search-load")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--stress", type=int, metavar="ROUNDS",
                        help="run 1024 tracks and at least 3072 controls per round (1-20)")
@@ -181,6 +197,8 @@ def main():
         parser.error("--stress must be between 1 and 20 rounds")
     if args.search_load and args.stress is None:
         parser.error("--search-load requires --stress")
+    if (args.joint_ui or args.rows != 10000) and not args.search_load:
+        parser.error("--joint-ui and scaled sizes require --search-load")
     if args.trace is not None and (args.trace.exists() or not args.trace.parent.is_dir()):
         parser.error("--trace must name a new file in an existing directory")
     if not re.fullmatch(r"emulator-[0-9]+", args.serial):
@@ -204,7 +222,9 @@ def main():
             if args.stress is not None:
                 extras += ["-e", "stress", str(args.stress)]
             if args.search_load:
-                extras += ["-e", "searchLoad", "yes"]
+                extras += ["-e", "searchLoad", "yes", "-e", "rows", str(args.rows)]
+                if args.joint_ui:
+                    extras += ["-e", "jointUi", "yes"]
             if args.trace is not None:
                 extras += ["-e", "trace", "yes"]
             command = [args.adb, "-s", args.serial, "shell", "am", "instrument", "-w", "-r",
@@ -223,9 +243,11 @@ def main():
             if args.stress is not None:
                 validate_stress(result, args.stress)
                 if args.search_load:
-                    overlap = re.findall(r"^SEARCH_LOAD rows=10000 queries=(\d+) active=(\d+)$", result, re.MULTILINE)
+                    overlap = re.findall(rf"^SEARCH_LOAD rows={args.rows} queries=(\d+) active=(\d+)$", result, re.MULTILINE)
                     if len(overlap) != 1 or not 0 < int(overlap[0][1]) <= int(overlap[0][0]):
                         raise SystemExit("Missing simultaneous search + audio evidence")
+                    if args.joint_ui:
+                        validate_joint(result, args.rows, args.stress)
             else:
                 # Preserve evidence of a failing handoff too; a valid trace is NOT a test receipt.
                 if args.trace is not None:

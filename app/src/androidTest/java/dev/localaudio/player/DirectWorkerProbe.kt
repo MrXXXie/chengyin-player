@@ -616,7 +616,7 @@ internal class DirectWorkerProbe(
         }
     }
 
-    fun runStress(rounds: Int) {
+    fun runStress(rounds: Int, stopUi: (() -> Unit)? = null) {
         require(rounds in 1..20)
         check(dir.isDirectory && current.get(null) == null && player.queue.value.items.isEmpty())
         check((0 until 1024).none { locations.containsKey(Long.MIN_VALUE + it) })
@@ -665,6 +665,7 @@ internal class DirectWorkerProbe(
             }
             player.stop()
             stressBarrier()
+            stopUi?.invoke()
             // Let bounded decoder/prefetch pools retire their idle threads.
             stage(rounds, "settle") { Thread.sleep(16_000) }
             stressBarrier()

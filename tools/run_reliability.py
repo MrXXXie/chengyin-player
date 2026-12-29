@@ -58,7 +58,8 @@ def summarize(rounds):
     for name in values[0]:
         group = [row[name] for row in values]
         metrics[name] = {"median": round(statistics.median(group), 2), "max": round(max(group), 2)}
-    return {"runs": values, "metrics": metrics, "search_target_ms": 150,
+    return {"runs": values, "metrics": metrics, "search_target_ms": 150, "row_target_ms": 2000,
+            "observed_row_over_target": any(v["launch_to_row_ms"] > 2000 for v in values),
             "observed_p95_over_target": any(v["warm_search_p95_ms"] > 150 for v in values)}
 
 
@@ -70,10 +71,14 @@ def main():
     p.add_argument("--serial", help="deep only: disposable CyReliabilityQA API 36 AVD")
     p.add_argument("--stress", type=int, default=5, help="1..20 pressure rounds")
     p.add_argument("--rounds", type=int, default=3, help="1..20 library repetitions")
+    p.add_argument("--joint-ui", action="store_true",
+                   help="after deep checks, add 20 rounds with search, UI, artwork and app switching")
     p.add_argument("--ffmpeg", default="ffmpeg")
     p.add_argument("--wavpack", default="wavpack")
     args = p.parse_args()
     deep = args.level == "deep"
+    if args.joint_ui and not deep:
+        p.error("--joint-ui requires --level deep")
     if (deep != bool(args.serial) or (deep and not re.fullmatch("emulator-[0-9]+", args.serial))
             or not 1 <= args.stress <= 20 or not 1 <= args.rounds <= 20):
         p.error("Only --level deep requires --serial emulator-N; rounds must be 1..20")
@@ -176,8 +181,10 @@ def main():
             summary["library"] = summarize(data["rounds"])
             require(len(data["search"]) == 2, "Missing search correctness checks")
             summary["search"] = data["search"]
+            require(len(data["extra"]) == 2, "Missing queue and size checks")
+            summary["extra"] = data["extra"]
             summary["performance"] = ("OVER_TARGET" if summary["library"]["observed_p95_over_target"]
-                                      else "BASELINE_ONLY")
+                                      or summary["library"]["observed_row_over_target"] else "WITHIN_TARGET")
             passed("saf+baseline-captured")
             load = command("audio-search", *direct, "--stress", 1, "--search-load")
             extra = json.loads(next(line[13:] for line in load.splitlines() if line.startswith("STRESS_STATS ")))
@@ -185,6 +192,14 @@ def main():
             summary["audio_search"] = {"stress": extra, "overlap": next(
                 line for line in load.splitlines() if line.startswith("SEARCH_LOAD "))}
             passed("audio+search")
+            if args.joint_ui:
+                joint = command("joint", *direct, "--stress", 20, "--search-load", "--joint-ui")
+                stats = json.loads(next(line[13:] for line in joint.splitlines() if line.startswith("STRESS_STATS ")))
+                require(stats["source"] == revision and stats["rounds"] == 20, "Wrong joint soak build or length")
+                summary["joint"] = {"stress": stats, "overlap": next(
+                    line for line in joint.splitlines() if line.startswith("SEARCH_LOAD ")),
+                    "ui": next(line for line in joint.splitlines() if line.startswith("JOINT_UI "))}
+                passed("audio+search+UI")
         check_source()
         summary["status"] = "PASS"
     finally:
@@ -192,6 +207,8 @@ def main():
     print("PASS:", ", ".join(summary["completed"]), "— hardware NOT RUN")
     if summary.get("library", {}).get("observed_p95_over_target"):
         print("Baseline captured; emulator search p95 EXCEEDS 150 ms, not a performance pass.")
+    if summary.get("library", {}).get("observed_row_over_target"):
+        print("Baseline captured; first visible track EXCEEDS 2000 ms, not a performance pass.")
 
 
 if __name__ == "__main__":
