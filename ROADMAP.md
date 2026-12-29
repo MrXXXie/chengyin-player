@@ -1,5 +1,7 @@
 # 澄音开发路线图 · 1.5 RC5 → 2.0
 
+> [Preview 7 循光](docs/UI160P7.md) · e98a19e / 39 · feature/160-orbit。U1–U4、M2 专辑过渡、定位、迷你条和内存管理。仅源码实现，构建及全部验收待 DeepSeek Harness。
+
 > [Preview 6 余韵](docs/UI160P6.md) · 43879ca / 38 · feature/160-motion。U1–U4、M2 封面过渡、专注歌词、实时点阵与绘制优化。仅源码实现，构建及全部验收待 DeepSeek Harness。
 
 > [Preview 5 流光](docs/UI160P5.md) · 721b0cc / 37。本地分支 feature/160-flow，U1–U4 交互增量。仅完成源码，独立验收待 DeepSeek，未沿用 P4 的验收结论。
