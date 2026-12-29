@@ -46,7 +46,7 @@ internal data class Look(val style:Int=0,val photo:String="",val scope:Int=2,val
         }
         lightPalette.value=effectiveLight
         context.getSharedPreferences("appearance",0).edit().putBoolean("light", mode=="light")
-            .putString("themeMode", mode).putInt("style",style).putString("photo",photo)
+            .putString("themeMode", mode).putInt("preview160Style",style).putString("photo",photo)
             .putInt("scope",scope).putBoolean("fit",fit).putFloat("opacity",opacity).apply()
     }
     companion object {
@@ -59,7 +59,7 @@ internal data class Look(val style:Int=0,val photo:String="",val scope:Int=2,val
                 // Legacy data has no themeMode: derive a manual mode from the old light flag.
                 else -> if (light) "light" else "dark"
             }
-            Look(it.getInt("style",0),it.getString("photo","").orEmpty(),it.getInt("scope",2),
+            Look(it.getInt("preview160Style",3).coerceIn(0,3),it.getString("photo","").orEmpty(),it.getInt("scope",2),
                 it.getBoolean("fit",false),it.getFloat("opacity",.55f),light,mode)
         }
     }
@@ -99,11 +99,12 @@ internal fun Wallpaper(look: Look) {
 private val AppearanceMaxWidth = 640.dp
 private val AppearanceCardShape = RoundedCornerShape(14.dp)
 private val AppearanceSegmentShape = RoundedCornerShape(12.dp)
-private val AppearanceStyleLabels = listOf("曜石黄铜", "纯净极简", "沉浸氛围")
+private val AppearanceStyleLabels = listOf("曜石黄铜", "纯净极简", "沉浸氛围", "律动")
 private val AppearanceStyleHints = listOf(
     "黄铜强调色 · 居中布局",
     "黑白极简 · 圆润控件",
-    "封面氛围 · 左对齐布局"
+    "封面氛围 · 左对齐布局",
+    "律动 · 封面叠字、波形控制、快捷导航"
 )
 private val AppearanceThemeModes = listOf(
     "system" to "跟随系统",
@@ -199,7 +200,7 @@ internal fun AppearanceScreen(original: Look, apply: (Look) -> Unit, close: () -
                             Wallpaper(draft)
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Box(
-                                    Modifier.size(listOf(66, 48, 80)[draft.style].dp)
+                                    Modifier.size(listOf(66, 48, 80, 84)[draft.style].dp)
                                         .background(
                                             if (draft.style == 2) Teal else Surface3,
                                             RoundedCornerShape(if (draft.style == 1) 26.dp else 10.dp)

@@ -480,6 +480,18 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
         var libraryQuery by rememberSaveable { mutableStateOf("") }
         val systemDarkNow = isSystemInDarkTheme()
 
+        val pulse = look.style == 3
+        var browser by rememberSaveable { mutableStateOf("") }
+        var pulseQuery by rememberSaveable { mutableStateOf("") }
+        val pulseDock: @Composable () -> Unit = {
+            PulseDock(
+                library = { browser = "library" },
+                eq = { showEq = true },
+                search = { browser = "search" },
+                menu = { settingsOpen = true }
+            )
+        }
+
         var importing by remember { mutableStateOf(false) }
         val scanNow = { importing = true }
         if (importing) ImportDialog(repository) { importing = false }
@@ -528,7 +540,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                         .fillMaxSize()
                         .blur(56.dp, BlurredEdgeTreatment.Unbounded)
                         .graphicsLayer {
-                            alpha = if (look.style == 2) .78f else .38f
+                            alpha = if (pulse) .93f else if (look.style == 2) .78f else .38f
                             scaleX = 1.35f
                             scaleY = 1.35f
                         }
@@ -555,8 +567,8 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                         Brush.verticalGradient(
                             listOf(
                                 Obsidian.copy(alpha = if(look.light) .84f else if(wall) .62f else .34f),
-                                Obsidian.copy(alpha = 0.80f),
-                                Obsidian
+                                Obsidian.copy(alpha = if (pulse && inPlayer) .32f else .80f),
+                                Obsidian.copy(alpha = if (pulse && inPlayer) .5f else 1f)
                             )
                         )
                     )
@@ -636,7 +648,11 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                             if (tab != MainTab.PLAYER && detail == null) {
                                 val selected = if(tab==MainTab.LIBRARY)
                                     tabs.firstOrNull { shortcuts[it]?.id==libraryPage } ?: MainTab.LIBRARY else tab
-                                AppBottomBar(selected, tabs, {showBottomNav=true}) { item ->
+                                if (pulse && tab == MainTab.LIBRARY && tabs == DEFAULT_BOTTOM_TABS) {
+                                    Box(Modifier.navigationBarsPadding().padding(horizontal = 8.dp, vertical = 4.dp)) {
+                                        pulseDock()
+                                    }
+                                } else AppBottomBar(selected, tabs, {showBottomNav=true}) { item ->
                                     when(item) {
                                         MainTab.MIX -> showEq=true
                                         MainTab.QUEUE -> transport.show()
@@ -841,7 +857,43 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                 ) }
 
                                 MainTab.PLAYER -> {
-                                    if (usbState.enabled) {
+                                    if (pulse) {
+                                        val item = if (useUacTrack) uacTrack else systemTrack
+                                        val src = if (useUacTrack) usbState.mimeType else snapshot.mimeType
+                                        val title = activeEnrichment?.title.orEmpty().ifBlank {
+                                            if (useUacTrack) usbState.title else snapshot.title
+                                        }
+                                        val artist = activeEnrichment?.artist.orEmpty().ifBlank {
+                                            if (useUacTrack) usbState.artist else snapshot.artist
+                                        }
+                                        val album = activeEnrichment?.album.orEmpty().ifBlank {
+                                            item?.album ?: if (useUacTrack) "" else snapshot.album
+                                        }
+                                        val summary = if (useUacTrack) {
+                                            listOf("USB", usbState.transportLabel, usbState.processingLabel)
+                                        } else listOf(
+                                            if (outputState.mode == OutputMode.EXCLUSIVE) "AAudio 独占请求" else "系统输出",
+                                            item?.sampleRate?.takeIf { it > 0 }?.let { "$it Hz" }.orEmpty(),
+                                            item?.bitDepth?.takeIf { it > 0 }?.let { "$it bit" }.orEmpty(),
+                                            if (src.isNotBlank()) formatLabel(src) else ""
+                                        )
+                                        PulsePlayer(transport, activeId, activeUri, activeCover, fullCover,
+                                            title, artist, album, summary.filter { it.isNotBlank() }.joinToString(" · "),
+                                            playbackPosition, playbackDuration, accent, pulseDock,
+                                            canSeek = if (useUacTrack) usbState.active else snapshot.hasItem && controller != null,
+                                            seek = { ms ->
+                                                val live = UsbDirectStore.snapshot()
+                                                if (useUacTrack && live.enabled && live.active && live.trackId == activeId)
+                                                    UsbDirectPlayer.seekTo(ms)
+                                                else if (!useUacTrack && !live.enabled &&
+                                                    controller?.currentMediaItem?.mediaId == snapshot.mediaId) controller?.seekTo(ms)
+                                            },
+                                            back = { selectTab(MainTab.LIBRARY) },
+                                            lyrics = { if (activeId >= 0) lyricsTrackId = activeId },
+                                            info = { selectTab(MainTab.OUTPUT) },
+                                            more = { item?.let { moreTrack = it } },
+                                            appearance = { appearanceOpen = true })
+                                    } else if (usbState.enabled) {
                                         UsbDirectPlayerScreen(
                                             albumName = uacEnrichment?.album ?: uacTrack?.album.orEmpty(),
                                             transport = transport, coverModifier = fullCover,
@@ -893,6 +945,45 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                     }
                 }
             }
+            }
+            if (browser.isNotEmpty()) FullScreenOverlay({ browser = "" }) {
+                PulseBrowser(browser == "search", pulseQuery, { pulseQuery = it },
+                    resolvedData, resolvedAlbumIndex, libraryLookup, enrichments,
+                    close = { browser = "" }, search = { browser = "search" },
+                    category = { page ->
+                        browser = ""
+                        detail = null
+                        request = page to ""
+                        selectTab(MainTab.LIBRARY)
+                    },
+                    queue = { browser = ""; transport.show() },
+                    player = { browser = ""; selectTab(MainTab.PLAYER) },
+                    album = { song ->
+                        resolvedAlbumIndex.keyOf(song.id)?.let {
+                            detail = "album:" + it.encode()
+                            browser = ""
+                            selectTab(MainTab.LIBRARY)
+                        }
+                    },
+                    artist = { name ->
+                        detail = "artist:$name"
+                        browser = ""
+                        selectTab(MainTab.LIBRARY)
+                    },
+                    play = { list, index ->
+                        val song = list[index]
+                        browser = ""
+                        if (UsbDirectStore.snapshot().enabled) {
+                            controller?.pause()
+                            UsbDirectPlayer.play(context, list, index)
+                            selectTab(MainTab.PLAYER)
+                        } else if (song.looksLikeDsd()) {
+                            scope.launch { snackbar.showSnackbar("DSD 需要 USB DAC 直连") }
+                        } else if (controller != null) {
+                            playFrom(list, index, controller)
+                            selectTab(MainTab.PLAYER)
+                        } else scope.launch { snackbar.showSnackbar("正在连接播放服务") }
+                    })
             }
             val applyLook: (Look) -> Unit = { next ->
                 val clean = next.copy(themeMode = next.themeMode.takeIf { it == "light" || it == "dark" || it == "system" } ?: "system")

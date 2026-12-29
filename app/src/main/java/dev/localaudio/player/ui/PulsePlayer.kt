@@ -1,0 +1,265 @@
+package dev.localaudio.player.ui
+
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.*
+import dev.localaudio.player.ui.theme.*
+
+import android.net.Uri
+import dev.localaudio.player.playback.PlayMode
+import kotlin.math.abs
+
+private val Ink = Color(0xE6101013)
+private val Snow = Color(0xFFF5F6F8)
+
+@Composable
+internal fun PulseDock(library: () -> Unit, eq: () -> Unit, search: () -> Unit, menu: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(CircleShape).background(Color(0xF21A1A1D)),
+        horizontalArrangement = Arrangement.SpaceEvenly) {
+        PulseKey(Icons.Rounded.GridView, "曲库分类", library)
+        PulseKey(Icons.Rounded.Equalizer, "调音台", eq)
+        PulseKey(Icons.Rounded.Search, "搜索曲库", search)
+        PulseKey(Icons.Rounded.Menu, "菜单与设置", menu)
+    }
+}
+
+@Composable
+private fun PulseKey(icon: ImageVector, label: String, action: (() -> Unit)?,
+                     side: Dp = 48.dp, disc: Dp = 0.dp, selected: Boolean = false) {
+    IconButton(onClick = { action?.invoke() }, enabled = action != null, modifier = Modifier.size(side)) {
+        Box(Modifier.size(if (disc > 0.dp) disc else side)
+            .background(if (disc > 0.dp) Color(0xF2050506) else Color.Transparent, CircleShape),
+            contentAlignment = Alignment.Center) {
+            Crossfade(icon, animationSpec = tween(150), label = "glyph") {
+                Icon(it, label, Modifier.size(if (side > 64.dp) 48.dp else if (side > 50.dp) 30.dp else 24.dp),
+                    tint = when {
+                        action == null -> Snow.copy(.35f)
+                        selected -> Color(0xFFFFCA70)
+                        else -> Snow
+                    })
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PulsePlayer(
+    t: Transport, id: Long, uri: Uri?, file: String?, cover: Modifier,
+    title: String, artist: String, album: String, summary: String,
+    position: Long, duration: Long, accent: Color, dock: @Composable () -> Unit,
+    canSeek: Boolean, seek: (Long) -> Unit, back: () -> Unit, lyrics: () -> Unit,
+    info: () -> Unit, more: () -> Unit, appearance: () -> Unit
+) {
+    val tint by animateColorAsState(accent, tween(500), label = "sleeveTint")
+    BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(
+        listOf(tint.copy(.23f), Color(0x71161B21), Color(0xB9161922))))
+        .windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 8.dp, vertical = 5.dp)) {
+        val wide = maxWidth > maxHeight && maxWidth >= 548.dp
+        val side = if (wide) minOf(maxWidth * .49f, maxHeight)
+            else minOf(maxWidth, (maxHeight - 285.dp).coerceAtLeast(148.dp), 550.dp)
+        val art: @Composable () -> Unit = {
+            val live by rememberUpdatedState(t)
+            val goBack by rememberUpdatedState(back)
+            val goLyrics by rememberUpdatedState(lyrics)
+            var shift by remember(id) { mutableFloatStateOf(0f) }
+            val dx by animateFloatAsState(shift, spring(stiffness = Spring.StiffnessMedium), label = "swipe")
+            Box(cover.size(side).graphicsLayer { translationX = dx }
+                .clip(RoundedCornerShape(18.dp)).background(Color(0xFF252934))
+                .pointerInput(id) {
+                    var x = 0f
+                    var y = 0f
+                    val threshold = 48.dp.toPx()
+                    detectDragGestures(onDragStart = { x = 0f; y = 0f },
+                        onDragCancel = { shift = 0f },
+                        onDragEnd = {
+                            shift = 0f
+                            if (abs(x) > abs(y)) {
+                                if (x < -threshold) live.next?.invoke()
+                                else if (x > threshold) live.previous?.invoke()
+                            } else if (y > threshold) goBack()
+                            else if (y < -threshold && id >= 0) goLyrics()
+                        }) { change, delta ->
+                            change.consume()
+                            x += delta.x; y += delta.y
+                            shift = (x * .23f).coerceIn(-threshold, threshold)
+                        }
+                }.combinedClickable(onClick = back, onClickLabel = "返回曲库",
+                    onLongClick = appearance, onLongClickLabel = "播放页外观")) {
+                AnimatedContent(Triple(id, uri, file), transitionSpec = {
+                    (fadeIn(tween(260)) + scaleIn(tween(300), initialScale = .95f)) togetherWith fadeOut(tween(180))
+                }, label = "sleeve") { src ->
+                    if (src.first >= 0) TrackArtwork(src.first, src.second, side, 18.dp, coverFile = src.third)
+                    else Box(Modifier.size(side).background(Brush.linearGradient(
+                        listOf(Color(0xFF4B6873), Color(0xFF172333), Color(0xFF685343)))),
+                        contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.GraphicEq, null, Modifier.size(side * .36f), Snow.copy(.55f))
+                    }
+                }
+                Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+                    listOf(Color.Transparent, Color.Transparent, Color.Black.copy(.35f)))))
+                Column(Modifier.align(Alignment.BottomStart).padding(6.dp)) {
+                    Text(title.ifBlank { "从曲库选择歌曲" },
+                        Modifier.clip(CircleShape).background(Ink).padding(horizontal = 12.dp, vertical = 4.dp),
+                        color = Snow, fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(3.dp))
+                    Text(listOf(artist, album).filter { it.isNotBlank() }.joinToString("  –  ").ifBlank { "澄音  /  CHENGYIN" },
+                        Modifier.clip(CircleShape).background(Ink).padding(horizontal = 11.dp, vertical = 3.dp),
+                        color = Snow, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(Modifier.fillMaxWidth().padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.clip(CircleShape).background(Ink)) {
+                            ListeningActions(id)
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Box(Modifier.background(Ink, CircleShape)) {
+                            PulseKey(Icons.Rounded.MoreVert, "曲目操作", if (id >= 0) more else appearance)
+                        }
+                    }
+                }
+            }
+        }
+        val controls: @Composable (Modifier) -> Unit = { modifier ->
+            Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween) {
+                    Row(Modifier.background(Ink.copy(.42f), CircleShape)) {
+                        PulseKey(Icons.Rounded.Subtitles, "歌词", if (id >= 0) lyrics else null)
+                        PulseKey(Icons.Rounded.Palette, "外观与壁纸", appearance)
+                    }
+                    Text(if (t.index in t.rows.indices) "${t.index+1} / ${t.rows.size}" else "队列",
+                        Modifier.weight(1f).heightIn(min = 48.dp).clickable(onClick = t.show)
+                            .wrapContentSize().background(Ink.copy(.54f), CircleShape)
+                            .padding(horizontal = 10.dp, vertical = 3.dp), color = Snow,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp)
+                    Row(Modifier.background(Ink.copy(.42f), CircleShape)) {
+                        PulseKey(if (t.mode == PlayMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                            "循环模式，" + t.mode.label, { t.change(when(t.mode) {
+                                PlayMode.ALL -> PlayMode.ONE
+                                PlayMode.ONE -> PlayMode.ORDER
+                                else -> PlayMode.ALL
+                            }) }, selected = t.mode == PlayMode.ALL || t.mode == PlayMode.ONE)
+                        PulseKey(Icons.Rounded.Shuffle, "随机播放", {
+                            t.change(if (t.mode == PlayMode.SHUFFLE) PlayMode.ORDER else PlayMode.SHUFFLE)
+                        }, selected = t.mode == PlayMode.SHUFFLE)
+                    }
+                }
+                PulseTimeline(Modifier.weight(1f).fillMaxWidth(), t, id, uri, position, duration, canSeek, seek)
+                Text(summary, Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = info)
+                    .wrapContentSize().background(Ink.copy(.66f), CircleShape).padding(horizontal = 10.dp, vertical = 4.dp),
+                    fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, color = Snow)
+                dock()
+            }
+        }
+        if (wide) Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+            art()
+            Spacer(Modifier.width(12.dp))
+            BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
+                val h = maxOf(maxHeight, 282.dp)
+                Column(Modifier.verticalScroll(rememberScrollState())) { controls(Modifier.height(h)) }
+            }
+        } else {
+            val h = maxOf(282.dp, maxHeight - side)
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                art()
+                controls(Modifier.height(h).widthIn(max = 550.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PulseTimeline(modifier: Modifier, t: Transport, id: Long, uri: Uri?, position: Long,
+                          duration: Long, canSeek: Boolean, seek: (Long) -> Unit) {
+    val enabled = canSeek && duration > 0
+    val latest by rememberUpdatedState(seek)
+    var preview by remember(id, uri) { mutableStateOf<Long?>(null) }
+    val shown = (preview ?: position).coerceIn(0L, duration.coerceAtLeast(0L))
+    val fraction = if (duration > 0) shown.toFloat() / duration else 0f
+    val contextForPeaks = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val peaks by produceState<FloatArray?>(null, id, uri, duration > 0) {
+        value = null
+        if (id >= 0 && duration > 0 && uri != null) {
+            kotlinx.coroutines.delay(700)
+            value = PulsePeaks.load(contextForPeaks, id, uri, duration)
+        }
+    }
+    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+        val button = minOf(78.dp, (maxWidth - 192.dp).coerceAtLeast(48.dp), (maxHeight - 36.dp).coerceAtLeast(48.dp))
+        val middle = minOf(60.dp, ((maxWidth - button - 96.dp) / 2).coerceAtLeast(48.dp))
+        Canvas(Modifier.fillMaxSize().semantics {
+            contentDescription = "播放进度 " + formatMs(shown)
+            progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+            if (enabled) setProgress { f ->
+                if (!f.isFinite()) false else { latest((f.coerceIn(0f,1f) * duration).toLong()); true }
+            }
+        }.pointerInput(id, uri, duration, enabled) {
+            if (!enabled) return@pointerInput
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                fun at(x: Float) = ((x / size.width.coerceAtLeast(1)).coerceIn(0f,1f) * duration).toLong()
+                preview = at(down.position.x)
+                down.consume()
+                try {
+                    while (true) {
+                        val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                        if (c.isConsumed) break
+                        c.consume()
+                        preview = at(c.position.x)
+                        if (!c.pressed) {
+                            latest(at(c.position.x))
+                            break
+                        }
+                    }
+                } finally { preview = null }
+            }
+        }) {
+            val data = peaks
+            val count = data?.size ?: 48
+            val step = size.width / count
+            val mid = size.height * .47f
+            for (i in 0 until count) {
+                val amplitude = data?.get(i)?.let { .08f + .92f * it } ?: if (i % 5 == 0) .70f else .49f
+                val half = amplitude * size.height * .435f
+                val x = step * (i + .5f)
+                drawLine(Snow.copy(if (x < size.width * fraction) .18f else .72f),
+                    Offset(x, mid-half), Offset(x, mid+half), step * .78f, StrokeCap.Round)
+            }
+            if (enabled) drawLine(Color(0xFFFFCB76), Offset(size.width*fraction, 0f),
+                Offset(size.width*fraction, size.height), 2.dp.toPx())
+        }
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
+            PulseKey(Icons.Rounded.Replay10, "后退十秒", if (enabled) ({ seek((position-10000).coerceAtLeast(0)) }) else null, disc = 42.dp)
+            PulseKey(Icons.Rounded.SkipPrevious, "上一首", t.previous, middle, middle)
+            PulseKey(if (t.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                if (t.playing) "暂停" else "播放", t.toggle.takeIf { t.rows.isNotEmpty() }, button, button)
+            PulseKey(Icons.Rounded.SkipNext, "下一首", t.next, middle, middle)
+            PulseKey(Icons.Rounded.Forward10, "前进十秒", if (enabled) ({ seek((position+10000).coerceAtMost(duration)) }) else null, disc = 42.dp)
+        }
+        Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 6.dp),
+            Arrangement.SpaceBetween) {
+            listOf(shown,duration.coerceAtLeast(0)).forEach { ms ->
+                Text(formatMs(ms), Modifier.background(Ink, CircleShape).padding(horizontal = 8.dp, vertical = 3.dp),
+                    color = Snow, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+        }
+    }
+}
