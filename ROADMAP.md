@@ -2,7 +2,7 @@
 
 > **开发者与 AI 接手必读**　请先阅读 [长期开发计划与接手指南](DEVELOPMENT_PLAN.md)，核对当前交接点和任务编号，完成后更新进度与下一步。
 
-当前候选 **1.5.0-rc.5 / 31**。[验收摘要](docs/RC5.md) · [逐项记录](CHENGYIN_PROGRESS.md) · [发布门禁](docs/RELEASE_CHECKLIST.md)。优先顺序为交互与检索、Android 内存、解码兼容性。以下版本号是规划，按实际验收确定发布日期。
+本地候选 [RC6 / 32](docs/RC6.md) 已构建，以下 UI 三项等待独立验收。公开版为 **1.5.0-rc.5 / 31**。[验收摘要](docs/RC5.md) · [逐项记录](CHENGYIN_PROGRESS.md) · [发布门禁](docs/RELEASE_CHECKLIST.md)。优先顺序为交互与检索、Android 内存、解码兼容性。以下版本号是规划，按实际验收确定发布日期。
 
 ## 1.5 收尾 · 先解决三个可复现问题
 
