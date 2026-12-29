@@ -406,7 +406,9 @@ internal fun Modifier.transportGestures(t: Transport, expand: Boolean, vertical:
     val animated=expand && LocalLook.current in 3..4 && !rememberReduceMotion()
     val track=t.rows.getOrNull(t.index)?.id
     var displacement by remember(track) { mutableStateOf(Offset.Zero) }
-    val pull by animateOffsetAsState(displacement,label="miniLift")
+    val pull by animateOffsetAsState(displacement,
+        animationSpec=if(displacement!=Offset.Zero) androidx.compose.animation.core.snap()
+            else androidx.compose.animation.core.spring(dampingRatio=.88f,stiffness=560f),label="miniLift")
     val content=if(!animated) this else this.graphicsLayer {
         translationX=pull.x
         translationY=pull.y
@@ -418,17 +420,20 @@ internal fun Modifier.transportGestures(t: Transport, expand: Boolean, vertical:
         var x = 0f
         var y = 0f
         val threshold = 42.dp.toPx()
-        detectDragGestures(onDragStart = { x = 0f; y = 0f },
+        var horizontal:Boolean?=null
+        detectDragGestures(onDragStart = { x = 0f; y = 0f; horizontal=null },
             onDragCancel = { displacement=Offset.Zero }, onDragEnd = {
             displacement=Offset.Zero
-            if (kotlin.math.abs(x) > kotlin.math.abs(y)) {
+            if (horizontal==true) {
                 if (x < -threshold) latest.next?.invoke() else if (x > threshold) latest.previous?.invoke()
             } else if ((if (expand) -y else y) > threshold) action()
         }) { change, delta ->
             x += delta.x
             y += delta.y
+            if(horizontal==null && maxOf(kotlin.math.abs(x),kotlin.math.abs(y))>=8.dp.toPx())
+                horizontal=kotlin.math.abs(x)>kotlin.math.abs(y)
             if(animated) {
-                displacement=if(kotlin.math.abs(x)>kotlin.math.abs(y))
+                displacement=if(horizontal==true)
                     Offset((x*.22f).coerceIn(-threshold,threshold),0f)
                 else Offset(0f,(y*.32f).coerceIn(-threshold*.6f,0f))
             }

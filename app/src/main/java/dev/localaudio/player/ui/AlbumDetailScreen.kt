@@ -186,6 +186,13 @@ internal fun AlbumDetailScreen(
     val activeRow=remember(entries,currentMediaId) {
         entries.indexOfFirst { it is AlbumEntry.Song && it.track.id.toString()==currentMediaId }
     }
+    val located=remember(albumKey) { androidx.compose.runtime.mutableStateOf<Long?>(null) }
+    androidx.compose.runtime.LaunchedEffect(located.value) {
+        if(located.value!=null) {
+            kotlinx.coroutines.delay(2200)
+            located.value=null
+        }
+    }
     val inset=with(LocalDensity.current) { 104.dp.roundToPx() }
 
     val playable = !albumPending && ordered.isNotEmpty()
@@ -198,6 +205,7 @@ internal fun AlbumDetailScreen(
         val hero: @Composable () -> Unit = {
                 AlbumHero(
                     title = title,
+                    sharedArt = LocalAlbumMotion.current(albumKey.encode()),
                     artist = artist,
                     artistClickable = artistClickable,
                     year = year,
@@ -325,6 +333,7 @@ internal fun AlbumDetailScreen(
                                     track = track,
                                     enrichment = enrichments[track.id],
                                     number = entry.number,
+                                    located = located.value == track.id,
                                     isCurrent = isCurrent,
                                     isPlaying = isCurrent && isPlaying,
                                     onClick = {
@@ -348,7 +357,21 @@ internal fun AlbumDetailScreen(
             title = title,
             collapsed = split || collapsed,
             onBack = onBack,
-            modifier = Modifier.align(Alignment.TopCenter)
+            modifier = Modifier.align(Alignment.TopCenter),
+            trailing = {
+                if (playable) AlbumLocator(ordered,currentMediaId) { id ->
+                    val row=entries.indexOfFirst { it is AlbumEntry.Song && it.track.id==id }
+                    if (row>=0) {
+                        located.value=id
+                        val target=row+(if(split) 2 else 3)+(if(hasVerifyRow) 1 else 0)
+                        scope.launch {
+                            if(reduced || kotlin.math.abs(target-listState.firstVisibleItemIndex)>12)
+                                listState.scrollToItem(target,-inset)
+                            else listState.animateScrollToItem(target,-inset)
+                        }
+                    }
+                }
+            }
         )
     }
 }
@@ -395,7 +418,7 @@ private fun AlbumHero(
     formats: List<String>,
     coverTrack: TrackEntity?,
     enrichments: Map<Long, TrackEnrichment>,
-    accent: Color, ink:SleeveInk, artworkMotion:Modifier,
+    accent: Color, ink:SleeveInk, artworkMotion:Modifier, sharedArt:Modifier,
     onOpenArtist: (String) -> Unit
 ) {
     Column(
@@ -435,6 +458,7 @@ private fun AlbumHero(
                     uri = LibraryRepository.trackUri(coverTrack.id),
                     size = 206.dp,
                     corner = 24.dp,
+                    modifier = sharedArt,
                     coverFile = enrichments[coverTrack.id]?.coverFile
                 )
             } else {
@@ -606,6 +630,7 @@ private fun AlbumTrackRow(
     track: TrackEntity,
     enrichment: TrackEnrichment?,
     number: Int,
+    located: Boolean,
     isCurrent: Boolean,
     isPlaying: Boolean,
     onClick: () -> Unit,
@@ -621,7 +646,11 @@ private fun AlbumTrackRow(
                 .padding(horizontal = 12.dp)
                 .heightIn(min = 56.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(if (isCurrent) Amber.copy(alpha = 0.09f) else Color.Transparent)
+                .background(when {
+                    located -> Teal.copy(alpha=.17f)
+                    isCurrent -> Amber.copy(alpha=.09f)
+                    else -> Color.Transparent
+                })
                 .then(
                     if (isCurrent) {
                         Modifier.semantics {

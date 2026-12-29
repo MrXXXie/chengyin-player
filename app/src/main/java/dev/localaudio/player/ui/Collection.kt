@@ -590,6 +590,7 @@ internal fun LibraryScreen(
                                             LibraryRepository.trackUri(cover.id),
                                             64.dp,
                                             12.dp,
+                                            modifier = LocalAlbumMotion.current(encoded),
                                             coverFile = enrichments[cover.id]?.coverFile
                                         )
                                     }
@@ -607,7 +608,7 @@ internal fun LibraryScreen(
                                     LibraryRepository.trackUri(cover.id),
                                     if (denseFont) 240.dp else 180.dp,
                                     14.dp,
-                                    Modifier.fillMaxSize(),
+                                    LocalAlbumMotion.current(encoded).fillMaxSize(),
                                     enrichments[cover.id]?.coverFile
                                 )
                             }

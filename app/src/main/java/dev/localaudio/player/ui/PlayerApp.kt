@@ -405,6 +405,18 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
             }
         }
         val libraryLookup = remember(resolvedData) { LibraryLookup() }
+        androidx.compose.runtime.DisposableEffect(libraryLookup) {
+            val app=context.applicationContext
+            val listener=object : android.content.ComponentCallbacks2 {
+                override fun onConfigurationChanged(newConfig:android.content.res.Configuration) = Unit
+                override fun onLowMemory() = libraryLookup.trim()
+                override fun onTrimMemory(level:Int) {
+                    if(level>=android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) libraryLookup.trim()
+                }
+            }
+            app.registerComponentCallbacks(listener)
+            onDispose { app.unregisterComponentCallbacks(listener) }
+        }
         val resolvedAlbumIndex = remember(resolvedData) { AlbumGrouping.index(resolvedData) }
         val snackbar = remember { SnackbarHostState() }
         val playbackSource = if (usbState.enabled) PlaybackSource.USB else PlaybackSource.SYSTEM
@@ -732,13 +744,19 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                     AnimatedContent(targetState = tab to detail.takeIf { tab == MainTab.LIBRARY }, label = "mainTab",
                         transitionSpec = {
                             when {
-                                !motion -> fadeIn(tween(110)) togetherWith fadeOut(tween(90))
+                                !motion -> fadeIn(tween(0)) togetherWith fadeOut(tween(0))
                                 targetState.first == MainTab.PLAYER ->
-                                    (fadeIn(tween(240)) + slideInVertically(tween(350)){ it/5 }) togetherWith
+                                    (fadeIn(tween(240)) + slideInVertically(tween(350)){ it/9 }) togetherWith
                                         (fadeOut(tween(180)) + scaleOut(tween(300),targetScale=.95f))
                                 initialState.first == MainTab.PLAYER ->
                                     (fadeIn(tween(250)) + scaleIn(tween(330),initialScale=.95f)) togetherWith
-                                        (fadeOut(tween(220)) + slideOutVertically(tween(320)){ it/5 })
+                                        (fadeOut(tween(220)) + slideOutVertically(tween(320)){ it/9 })
+                                targetState.second?.startsWith("album:")==true ->
+                                    (fadeIn(tween(210)) + scaleIn(tween(310),initialScale=.97f)) togetherWith
+                                        (fadeOut(tween(160)) + scaleOut(tween(260),targetScale=1.025f))
+                                initialState.second?.startsWith("album:")==true ->
+                                    (fadeIn(tween(220)) + scaleIn(tween(280),initialScale=1.025f)) togetherWith
+                                        (fadeOut(tween(165)) + scaleOut(tween(240),targetScale=.97f))
                                 else -> fadeIn(tween(180)) togetherWith fadeOut(tween(150))
                             }
                         }) { (current, route) ->
@@ -747,6 +765,13 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                             Modifier.sharedElement(rememberSharedContentState("cover:$activeId"), visibility,
                                         boundsTransform = { _,_ -> tween(if(motion) 370 else 0, easing=FastOutSlowInEasing) })
                         }
+                        val albumMotion: @Composable (String) -> Modifier = { encoded ->
+                            if (!motion || current != MainTab.LIBRARY) Modifier else with(shared) {
+                                Modifier.sharedElement(rememberSharedContentState("album-art:$encoded"), visibility,
+                                    boundsTransform = { _,_ -> tween(315,easing=FastOutSlowInEasing) })
+                            }
+                        }
+                        androidx.compose.runtime.CompositionLocalProvider(LocalAlbumMotion provides albumMotion) {
                         Box(
                             modifier = Modifier
                                 .padding(padding)
@@ -793,8 +818,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                 val key = if (route.startsWith("album:")) AlbumKey.decode(route.removePrefix("album:")) else null
                                 if (key != null) {
                                     val members = remember(resolvedAlbumIndex, key, resolvedData) {
-                                        val ids = resolvedAlbumIndex.members(key).map { it.id }.toSet()
-                                        resolvedData.filter { it.id in ids }
+                                        resolvedAlbumIndex.members(key)
                                     }
                                     val verified = rememberAlbumOrder(members)
                                     val albumPending = verified.ready != true
@@ -1023,6 +1047,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                     outputState = outputState
                                 )
                                 else -> Unit // Bottom-bar shortcuts open a library page or overlay.
+                            }
                             }
                         }
                     }
@@ -1393,11 +1418,19 @@ private fun NowPlayingBar(
             Row(Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 TrackArtwork(artworkId, artworkUri, 46.dp, 12.dp, coverModifier, coverFile)
-                Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                    Text(title.ifBlank { "未知曲目" }, fontSize = 15.sp, color = TextPrimary,
+                AnimatedContent(Triple(artworkId,title,artist.ifBlank { statusLabel }),
+                    modifier=Modifier.weight(1f).padding(horizontal=10.dp),
+                    transitionSpec={
+                        if(reduced) fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                        else (fadeIn(tween(170)) + slideInVertically(tween(205)){it/4}) togetherWith
+                            (fadeOut(tween(110)) + slideOutVertically(tween(145)){-it/4})
+                    },label="miniCredits") { credits ->
+                Column {
+                    Text(credits.second.ifBlank { "未知曲目" }, fontSize = 15.sp, color = TextPrimary,
                         maxLines = 1, fontWeight = FontWeight.Bold, overflow = TextOverflow.Ellipsis)
-                    Text(artist.ifBlank { statusLabel }, fontSize = 12.sp, color = ink,
+                    Text(credits.third, fontSize = 12.sp, color = ink,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
                 }
                 IconButton(onClick = onToggle, enabled = enabled, modifier = Modifier.background(ink, CircleShape)) {
                     Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,

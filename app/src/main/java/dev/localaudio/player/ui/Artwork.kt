@@ -65,7 +65,7 @@ private const val COLOR_PX = 64
 
 private fun newBitmapLru(maxKb: Int): LruCache<String, Bitmap> =
     object : LruCache<String, Bitmap>(maxKb) {
-        override fun sizeOf(key: String, value: Bitmap): Int = max(1, value.byteCount / 1024)
+        override fun sizeOf(key: String, value: Bitmap): Int = max(1, ((value.allocationByteCount.toLong()+1023)/1024).toInt())
     }
 
 private val artBudgetKb = (Runtime.getRuntime().maxMemory() / 1024 / 20).toInt().coerceIn(8 * 1024, 24 * 1024)
@@ -81,10 +81,24 @@ private fun cacheKey(trackId: Long, coverFile: String?, px: Int, uri: String? = 
     return "$trackId|$px|$stamp|${coverFile.orEmpty()}|${uri.orEmpty()}"
 }
 
-// A validated cover file is shown ahead of embedded artwork, so the embedded URI
-// cannot split the cache for the same displayed image.
+// Only a successful explicit-file decode is shared across tracks. Embedded fallbacks stay isolated.
 private fun artKey(trackId: Long, coverFile: String?, px: Int, uri: String?): String =
-    cacheKey(trackId, coverFile, px, if (coverFile.isNullOrBlank()) uri else null)
+    if (coverFile.isNullOrBlank()) cacheKey(trackId,null,px,uri)
+    else "file|" + cacheKey(0,coverFile,px)
+
+private suspend fun loadDisplayBitmap(cache:LruCache<String,Bitmap>, context:Context, trackId:Long,
+    uri:Uri?, file:String?, px:Int):Bitmap? {
+    if (!file.isNullOrBlank()) {
+        val shared = cachedArt(cache,artKey(trackId,file,px,null)) {
+            withContext(Dispatchers.IO) { decodeScaledFile(file,px) }
+        }
+        if(shared!=null) return shared
+    }
+    if(uri==null) return null
+    return cachedArt(cache,artKey(trackId,null,px,uri.toString())) {
+        decodeArtwork(context,uri,null,px)
+    }
+}
 
 private fun decodeScaledFile(path: String?, maxPx: Int): Bitmap? {
     if (path.isNullOrBlank()) return null
@@ -172,6 +186,15 @@ private suspend fun <T:Any> cachedArt(cache:LruCache<String,T>,key:String,load:s
     }
 }
 
+// Synchronous cache hit only. An embedded fallback for a failed file is never shared.
+internal fun peekSleeve(id:Long, uri:Uri?, file:String?):Bitmap? {
+    if(id<0) return null
+    val path=uri?.toString()
+    return artCache.get(artKey(id,file,COVER_PX,path))
+        ?: artCache.get(artKey(id,file,GRID_PX,path))
+        ?: artCache.get(artKey(id,file,THUMB_PX,path))
+}
+
 @Composable
 internal fun rememberSleeveLoader(): suspend (Long, Uri?, String?) -> Bitmap? {
     val context = LocalContext.current
@@ -191,8 +214,7 @@ private suspend fun loadArtwork(
     coverFile: String?,
     maxPx: Int
 ): Bitmap? {
-    val key = artKey(trackId, coverFile, maxPx, uri?.toString())
-    return cachedArt(artCache,key) { decodeArtwork(context,uri,coverFile,maxPx) }
+    return loadDisplayBitmap(artCache,context,trackId,uri,coverFile,maxPx)
 }
 
 @Composable
@@ -211,7 +233,7 @@ fun TrackArtwork(
         else -> COVER_PX
     }
     val key = artKey(trackId, coverFile, px, uri?.toString())
-    var art by remember(key) {
+    var art by remember(trackId,uri,key) {
         val fallback = when (px) {
             COVER_PX -> GRID_PX
             GRID_PX -> THUMB_PX
@@ -219,7 +241,7 @@ fun TrackArtwork(
         }
         mutableStateOf(artCache.get(key) ?: artCache.get(artKey(trackId,coverFile,fallback,uri?.toString())))
     }
-    LaunchedEffect(key, uri) {
+    LaunchedEffect(key, uri, trackId) {
         if (uri != null || !coverFile.isNullOrBlank()) {
             art = loadArtwork(context, trackId, uri, coverFile, px)
         } else {
@@ -290,13 +312,13 @@ fun rememberArtworkBitmap(trackId: Long, uri: Uri?, px: Int = BG_PX, coverFile: 
     val context = LocalContext.current
     val target = px.coerceIn(48, BG_PX)
     val key = artKey(trackId, coverFile, target, uri?.toString())
-    var bmp by remember(key) { mutableStateOf(bgCache.get(key)) }
-    LaunchedEffect(key, uri) {
+    var bmp by remember(trackId,uri,key) { mutableStateOf(bgCache.get(key)) }
+    LaunchedEffect(key, uri, trackId) {
         if (uri == null && coverFile.isNullOrBlank()) {
             bmp = null
             return@LaunchedEffect
         }
-        bmp=cachedArt(bgCache,key) { decodeArtwork(context,uri,coverFile,target) }
+        bmp=loadDisplayBitmap(bgCache,context,trackId,uri,coverFile,target)
     }
     return bmp
 }
@@ -307,7 +329,7 @@ fun rememberArtworkColor(trackId: Long, uri: Uri? = null, coverFile: String? = n
     val context = LocalContext.current
     val light = lightPalette.value
     // The extracted accent is clamped per palette, so light/dark results live under separate keys.
-    val key = artKey(trackId, coverFile, COLOR_PX, uri?.toString()) + if (light) "|light" else "|dark"
+    val key = cacheKey(trackId, coverFile, COLOR_PX, uri?.toString()) + if (light) "|light" else "|dark"
     var color by remember(key) { mutableStateOf(colorCache.get(key) ?: Amber) }
     LaunchedEffect(key, uri) {
         colorCache.get(key)?.let {
@@ -340,12 +362,15 @@ fun rememberReduceMotion(): Boolean {
 /** Called from Activity.onTrimMemory to release cached artwork promptly under memory pressure. */
 fun trimArtworkCaches(level: Int) {
     wallpaperCache.evictAll()
-    if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_MODERATE) {
+    if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+        level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
         artCache.evictAll()
         bgCache.evictAll()
         colorCache.evictAll()
     } else if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+        artCache.trimToSize(minOf(artCache.size()/2,4096))
         bgCache.evictAll()
+        colorCache.evictAll()
     } else if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
         artCache.trimToSize(artCache.size() / 2)
         bgCache.evictAll()

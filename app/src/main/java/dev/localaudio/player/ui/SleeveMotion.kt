@@ -21,30 +21,35 @@ import kotlinx.coroutines.*
 @Composable
 internal fun SleeveMotion(id:Long, uri:Uri?, file:String?, direction:Int, reduced:Boolean, tone:Color) {
     val load = rememberSleeveLoader()
-    var front by remember { mutableStateOf<Bitmap?>(null) }
+    var front by remember { mutableStateOf(peekSleeve(id,uri,file)) }
+    var opening by remember { mutableStateOf(true) }
+    var upgrade by remember { mutableStateOf(false) }
     var back by remember { mutableStateOf<Bitmap?>(null) }
     var sign by remember { mutableIntStateOf(1) }
     val progress = remember { Animatable(1f) }
     LaunchedEffect(id,uri,file,reduced,load) {
+        val initial=opening
+        opening=false
         if (progress.value < .5f && back != null) front = back
         back = null
         progress.snapTo(1f)
         val pending = async { load(id,uri,file) }
         // Do not leave a previous track's image under new credits on slow SAF providers.
-        if (reduced || id < 0) front = null
-        if (front != null && withTimeoutOrNull(150L) { pending.join(); true } != true) front = null
+        if ((!initial && reduced) || id < 0) front = null
+        if (!initial && front != null && withTimeoutOrNull(150L) { pending.join(); true } != true) front = null
         val next = pending.await()
         ensureActive()
         if (next === front || reduced || next == null) {
             front = next
             return@LaunchedEffect
         }
-        sign = direction
+        upgrade = initial && front!=null
+        sign = if(upgrade) 0 else direction
         back = front
         progress.snapTo(0f)
         front = next
         try {
-            progress.animateTo(1f,tween(390,easing=FastOutSlowInEasing))
+            progress.animateTo(1f,tween(if(upgrade) 155 else 390,easing=FastOutSlowInEasing))
         } finally {
             if (isActive) back = null
         }
@@ -59,7 +64,7 @@ internal fun SleeveMotion(id:Long, uri:Uri?, file:String?, direction:Int, reduce
             Image(remember(bitmap){bitmap.asImageBitmap()},null,Modifier.matchParentSize().graphicsLayer {
                 val f = progress.value
                 translationX = -sign * size.width * .065f * f
-                scaleX = 1f + .14f*f
+                scaleX = if(upgrade) 1f else 1f + .14f*f
                 scaleY = scaleX
             },contentScale=ContentScale.Crop)
         }
@@ -68,7 +73,7 @@ internal fun SleeveMotion(id:Long, uri:Uri?, file:String?, direction:Int, reduce
                 val left = 1f-progress.value
                 alpha = 1f-left
                 translationX = sign * size.width * .095f * left
-                scaleX = 1f + .20f*left
+                scaleX = if(upgrade) 1f else 1f + .20f*left
                 scaleY = scaleX
             },contentScale=ContentScale.Crop)
         }

@@ -5,12 +5,20 @@ import dev.localaudio.player.data.SortField
 import dev.localaudio.player.data.TrackEntity
 import java.text.Normalizer
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
+import java.util.LinkedHashMap
 
 /** Per-library display keys. Never write a reading back to a tag or album identity. */
 internal class LibraryLookup {
     private data class Reading(val spelling: String, val initials: String)
-    private val cache = ConcurrentHashMap<String, Reading>()
+    // Bound both entry overhead and retained UTF-16 payload. Do ICU work outside the map lock.
+    private val cache = LinkedHashMap<String, Reading>(256, .75f, true)
+    private var characters = 0
+    private fun weight(key:String, value:Reading) = key.length + value.spelling.length + value.initials.length
+
+    fun trim() = synchronized(cache) {
+        cache.clear()
+        characters = 0
+    }
     private val latin by lazy {
         try {
             Transliterator.getInstance("Han-Latin; Latin-ASCII")
@@ -20,8 +28,10 @@ internal class LibraryLookup {
     }
 
     // Called from the background catalogue builder, never from a pointer or player callback.
-    private fun reading(name: String): Reading = cache.computeIfAbsent(name) {
-        val text = Normalizer.normalize(it.take(512), Normalizer.Form.NFKC)
+    private fun reading(name: String): Reading {
+        val key=name.take(512)
+        synchronized(cache) { cache[key]?.let { return it } }
+        val text = Normalizer.normalize(key, Normalizer.Form.NFKC)
         val folded = if (text.all { c -> c.code < 128 }) text else {
             val converter = latin
             if (converter == null) text else synchronized(converter) { converter.transliterate(text) }
@@ -36,7 +46,21 @@ internal class LibraryLookup {
                 start = false
             } else start = true
         }
-        Reading(full.toString(), short.toString())
+        val result=Reading(full.toString(), short.toString())
+        synchronized(cache) {
+            cache[key]?.let { return it }
+            cache[key]=result
+            characters+=weight(key,result)
+            if(cache.size>16_384 || characters>640_000) {
+                val entries=cache.entries.iterator()
+                while((cache.size>16_384 || characters>640_000) && entries.hasNext()) {
+                    val entry=entries.next()
+                    characters-=weight(entry.key,entry.value)
+                    entries.remove()
+                }
+            }
+        }
+        return result
     }
 
     fun section(name: String): String {
