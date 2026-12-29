@@ -9,8 +9,8 @@
 | 已公开版本 | [稳定版 v1.2.4](https://github.com/MrXXXie/chengyin-player/releases/tag/v1.2.4) · [独立 QA 预发布版 v1.5.0-rc.5 / 31](https://github.com/MrXXXie/chengyin-player/releases/tag/v1.5.0-rc.5) |
 | 可复现起点 | RC5 公开标签指向 `51c43a0`，对应[验收摘要](docs/RC5.md)。开发前检查最新 main、目标分支和未提交修改，不强行退回旧标签 |
 | 送审候选 | [PR #3](https://github.com/MrXXXie/chengyin-player/pull/3) · `fix/rc5-audio-reliability` · 交接 `1d5c47f`，应用源码 `9ec403f`。含[导航修复](docs/RC5_NAVIGATION.md)与[音频可靠性修复](docs/RC5_AUDIO_RELIABILITY.md)，复核不切换候选 |
-| 本轮独立验证 | `qa/rc5-reliability-baselines` · `a0cbba6`。按用户优先级并行做音频长跑、C1 授权、离线回归、AudioTrace 和 U2 / M1 [万首基线](docs/RC5_RELIABILITY_LAB.md)，未改主应用、未发布 |
-| 下一项 | **A05：10 秒样本播放到约 8.5 秒实拔 DAC**，按[真机清单](docs/RC5_AUDIO_DEVICE.md)补换流、Native 连播与回录。无设备先拆分万首热搜耗时（本轮 P95 中位数 427.9 ms，目标 ≤150 ms），另跟进加速 Native 跨速预读未命中 |
+| 本轮独立优化 | `perf/rc5-library-startup-search` · 受测 `1f356ef`，从[上轮基线](docs/RC5_RELIABILITY_LAB.md)分出。按用户要求优先 U2 / M1 / M3，音频回归为推送前置条件。[万首对照](docs/RC5_LIBRARY_PERF.md)：热搜 P95 中位数 453.65 → 186.71 ms，首条曲目可见 6550.93 → 2825.79 ms。未发布 |
+| 下一项 | 继续拆分首搜、输入法、绘制与无障碍读回耗时，用同一台真机核验 150 ms 目标。实物仍优先 **A05：10 秒样本播放到约 8.5 秒实拔 DAC**，按[真机清单](docs/RC5_AUDIO_DEVICE.md)补播放中搜索、换流、Native 连播与回录 |
 | 并行保留 | 1.5 正式签名、旧正式包保数据升级、实物音频验收。设备不可用时继续独立软件项 |
 | 产品顺序 | 先让用户快速找到音乐并流畅操作，再优化 Android 内存，随后扩展解码兼容性，最后整合到 2.0 |
 

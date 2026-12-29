@@ -4,6 +4,13 @@
 
 [RC5 已通过及未执行项](docs/RC5.md) · [下一阶段与历史计划](ROADMAP.md) · [正式发布条件](docs/RELEASE_CHECKLIST.md)
 
+## RC5 后续 · U2 / M1 / M3 曲库加速与音频门槛（未发布）
+
+- 从 `51d0269` 新开 `perf/rc5-library-startup-search`；应用变更 `e6e36a3`、受测 `1f356ef`。[原版与优化版逐轮对照](docs/RC5_LIBRARY_PERF.md) · [脱敏读数](docs/RC5_LIBRARY_PERF_RESULTS.json)。[PR #3](https://github.com/MrXXXie/chengyin-player/pull/3) 沿用原候选。
+- **模拟器**：同配置全新 AVD 各 3 轮，万首热搜 P95 中位数 453.65 → 186.71 ms，启动至首条可见 6550.93 → 2825.79 ms；系统首屏另计。优化版另三轮深度回归的中位数为 179.89 ms，六轮热搜 P95 均未达到 ≤150 ms 的目标。
+- **PASS（软件）**：30/30 主机检查、ARM64 完整 QA、Lint 无新增，8 个 .so 与原版逐个同哈希。检索 512 首 × 133 组对照、快速输入与整专辑检查；33 项播放回归、SAF 与 WV+WVC、20 轮原强度压力及额外一轮并发搜索通过。
+- **开发失败与修正**：第一次长跑第 8 轮暴露测试探针 clear/add 空窗，固定交错复现后改为单槽替换，未更改播放器或验收标准，重新全跑。**NOT RUN**：真机和 DAC。下一步：继续拆分首搜、输入法、绘制与无障碍读回耗时，用同一台真机核验 150 ms 目标，以及 [A05 实物拔出](docs/RC5_AUDIO_DEVICE.md)。
+
 ## RC5 后续 · 独立可靠性回归与 U2 / M1 万首基线（未发布）
 
 - 送审 [PR #3](https://github.com/MrXXXie/chengyin-player/pull/3) 固定在 `1d5c47f`。本轮从该提交分出 `qa/rc5-reliability-baselines`，测试源码 `a0cbba6`，无主应用修改。见[复跑条件与逐项边界](docs/RC5_RELIABILITY_LAB.md)及[脱敏实测值](docs/RC5_RELIABILITY_RESULTS.json)。
