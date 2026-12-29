@@ -528,6 +528,11 @@ private fun testPlanner() {
         checkEq("plan memo preserves updatedAt", 42L, plan.memo.updatedAt)
     }
 
+    val fallback = PlaybackRestorePlanner.plan(memo.copy(source = PlaybackSource.USB),
+        mapOf(3L to queued[2].copy(durationMs = 0)))!!
+    checkEq("USB fallback never borrows missing track duration", 0L, fallback.memo.durationMs)
+    checkEq("USB fallback never borrows missing track position", 0L, fallback.positionMs)
+
     // 全部可解析：当前项保留，进度保留，元数据刷新
     val availableAll = mapOf(
         1L to queued[0],

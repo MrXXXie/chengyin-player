@@ -46,7 +46,10 @@ internal class DirectControl {
             }
         }
 
-        fun detached(selected: String, removed: String) = selected.isNotBlank() && selected == removed
+        // Android can reuse a bus path. A delayed broadcast for another VID/PID must not
+        // invalidate the new selection. Older installations can have a path only.
+        fun detached(selected: String, removed: String, identity: String = "", removedIdentity: String = "") =
+            selected.isNotBlank() && selected == removed && (identity.isBlank() || identity == removedIdentity)
 
         fun resumePosition(previous: Long, next: Long, position: Long, duration: Long): Long =
             if (previous == next && position > 0 && (duration <= 0 || position < duration)) position else 0

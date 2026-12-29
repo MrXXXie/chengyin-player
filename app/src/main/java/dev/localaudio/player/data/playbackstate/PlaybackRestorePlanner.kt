@@ -76,7 +76,8 @@ object PlaybackRestorePlanner {
         }
 
         val currentItem = items[newIndex]
-        val durationMs = if (currentItem.durationMs > 0L) currentItem.durationMs else safe.durationMs
+        // A saved clock belongs to one track, never to the neighbouring fallback.
+        val durationMs = if (sameTrack && currentItem.durationMs == 0L) safe.durationMs else currentItem.durationMs
         val positionMs = if (sameTrack) PlaybackStateCodec.resumablePosition(
             safe.source, safe.positionMs, durationMs
         ) else 0L

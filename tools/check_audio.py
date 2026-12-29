@@ -8,7 +8,7 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 AUDIO = ROOT / "app/src/main/java/dev/localaudio/player/audio"
-CHECKS = ("DirectControl", "TrackQueue", "DirectPcm", "DirectHealth", "Dsd", "Spectrum", "Meter", "AiffLayout", "DstBoundary", "DecodeAhead")
+CHECKS = ("DirectControl", "TrackQueue", "DirectPcm", "DirectHealth", "Dsd", "Spectrum", "Meter", "AiffLayout", "DstBoundary", "DecodeAhead", "PlaybackState")
 SOURCES = ("DecodeAhead", "DirectControl", "UsbDirectModels", "../playback/TrackQueue", "../data/ImportPolicy", "DirectSeek", "WavLayout", "AiffLayout", "LeftAlignedPcm", "DirectHealth", "DsdFiles", "SacdImage", "NativeDsdOutput", "SpectrumAnalyzer")
 
 
@@ -26,6 +26,9 @@ def main():
     lib = args.gradle_home.resolve() / "lib"
     aar = unique(ROOT / "local-maven", "**/usbdac-*.aar")
     sources = [AUDIO / f"{name}.kt" for name in SOURCES]
+    data = AUDIO.parent / "data"
+    sources += [data / "store" / name for name in ("Json.kt", "AtomicFiles.kt")]
+    sources += sorted((data / "playbackstate").glob("*.kt"))
     sources += [ROOT / "tools" / f"{name}Check.kt" for name in CHECKS]
     with tempfile.TemporaryDirectory(prefix="chengyin-audio-") as tmp:
         driver = Path(tmp) / "usbdac.jar"
@@ -44,7 +47,7 @@ def main():
         ], check=True)
         for name in CHECKS:
             subprocess.run(["java", "-cp", str(tests) + os.pathsep + cp, f"{name}CheckKt"],
-                           check=True, timeout=90)
+                           cwd=ROOT, check=True, timeout=90)
 
 
 if __name__ == "__main__":

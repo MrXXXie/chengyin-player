@@ -447,7 +447,7 @@ fun OutputScreen(
                         "格式",
                         when {
                             !ready -> "待回读"
-                            usbState.dsd -> usbState.dsdTransport.ifBlank { "DoP" }
+                            usbState.dsd -> usbState.dsdTransport
                             else -> "${usbState.outputBits} bit PCM"
                         },
                         Modifier.weight(1f)

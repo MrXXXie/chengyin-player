@@ -9,6 +9,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import dev.localaudio.player.audio.DirectLease
+import dev.localaudio.player.audio.serviceKey
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -124,7 +125,7 @@ class DirectService : Service() {
             }
         }
         scope.launch {
-            UsbDirectStore.state.distinctUntilChangedBy { listOf(it.active,it.paused,it.trackId,it.title,it.focusRequest,it.isError) }
+            UsbDirectStore.state.distinctUntilChangedBy { it.serviceKey }
                 .collectLatest { state ->
                     val active=state.active
                     val paused=state.paused

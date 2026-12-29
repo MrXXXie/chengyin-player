@@ -1783,8 +1783,8 @@ private fun UsbDirectPlayerScreen(
                 state.focusRequest != 0L -> "等待焦点"
                 !state.streamReady -> if (state.paused) "已暂停" else "正在协商"
                 state.paused -> "已暂停 · 末次协商"
-                state.dsd && bpVerified -> "DSD ${state.dsdTransport.ifBlank { "DoP" }} · Verified"
-                state.dsd -> "DSD ${state.dsdTransport.ifBlank { "DoP" }}"
+                state.dsd && bpVerified -> "DSD ${state.dsdTransport} · Verified"
+                state.dsd -> "DSD ${state.dsdTransport}"
                 state.trackId < 0 -> bpText
                 state.dsp -> "DSP · 非源码位精确"
                 state.lossless && bpVerified -> "位深保持 · 驱动已验证"
@@ -1821,7 +1821,8 @@ private fun UsbDirectPlayerScreen(
         Spacer(Modifier.height(8.dp))
         Box(Modifier.fillMaxWidth().height(96.dp), contentAlignment = Alignment.Center) {
             if (state.dsd) {
-                Text("DSD · ${state.dsdTransport.ifBlank { "DoP" }} 原样直通  /  DSP 自动旁路", color = Teal,
+                Text(if (state.streamReady) "DSD · ${state.dsdTransport} 原样直通  /  DSP 自动旁路"
+                    else "DSD · 暂无活动传输", color = if (state.streamReady) Teal else TextSecondary,
                     style = MaterialTheme.typography.labelMedium)
             } else {
                 SpectrumPanel(active = isPlaying, dsp = state.dsp, modifier = Modifier.fillMaxWidth())
@@ -1972,7 +1973,7 @@ private fun UsbDirectPlayerScreen(
                         "位",
                         when {
                             !state.streamReady -> "暂无活动传输"
-                            state.dsd -> "DSD 原始比特 · ${state.dsdTransport.ifBlank { "DoP" }} 封装 · EQ/DSP 旁路"
+                            state.dsd -> "DSD 原始比特 · ${state.dsdTransport} 封装 · EQ/DSP 旁路"
                             state.dsp -> "应用内 PEQ · ${state.dspLabel}（非源码位精确）"
                             state.lossless -> if (bpVerified) "位深保持 · 驱动已验证" else "位深保持 · 驱动未验证"
                             state.sourceInfo.isBlank() -> "等待协商"
@@ -1984,7 +1985,8 @@ private fun UsbDirectPlayerScreen(
                         EvidenceLine(
                             "CRC",
                             when {
-                                state.dsd -> "写入 ${state.dsdTransport.ifBlank { "DoP" }} 的 DSD 数据 CRC32=${state.pcmCrc32}（非环回）"
+                                state.dsd && state.dsdTransport.isBlank() -> "DSD 数据 CRC32=${state.pcmCrc32}（传输未确认）"
+                                state.dsd -> "写入 ${state.dsdTransport} 的 DSD 数据 CRC32=${state.pcmCrc32}（非环回）"
                                 state.dsp -> "写入 DAC 的 DSP PCM CRC32=${state.pcmCrc32}（非环回）"
                                 else -> "写入 usbdac 队列的 PCM CRC32=${state.pcmCrc32}（非环回）"
                             },

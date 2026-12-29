@@ -11,8 +11,11 @@ import java.io.File
 
 /** QA-only. Synthetic files in app cache, no USB session, media scan or audio playback. */
 class OfflineTraceProbe : Instrumentation() {
+    private var direct: String? = null
+
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
+        direct = arguments?.getString("direct")
         start()
     }
 
@@ -21,6 +24,12 @@ class OfflineTraceProbe : Instrumentation() {
         val result = runCatching {
             val ctx = targetContext
             check(ctx.packageName == "dev.localaudio.player.qa.integration" && BuildConfig.DEBUG)
+            direct?.let { token ->
+                check(android.os.Build.HARDWARE in setOf("ranchu", "goldfish"))
+                check(token.matches(Regex("cy-direct-[0-9a-f]{16}")))
+                DirectWorkerProbe(this, File(ctx.cacheDir, token), report).run()
+                return@runCatching
+            }
             val dir = File(ctx.cacheDir, "SIMULATED23")
             @Suppress("UNCHECKED_CAST")
             val locations = LibraryRepository::class.java.getDeclaredField("locations")

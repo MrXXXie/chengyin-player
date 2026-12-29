@@ -132,7 +132,7 @@ internal fun PlaybackSessionHost(
             }
             val plan = PlaybackRestorePlanner.plan(memo, availableUsb) ?: return@LaunchedEffect
             if (UsbDirectPlayer.restorePaused(plan.items.map { byId.getValue(it.id) }, plan.index,
-                    plan.positionMs, plan.memo.shuffleHistory, plan.memo.shuffleUpcoming)) {
+                    plan.positionMs, plan.memo.durationMs, plan.memo.shuffleHistory, plan.memo.shuffleUpcoming)) {
                 onMessage("已恢复 USB 队列 · 暂停中" +
                     if (plan.missingIds.isEmpty()) "" else " · 跳过 ${plan.missingIds.size} 首不可用曲目")
             }
