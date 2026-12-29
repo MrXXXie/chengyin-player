@@ -78,8 +78,7 @@ internal class TrackSearch(
     suspend fun filter(terms: List<String>): List<TrackEntity> {
         if (terms.isEmpty()) return data
         val ctx = coroutineContext
-        val bits = index
-        val candidates = if (bits == null) null else BitSet(slots).apply {
+        fun candidates(bits: Array<BitSet>) = BitSet(slots).apply {
             set(0, slots)
             for (term in terms) {
                 ctx.ensureActive()
@@ -88,21 +87,28 @@ internal class TrackSearch(
                 for (c in term) {
                     val code = fold(c)
                     and(bits[if (previous < 0) code and 255 else pair(previous, code)])
-                    if (isEmpty) return emptyList()
+                    if (isEmpty) return@apply
                     previous = code
                 }
             }
         }
         val found = ArrayList<TrackEntity>()
-        var slot = candidates?.nextSetBit(0) ?: 0
-        while (slot in 0 until slots) {
+        var selected: BitSet? = null
+        var slot = 0
+        while (slot < slots) {
             ctx.ensureActive()
+            // A first edit can race index construction. Pick up a newly
+            // published table at a slot boundary, without waiting, restarting
+            // the scan or revisiting either member of a completed pair.
+            if (selected == null && slot % 64 == 0) selected = index?.let(::candidates)
+            slot = selected?.nextSetBit(slot) ?: slot
+            if (slot < 0) break
             val start = slot * stride
             for (i in start until minOf(start + stride, data.size)) {
                 val t = data[i]
                 if (terms.all { matches(t, it) }) found.add(t)
             }
-            slot = candidates?.nextSetBit(slot + 1) ?: (slot + 1)
+            slot++
         }
         return found
     }

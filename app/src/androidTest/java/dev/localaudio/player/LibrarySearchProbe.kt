@@ -167,6 +167,33 @@ internal class LibrarySearchProbe(private val runner: Instrumentation, private v
             check(index.filter(listOf("marker", "token")).isEmpty())
             check(index.filter(listOf("token")) == listOf(b))
         }
+        // Publish the real index during a cold scan, at an exact row rather
+        // than relying on how quickly two threads happen to run. The prefix
+        // and odd tail must each match once; most intervening rows are skipped.
+        for (count in listOf(513, 32769)) {
+            lateinit var cold: TrackSearch
+            var preparing = false
+            var scans = 0
+            val during = object : AbstractList<TrackEntity>() {
+                override val size = count
+                override fun get(index: Int): TrackEntity {
+                    if (!preparing && ++scans == 9) {
+                        preparing = true
+                        runBlocking { cold.prepare() }
+                        preparing = false
+                    }
+                    return when (index) {
+                        2 -> a
+                        3 -> b
+                        count - 1 -> tail
+                        else -> filler
+                    }
+                }
+            }
+            cold = TrackSearch(during, LibraryLookup())
+            check(cold.filter(listOf("marker")) == listOf(a, tail))
+            check(scans in 9 until count / 2)
+        }
         report.appendLine("PASS search-equivalence rows=${tracks.size} queries=${queries.size}")
         report.appendLine("PASS scale-index 32768 32769 50000 65536 65537 ICU parity")
     }
