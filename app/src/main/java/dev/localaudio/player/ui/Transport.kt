@@ -4,6 +4,12 @@ import android.content.Context
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -109,21 +115,24 @@ internal fun rememberTransport(
     val direct = usb.enabled
     var visible by remember(direct) { mutableStateOf(false) }
     val c = controller
-    val rawRows = if (direct) remember(queue.items) {
-        queue.items.map { QueueRow(it.id.toString(), it.title, it.artist) }
-    } else system
-    val library = remember(tracks) { tracks.associateBy { it.id } }
-    val rows = remember(rawRows, metadata, library) {
-        rawRows.map { row ->
-            val id = row.id.toLongOrNull()
+    // Resolve only the active path. Opening the sheet no longer builds a parallel track list.
+    val hasQueue=if(direct) queue.items.isNotEmpty() else system.isNotEmpty()
+    val library = remember(tracks,hasQueue) {
+        if(hasQueue) tracks.associateBy { it.id } else emptyMap()
+    }
+    val rows = remember(direct, if(direct) queue.items else system, metadata, library) {
+        fun display(rawId:String,title:String,artist:String):QueueRow {
+            val id = rawId.toLongOrNull()
             val info = metadata[id]
             val local = library[id]
-            row.copy(title=info?.title ?: local?.title ?: row.title,
-                artist=dev.localaudio.player.data.MatchRules.artistLabel(info?.artist ?: local?.artist ?: row.artist,
+            return QueueRow(rawId,title=info?.title ?: local?.title ?: title,
+                artist=dev.localaudio.player.data.MatchRules.artistLabel(info?.artist ?: local?.artist ?: artist,
                     info?.albumArtist.orEmpty().ifBlank { local?.albumArtist.orEmpty() }),
                 album=info?.album ?: local?.album.orEmpty(),
                 duration=local?.durationMs ?: 0L,cover=info?.coverFile)
         }
+        if(direct) queue.items.map { display(it.id.toString(),it.title,it.artist) }
+        else system.map { display(it.id,it.title,it.artist) }
     }
     val index = if (direct) remember(queue) { queue.items.indexOf(queue.selected) }
         else remember(c, revision, system) { c?.currentMediaItemIndex ?: -1 }
@@ -188,12 +197,18 @@ internal fun rememberTransport(
             else { c?.seekToDefaultPosition(i); c?.play() }
         },
         remove = ::removeRow,
-        move = { a, b -> if (direct) UsbDirectPlayer.move(a, b) else c?.moveMediaItem(a, b) }
+        move = { a, b ->
+            val expected=rows.getOrNull(a)?.id
+            if(expected!=null && b in rows.indices && a!=b) {
+                if(direct) {
+                    val snapshot=UsbDirectPlayer.queue.value.items
+                    if(snapshot.size==rows.size && snapshot[a].id.toString()==expected) UsbDirectPlayer.move(a,b)
+                } else if(c!=null && c.isConnected && c.mediaItemCount==rows.size &&
+                    c.getMediaItemAt(a).mediaId==expected) c.moveMediaItem(a,b)
+            }
+        }
     )
     if (visible) {
-        val available = remember(rows,library,metadata) {
-            rows.mapNotNull { row -> row.id.toLongOrNull()?.let { library[it]?.resolved(metadata[it]) } }
-        }
         fun reorder(ids: List<Long>): Boolean {
             if (direct) return UsbDirectPlayer.reorder(ids)
             val player = c ?: return false
@@ -209,7 +224,7 @@ internal fun rememberTransport(
             }
             return true
         }
-        QueueSheet(transport,available,::reorder) { visible = false }
+        QueueSheet(transport,library,metadata,::reorder) { visible = false }
     }
     return transport
 }
@@ -264,7 +279,8 @@ internal fun TransportBar(t: Transport, compact: Boolean = false) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun QueueSheet(t: Transport, tracks:List<TrackEntity>, reorder:(List<Long>)->Boolean, dismiss: () -> Unit) {
+private fun QueueSheet(t: Transport, library:Map<Long,TrackEntity>, metadata:Map<Long,TrackEnrichment>,
+    reorder:(List<Long>)->Boolean, dismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     val state = rememberLazyListState(initialFirstVisibleItemIndex = t.index.coerceAtLeast(0))
     val latest by rememberUpdatedState(t)
@@ -278,25 +294,69 @@ private fun QueueSheet(t: Transport, tracks:List<TrackEntity>, reorder:(List<Lon
         var undo by remember { mutableStateOf<(() -> Boolean)?>(null) }
         var undoText by remember { mutableStateOf("") }
         var sorting by remember { mutableStateOf(false) }
-        var saving by remember { mutableStateOf(false) }
-        val ids = remember(t.rows) { t.rows.mapNotNull { it.id.toLongOrNull() } }
-        if (saving) PlaylistDestination(ids) { saving=false }
-        if (sorting) ReorderDialog("队列",ids,tracks,{sorting=false}) { next ->
-            if (next != ids && reorder(next)) {
-                undoText="已按指定顺序排列"
-                undo={ reorder(ids) }
+        val reduced=rememberReduceMotion()
+        var saving by remember { mutableStateOf<List<Long>?>(null) }
+        var finding by rememberSaveable { mutableStateOf(false) }
+        var expanded by remember(t.rows) { mutableStateOf<String?>(null) }
+        var marked by remember(t.rows) { mutableIntStateOf(-1) }
+        LaunchedEffect(marked,finding) {
+            if(marked>=0 && !finding) {
+                kotlinx.coroutines.delay(1800)
+                marked=-1
             }
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("队列 · " + t.rows.size, Modifier.weight(1f), color = TextPrimary,
-                style = MaterialTheme.typography.titleMedium)
-            IconButton({saving=true},enabled=ids.isNotEmpty() && ids.size==t.rows.size) {
+        val unique=remember(t.rows) {
+            val seen=HashSet<String>()
+            t.rows.all { seen.add(it.id) }
+        }
+        val localIds=remember(t.rows,library) {
+            t.rows.all { row -> row.id.toLongOrNull()?.let { library.containsKey(it) } == true }
+        }
+        fun locate(i:Int) {
+            if(i !in t.rows.indices) return
+            expanded=null
+            marked=i
+            scope.launch {
+                if(reduced || kotlin.math.abs(i-state.firstVisibleItemIndex)>14) state.scrollToItem(i)
+                else state.animateScrollToItem(i)
+            }
+        }
+        saving?.let { selection -> PlaylistDestination(selection) { saving=null } }
+        if(sorting && (!unique || !localIds || t.rows.size<2)) LaunchedEffect(Unit) { sorting=false }
+        else if (sorting) {
+            val ids = remember(t.rows) { t.rows.map { it.id.toLong() } }
+            val tracks = remember(ids,library,metadata) { ids.map { library.getValue(it).resolved(metadata[it]) } }
+            ReorderDialog("队列",ids,tracks,{sorting=false}) { next ->
+            if (next != ids && reorder(next)) {
+                undoText="已按指定顺序排列"
+                undo={
+                    if(latest.rows.size!=next.size || next.indices.any { latest.rows[it].id.toLongOrNull()!=next[it] }) false
+                    else reorder(ids)
+                }
+            }
+            }
+        }
+        if(finding) {
+            androidx.activity.compose.BackHandler { finding=false;marked=-1 }
+            QueueFinder(t.rows,::locate) { finding=false;marked=-1 }
+        }
+        else Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(if(t.index in t.rows.indices) "${t.index+1} / ${t.rows.size}" else "队列 · ${t.rows.size}",
+                    color=TextPrimary,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.titleMedium)
+                Text(t.mode.label,color=TextSecondary,maxLines=1,overflow=TextOverflow.Ellipsis,
+                    style=MaterialTheme.typography.bodySmall)
+            }
+            IconButton({finding=true;expanded=null},enabled=t.rows.isNotEmpty()) {
+                Icon(Icons.Rounded.Search,"队列内查找",tint=TextPrimary)
+            }
+            IconButton({saving=t.rows.mapNotNull { it.id.toLongOrNull() }},enabled=t.rows.isNotEmpty() && localIds) {
                 Icon(Icons.Rounded.PlaylistAdd,"将队列保存为歌单",tint=TextPrimary)
             }
-            IconButton({sorting=true},enabled=ids.size>1 && ids.size==t.rows.size && tracks.size==ids.size) {
+            IconButton({sorting=true},enabled=t.rows.size>1 && unique && localIds) {
                 Icon(Icons.Rounded.Sort,"排列队列",tint=TextPrimary)
             }
-            IconButton({scope.launch { state.animateScrollToItem(t.index) }},enabled=t.index in t.rows.indices) {
+            IconButton({locate(t.index)},enabled=t.index in t.rows.indices) {
                 Icon(Icons.Rounded.MyLocation,"定位当前",tint=Amber)
             }
         }
@@ -305,25 +365,43 @@ private fun QueueSheet(t: Transport, tracks:List<TrackEntity>, reorder:(List<Lon
             undoText="已调整队列顺序"
             undo={
                 val now=latest.rows.indexOfFirst { it.id == id }
-                if (now < 0 || origin !in latest.rows.indices) false else {
+                if (now < 0 || origin !in latest.rows.indices || latest.rows.count { it.id==id }!=1) false else {
                     latest.move(now,origin)
                     true
                 }
             }
         }
+        var removing by remember(t.rows) { mutableIntStateOf(-1) }
+        fun removeAt(i:Int) {
+            val row=latest.rows.getOrNull(i) ?: return
+            if(!unique || row.id!=t.rows.getOrNull(i)?.id) return
+            val reverse=latest.remove(i) ?: return
+            undoText="已移出 · " + row.title.take(28)
+            undo=reverse
+            expanded=null
+        }
+        if(removing in t.rows.indices) AlertDialog(
+            onDismissRequest={removing=-1},title={Text("移出当前曲目？")},
+            text={Text("可能切换到其他歌曲或停止播放。原文件会保留。")},
+            confirmButton={TextButton({
+                val target=removing
+                removing=-1
+                if(target==latest.index) removeAt(target)
+            }) { Text("移出队列",color=Danger) }},
+            dismissButton={TextButton({removing=-1}) { Text("取消") }})
         val toastContext = LocalContext.current
         val restore = undo
         if (restore != null) Row(Modifier.fillMaxWidth().padding(horizontal=20.dp),
             verticalAlignment=Alignment.CenterVertically) {
-            Text(undoText,Modifier.weight(1f),color=TextSecondary)
+            Text(undoText,Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis,color=TextSecondary)
             TextButton({
                 if (!restore()) android.widget.Toast.makeText(toastContext,"队列已变化，无法撤销",android.widget.Toast.LENGTH_SHORT).show()
                 undo=null
             }) { Text("撤销") }
-        } else Text("拖动左侧手柄排序 · 移出队列不会删除文件",
+        } else if(!finding) Text(if(unique) "左滑展开操作 · 拖动手柄排序" else "存在重复曲目，已停用排序和移除",
             Modifier.padding(horizontal = 20.dp, vertical = 10.dp), color = TextSecondary,
             style = MaterialTheme.typography.bodySmall)
-        LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(.68f), state = state) {
+        LazyColumn(Modifier.fillMaxWidth().weight(1f,fill=false).heightIn(max=620.dp), state = state) {
             if (t.rows.isEmpty()) {
                 item {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 48.dp),
@@ -339,12 +417,29 @@ private fun QueueSheet(t: Transport, tracks:List<TrackEntity>, reorder:(List<Lon
                     }
                 }
             }
-            itemsIndexed(t.rows, key = { _, row -> row.id }) { i, row ->
+            itemsIndexed(t.rows, key = { idx, row -> if(unique) row.id else "$idx|${row.id}" }) { i, row ->
                 val active = i == t.index
+                val identity=if(unique) row.id else "$i|${row.id}"
+                val open=expanded==identity
+                fun moveTo(dest:Int) {
+                    if(!unique || i==dest || dest !in latest.rows.indices || latest.rows.getOrNull(i)?.id!=row.id) return
+                    rememberMove(row.id,i)
+                    expanded=null
+                    latest.move(i,dest)
+                }
+                val placement=if(reduced) Modifier else Modifier.animateItem(
+                    fadeInSpec=null,placementSpec=tween(160),fadeOutSpec=null)
+                Column(placement.fillMaxWidth().queueSwipe(identity) { show ->
+                    expanded=if(show) identity else null
+                }) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 68.dp)
-                    .background(if (active) RowCurrentTint else Surface1),
+                    .background(when {
+                        marked==i -> Amber.copy(alpha=.17f)
+                        active -> RowCurrentTint
+                        else -> Surface1
+                    }),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.DragHandle, "拖动排序", Modifier.size(48.dp)
+                    if(unique) Icon(Icons.Rounded.DragHandle, "拖动排序", Modifier.size(48.dp)
                         .semantics {
                             customActions = listOf(
                                 CustomAccessibilityAction("上移") { if (i > 0) { rememberMove(row.id,i); t.move(i, i-1) }; i > 0 },
@@ -354,10 +449,12 @@ private fun QueueSheet(t: Transport, tracks:List<TrackEntity>, reorder:(List<Lon
                         .pointerInput(row.id) {
                             var distance = 0f
                             var origin = 0
+                            var lastTarget = -1
                             var step = 68.dp.toPx()
                             detectDragGestures(onDragStart = {
                                 distance = 0f
                                 origin = latest.rows.indexOfFirst { it.id == row.id }
+                                lastTarget=origin
                                 // Rows can grow past 68dp with large fonts; track the measured row height.
                                 val measured = state.layoutInfo.visibleItemsInfo
                                     .firstOrNull { it.index == origin }?.size?.toFloat()
@@ -365,9 +462,12 @@ private fun QueueSheet(t: Transport, tracks:List<TrackEntity>, reorder:(List<Lon
                             }) { change, delta ->
                                 change.consume()
                                 distance += delta.y
-                                val from = latest.rows.indexOfFirst { it.id == row.id }
                                 val to = (origin + (distance / step).roundToInt())
                                     .coerceIn(0, latest.rows.lastIndex.coerceAtLeast(0))
+                                if (origin<0 || to==lastTarget) return@detectDragGestures
+                                val from=if(latest.rows.getOrNull(lastTarget)?.id==row.id) lastTarget
+                                    else latest.rows.indexOfFirst { it.id==row.id }
+                                lastTarget=to
                                 if (from >= 0 && to != from && to in latest.rows.indices) {
                                     rememberMove(row.id, origin)
                                     latest.move(from, to)
@@ -380,7 +480,13 @@ private fun QueueSheet(t: Transport, tracks:List<TrackEntity>, reorder:(List<Lon
                         TrackArtwork(id,dev.localaudio.player.data.LibraryRepository.trackUri(id),44.dp,coverFile=row.cover)
                         Spacer(Modifier.width(10.dp))
                     }
-                    Column(Modifier.weight(1f).clickable { t.select(i); dismiss() }
+                    Column(Modifier.weight(1f).combinedClickable(
+                        onClick={
+                            if(open) expanded=null
+                            else if(latest.rows.getOrNull(i)?.id==row.id) { latest.select(i); dismiss() }
+                        },
+                        onLongClickLabel="队列操作",
+                        onLongClick={expanded=if(open) null else identity})
                             .padding(vertical = 6.dp),
                         verticalArrangement = Arrangement.Center) {
                         Text(row.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -389,9 +495,24 @@ private fun QueueSheet(t: Transport, tracks:List<TrackEntity>, reorder:(List<Lon
                             overflow = TextOverflow.Ellipsis, color = TextSecondary, style = MaterialTheme.typography.bodySmall)
                     }
                     if (row.duration>0) Text(formatMs(row.duration),color=TextSecondary,style=TimeStyle)
-                    IconButton(onClick = { undoText="已移出队列，原文件保留"; undo=t.remove(i) }) {
-                        Icon(Icons.Rounded.Close, "移出队列", tint = TextSecondary)
+                    IconButton(onClick = { expanded=if(open) null else identity }) {
+                        Icon(if(open) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.MoreVert,
+                            if(open) "收起操作" else "队列操作", tint = TextSecondary)
                     }
+                }
+                AnimatedVisibility(open,enter=expandVertically(tween(if(reduced) 0 else 175)),
+                    exit=shrinkVertically(tween(if(reduced) 0 else 135))) {
+                    val after=if(i<t.index) t.index else t.index+1
+                    val songId=row.id.toLongOrNull()
+                    QueueCommands(
+                        next=if(unique && !active && t.index>=0 && after in t.rows.indices && after!=i)
+                            ({ moveTo(after) }) else null,
+                        end=if(unique && i!=t.rows.lastIndex) ({moveTo(t.rows.lastIndex)}) else null,
+                        save=if(songId!=null && songId in library) ({saving=listOf(songId);expanded=null}) else null,
+                        remove=if(unique) ({
+                            if(latest.index==i) removing=i else removeAt(i)
+                        }) else null)
+                }
                 }
             }
         }

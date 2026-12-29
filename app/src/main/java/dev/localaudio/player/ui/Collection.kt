@@ -146,6 +146,7 @@ internal fun LibraryScreen(
     }
     var detail by remember { mutableStateOf<TrackEntity?>(null) }
     var naming by remember { mutableStateOf<String?>(null) }
+    var duplicate by remember { mutableStateOf<Pair<String,List<Long>>?>(null) }
     var target by remember { mutableStateOf<List<Long>?>(null) }
     val history = rememberPrefs("recent")
     var recent by remember { mutableStateOf(history.getString("ids","").orEmpty()) }
@@ -227,7 +228,7 @@ internal fun LibraryScreen(
             android.widget.Toast.makeText(context,message,android.widget.Toast.LENGTH_LONG).show()
         }
     }
-    picking?.let { name -> SongPicker(name, data, lookup) { picking = null } }
+    picking?.let { name -> SongPicker(name, data, lookup, albumIndex) { picking = null } }
     if (dragging) PlaylistOrderDialog(lists[group].orEmpty(), data, { dragging=false }) {
         if (it != lists[group]) save(group,it)
     }
@@ -480,6 +481,7 @@ internal fun LibraryScreen(
                 if (query.isBlank() && !choosing && lists[group].orEmpty().size>1)
                     TextButton({dragging=true}) { Text("拖动排序") }
             }
+            if(group in lists) TextButton({ duplicate=group to lists.getValue(group) }) { Text("复制歌单") }
             if(group.isNotBlank() && group!="收藏") TextButton({naming=group}) {Text("重命名")}
             if(group.isNotBlank() && group!="收藏") IconButton({deleting=true}) {
                 Icon(Icons.Rounded.DeleteOutline,"删除歌单",tint=TextSecondary)
@@ -676,6 +678,17 @@ internal fun LibraryScreen(
                                 if(tab==LibraryTab.PLAYLISTS && name=="收藏") Text("内置歌单",style=MaterialTheme.typography.bodySmall,color=Amber)
                             }
                             Text("${items.size} 首",color=TextSecondary,style=MaterialTheme.typography.bodySmall)
+                            if(tab==LibraryTab.PLAYLISTS && name in lists) {
+                                var shortcuts by remember(name) { mutableStateOf(false) }
+                                Box {
+                                    IconButton({shortcuts=true}) { Icon(Icons.Rounded.MoreVert,"管理歌单 $name") }
+                                    DropdownMenu(shortcuts,{shortcuts=false},containerColor=Surface1) {
+                                        DropdownMenuItem({Text("添加歌曲")},{shortcuts=false;picking=name})
+                                        DropdownMenuItem({Text("复制歌单")},{shortcuts=false;duplicate=name to lists.getValue(name)})
+                                        if(name!="收藏") DropdownMenuItem({Text("重命名")},{shortcuts=false;naming=name})
+                                    }
+                                }
+                            }
                             if(tab==LibraryTab.FOLDERS && recentFolders) IconButton({
                                 visits=visits-name
                                 val editor = viewPrefs.edit().putString("visits",visits.joinToString("\u0000"))
@@ -744,6 +757,17 @@ internal fun LibraryScreen(
         },confirmButton={TextButton({detail=null}) {Text("完成")}})
     }
     target?.let { ids -> PlaylistDestination(ids) { target=null } }
+    duplicate?.let { (source, snapshot) ->
+        PlaylistNameDialog("", {duplicate=null}, copyFrom=source) { name ->
+            if(PlaylistStore.readAll(prefs)[source]!=snapshot) {
+                duplicate=null
+                notifyPlaylist(context,"原歌单已发生变化，请重新复制")
+            } else if(appendSongs(edits,context,name,snapshot,true)) {
+                duplicate=null
+                notifyPlaylist(context,"已复制为「$name」")
+            }
+        }
+    }
     naming?.let { old ->
         PlaylistNameDialog(old, {naming=null}) { name ->
             val ok = if (old.isBlank()) appendSongs(edits,context,name,emptyList(),true)
