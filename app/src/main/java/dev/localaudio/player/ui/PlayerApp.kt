@@ -993,7 +993,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                 }
                 if (browser == "home" && nova) {
                     AfterglowHome(resolvedData, resolvedAlbumIndex, enrichments,
-                        resolvedData.firstOrNull { it.id == activeId }, transport, playbackPosition, playbackDuration,
+                        remember(resolvedData,activeId) { resolvedData.firstOrNull { it.id == activeId } }, transport, playbackPosition, playbackDuration,
                         library = { browser = "" }, category = categoryAction,
                         search = { browser = "search" }, settings = { browser = ""; settingsOpen = true },
                         addMusic = { browser = ""; scanNow() },
@@ -1081,10 +1081,16 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
             if (showEq) {
                 EqScreen(onDismiss = { showEq = false })
             }
-            LaunchedEffect(activeId) { if (activeId < 0) lyricsTrackId = null }
+            // During rotation the media controller reconnects after saved UI state is restored.
+            LaunchedEffect(activeId, lyricsTrackId) {
+                if (activeId < 0 && lyricsTrackId != null) {
+                    kotlinx.coroutines.delay(2500)
+                    lyricsTrackId = null
+                }
+            }
             val lyricsId = lyricsTrackId?.let { activeId.takeIf { id -> id >= 0 } }
             if (lyricsId != null) {
-                val lt = tracks.firstOrNull { it.id == lyricsId }
+                val lt = remember(tracks,lyricsId) { tracks.firstOrNull { it.id == lyricsId } }
                 val saved = enrichments[lyricsId]
                 val le = lt?.localLyrics?.takeIf { it.isNotBlank() }?.let { lyric ->
                     (saved ?: TrackEnrichment(lyricsId, lt.title, lt.artist)).copy(
@@ -1296,7 +1302,7 @@ private fun NowPlayingBar(
         animationSpec = tween(280, easing = LinearEasing),
         label = "npProgress"
     )
-    if (LocalLook.current == 3) {
+    if (LocalLook.current in 3..4) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp)
             .clip(RoundedCornerShape(18.dp)).background(Surface2)
             .transportGestures(transport, true, onOpen).clickable(onClick = onOpen)) {

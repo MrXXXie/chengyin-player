@@ -91,9 +91,13 @@ internal fun AfterglowHome(tracks:List<TrackEntity>, index:AlbumIndex, tags:Map<
                     .clip(RoundedCornerShape(23.dp)).background(lerp(Surface1,ink.primary,if(light) .12f else .145f))
                     .clickable { if (current != null) player() else if (featured != null) openAlbum(featured) else addMusic() }) {
                     val side = minOf(204.dp,maxWidth*.38f)
-                    DotPrint(ink,Modifier.align(Alignment.CenterEnd).padding(end=side*.38f).size(side))
+                    DotPrint(ink,Modifier.align(Alignment.CenterEnd).padding(end=side*.68f).size(side))
                     if (featured != null) Box(Modifier.align(Alignment.CenterEnd).padding(end=13.dp)) {
                         TrackArtwork(featured.id,uri,side,14.dp,coverFile=art)
+                        if (current != null) IconButton(lyrics,Modifier.align(Alignment.BottomEnd)) {
+                            Icon(Icons.Rounded.Subtitles,"沉浸歌词",
+                                Modifier.background(Color.Black.copy(alpha=.64f),CircleShape).padding(7.dp),tint=Color.White)
+                        }
                     }
                     Column(Modifier.fillMaxWidth().padding(start=16.dp,end=if(featured!=null)side+18.dp else 30.dp,
                         top=17.dp,bottom=13.dp)) {
@@ -115,7 +119,6 @@ internal fun AfterglowHome(tracks:List<TrackEntity>, index:AlbumIndex, tags:Map<
                                 }
                                 Skip(t,false)
                                 Skip(t,true)
-                                IconButton(lyrics) { Icon(Icons.Rounded.Subtitles,"沉浸歌词",tint=TextPrimary) }
                             }
                         } else TextButton({ if(featured==null) addMusic() else openAlbum(featured) }) {
                             Text(if(featured==null)"导入音乐" else "打开专辑",color=highlight)
