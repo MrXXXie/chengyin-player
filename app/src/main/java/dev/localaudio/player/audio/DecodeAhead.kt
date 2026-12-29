@@ -4,13 +4,16 @@ import java.io.Closeable
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Semaphore
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Single producer and single consumer per source. Only the producer touches
- * the decoder after transfer, including close. Never close a JNI handle in
+ * a started decoder, including close. A job removed before startup transfers
+ * its unopened reader to the retirement worker. Never close a JNI handle in
  * parallel with read, even when an old provider ignores cancellation.
  */
 internal class DecodeAhead(
@@ -24,6 +27,8 @@ internal class DecodeAhead(
     // Reserve one wake-up slot per queue without allocating extra audio blocks.
     private val free = ArrayBlockingQueue<ByteBuffer>(depth + 1)
     private val ready = ArrayBlockingQueue<ByteBuffer>(depth + 1)
+    private val producer = Runnable { produce() }
+    private val firstReady = CountDownLatch(1)
     private val closed = AtomicBoolean()
     private val cancelled get() = closed.get()
     @Volatile private var done = false
@@ -39,7 +44,7 @@ internal class DecodeAhead(
         }
         // Saturation must fail before ownership transfers, never run on the USB thread.
         try {
-            pool.execute { produce() }
+            pool.execute(producer)
         } catch (e: java.util.concurrent.RejectedExecutionException) {
             throw IllegalStateException("旧解码器仍被存储阻塞，预读队列已满，请稍后重试", e)
         }
@@ -47,6 +52,7 @@ internal class DecodeAhead(
 
     private fun produce() {
         try {
+            var first = true
             var emptySince = 0L
             while (!cancelled) {
                 val block = free.take()
@@ -68,12 +74,17 @@ internal class DecodeAhead(
                 emptySince = 0L
                 block.flip()
                 ready.add(block)
+                if (first) {
+                    first = false
+                    firstReady.countDown()
+                }
             }
         } catch (t: Throwable) {
             failure = t
         } finally {
             ready.add(end) // Signal EOF/error before a potentially slow source close.
             done = true
+            firstReady.countDown()
             runCatching { source.close() }
         }
     }
@@ -84,7 +95,7 @@ internal class DecodeAhead(
         while (!done && ready.isEmpty()) {
             if (cancelled || cancel()) return false
             check(System.nanoTime() - since < 5_000_000_000L) { "解码器首块超时" }
-            Thread.sleep(1)
+            firstReady.await(5, TimeUnit.MILLISECONDS)
         }
         if (cancelled || cancel()) return false
         if (ready.isEmpty() || ready.peek() === end) {
@@ -115,11 +126,31 @@ internal class DecodeAhead(
 
     override fun close() {
         // Never interrupt JNI or close a source concurrently with its reader.
-        if (closed.compareAndSet(false, true)) free.add(end)
+        if (!closed.compareAndSet(false, true)) return
+        firstReady.countDown()
+        free.add(end)
+        // Only successful removal proves no producer can touch this reader.
+        // If cleanup itself stalls, keep the job in the bounded producer queue.
+        // It will skip readBlock and run its own finally when a worker returns.
+        if (done || !retireSlots.tryAcquire()) return
+        if (!pool.remove(producer)) {
+            retireSlots.release()
+            return
+        }
+        val unused = source
+        retire.execute {
+            try { runCatching { unused.close() } }
+            finally { retireSlots.release() }
+        }
     }
 
     private companion object {
         val end = ByteBuffer.allocate(0)
+        // Bound pending + running closes. Never run provider code on the USB writer.
+        val retireSlots = Semaphore(16)
+        val retire = ThreadPoolExecutor(2, 2, 15, TimeUnit.SECONDS, ArrayBlockingQueue<Runnable>(16),
+            java.util.concurrent.ThreadFactory { job -> Thread(job, "UsbUnusedReader").apply { isDaemon = true } }
+        ).apply { allowCoreThreadTimeOut(true) }
         val pool = ThreadPoolExecutor(4, 4, 15, TimeUnit.SECONDS, ArrayBlockingQueue<Runnable>(16),
             java.util.concurrent.ThreadFactory { task -> Thread(task, "UsbDecodeAhead").apply { isDaemon = true } }).apply { allowCoreThreadTimeOut(true) }
     }

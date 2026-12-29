@@ -68,11 +68,81 @@ fun main() {
     val group = List(4) {
         DecodeAhead(Closeable { finished.countDown() }, 2, 32, 48000) {
             busy.countDown()
-            unblock.await(3, TimeUnit.SECONDS)
+            unblock.await(10, TimeUnit.SECONDS)
             -1
         }
     }
     check(busy.await(2, TimeUnit.SECONDS))
+    // All readers are stuck. Superseded requests must relinquish their slots
+    // without waiting for an unrelated read or closing on the caller.
+    val caller = Thread.currentThread()
+    val wrongThread = AtomicInteger()
+    val cancelledReads = AtomicInteger()
+    val closeCount = AtomicInteger()
+    repeat(40) {
+        val retired = CountDownLatch(1)
+        val stale = DecodeAhead(Closeable {
+            if (Thread.currentThread() === caller) wrongThread.incrementAndGet()
+            closeCount.incrementAndGet()
+            retired.countDown()
+        }, 2, 32, 48000) {
+            cancelledReads.incrementAndGet()
+            -1
+        }
+        stale.close()
+        stale.close()
+        check(retired.await(1, TimeUnit.SECONDS)) { "Queued cancellation retained the decoder" }
+    }
+    check(closeCount.get() == 40 && wrongThread.get() == 0 && cancelledReads.get() == 0)
+    cases++
+    // With all 16 slots occupied, rejected construction leaves ownership
+    // with the caller. Race several cancellers against the same queue entries.
+    val released = AtomicInteger()
+    val queued = List(16) {
+        DecodeAhead(Closeable { released.incrementAndGet() }, 2, 32, 48000) {
+            cancelledReads.incrementAndGet(); -1
+        }
+    }
+    val rejectedClose = AtomicInteger()
+    val unclaimed = Closeable { rejectedClose.incrementAndGet() }
+    val rejection = runCatching { DecodeAhead(unclaimed, 2, 32, 48000) { -1 } }.exceptionOrNull()
+    check(rejection?.cause is java.util.concurrent.RejectedExecutionException)
+    check(rejectedClose.get() == 0)
+    unclaimed.close()
+    val start = CountDownLatch(1)
+    val callers = List(4) {
+        kotlin.concurrent.thread(isDaemon = true) {
+            start.await()
+            queued.forEach { it.close() }
+        }
+    }
+    start.countDown()
+    callers.forEach { it.join(1_000); check(!it.isAlive) }
+    val timeout = System.nanoTime() + 2_000_000_000L
+    while (released.get() < 16 && System.nanoTime() < timeout) Thread.sleep(1)
+    check(released.get() == 16 && rejectedClose.get() == 1)
+    cases++
+    // Even the close path can stall. Exceed its 16 permits: the remaining
+    // cancelled jobs stay in the producer queue, then skip reads on recovery.
+    val permitClose = CountDownLatch(1)
+    val bothClosing = CountDownLatch(2)
+    val allRetired = CountDownLatch(25)
+    val finishes = AtomicInteger()
+    val deadline = System.nanoTime() + 2_000_000_000L
+    repeat(25) {
+        val stale = DecodeAhead(Closeable {
+            if (Thread.currentThread() === caller) wrongThread.incrementAndGet()
+            bothClosing.countDown()
+            permitClose.await(5, TimeUnit.SECONDS)
+            finishes.incrementAndGet()
+            allRetired.countDown()
+        }, 2, 32, 48000) { cancelledReads.incrementAndGet(); -1 }
+        stale.close()
+    }
+    check(bothClosing.await(1, TimeUnit.SECONDS))
+    check(finishes.get() == 0 && System.nanoTime() < deadline)
+    permitClose.countDown()
+    cases++
     var first = true
     val fifth = DecodeAhead(Closeable { finished.countDown() }, 2, 32, 48000) {
         if (first) { first = false; it.putShort(1); 2 } else -1
@@ -82,6 +152,9 @@ fun main() {
     check(fifth.awaitFirst { false })
     fifth.close()
     check(finished.await(2, TimeUnit.SECONDS))
+    check(allRetired.await(2, TimeUnit.SECONDS))
+    check(released.get() == 16 && closeCount.get() == 40)
+    check(finishes.get() == 25 && cancelledReads.get() == 0 && wrongThread.get() == 0)
     cases++
     // Fill all three slots and cancel while the producer is waiting for space.
     repeat(100) {
