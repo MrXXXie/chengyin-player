@@ -6,6 +6,8 @@
   <p><a href="https://github.com/MrXXXie/chengyin-player/releases/latest">下载稳定版</a> · <a href="https://github.com/MrXXXie/chengyin-player/releases/tag/v1.5.0-rc.5">RC5 独立验收版</a> · <a href="https://github.com/MrXXXie/chengyin-player/issues">问题反馈</a> · <a href="https://github.com/MrXXXie">MrXXXie</a></p>
 </div>
 
+> **开发者与 AI 接手必读**　请先阅读 [长期开发计划与接手指南](DEVELOPMENT_PLAN.md)，核对当前交接点和任务编号，完成后更新进度与下一步。
+
 澄音是一款以本地曲库为核心的开源播放器，面向希望轻松管理音乐并使用 USB DAC 的用户。日常操作力求简洁，专业参数按需展开。项目的目标是：**尽可能保留原始采样率、有效位深与 DSD 数据，明确展示实际输出路径；无法满足设备能力时，如实提示而不是静默降质。** 澄音不是流媒体播放器，在线服务仅用于可选的音乐资料查询。
 
 ## 下载与版本
