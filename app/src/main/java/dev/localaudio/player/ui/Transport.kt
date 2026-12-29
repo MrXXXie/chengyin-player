@@ -23,6 +23,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.animation.core.animateOffsetAsState
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -400,17 +403,35 @@ private fun QueueSheet(t: Transport, tracks:List<TrackEntity>, reorder:(List<Lon
 internal fun Modifier.transportGestures(t: Transport, expand: Boolean, vertical: () -> Unit): Modifier {
     val latest by rememberUpdatedState(t)
     val action by rememberUpdatedState(vertical)
-    return pointerInput(expand) {
+    val animated=expand && LocalLook.current in 3..4 && !rememberReduceMotion()
+    val track=t.rows.getOrNull(t.index)?.id
+    var displacement by remember(track) { mutableStateOf(Offset.Zero) }
+    val pull by animateOffsetAsState(displacement,label="miniLift")
+    val content=if(!animated) this else this.graphicsLayer {
+        translationX=pull.x
+        translationY=pull.y
+        val fraction=(-pull.y/size.height.coerceAtLeast(1f)).coerceIn(0f,.4f)
+        scaleX=1f+.04f*fraction
+        scaleY=1f+.10f*fraction
+    }
+    return content.pointerInput(expand,track,animated) {
         var x = 0f
         var y = 0f
         val threshold = 42.dp.toPx()
-        detectDragGestures(onDragStart = { x = 0f; y = 0f }, onDragEnd = {
+        detectDragGestures(onDragStart = { x = 0f; y = 0f },
+            onDragCancel = { displacement=Offset.Zero }, onDragEnd = {
+            displacement=Offset.Zero
             if (kotlin.math.abs(x) > kotlin.math.abs(y)) {
                 if (x < -threshold) latest.next?.invoke() else if (x > threshold) latest.previous?.invoke()
             } else if ((if (expand) -y else y) > threshold) action()
         }) { change, delta ->
             x += delta.x
             y += delta.y
+            if(animated) {
+                displacement=if(kotlin.math.abs(x)>kotlin.math.abs(y))
+                    Offset((x*.22f).coerceIn(-threshold,threshold),0f)
+                else Offset(0f,(y*.32f).coerceIn(-threshold*.6f,0f))
+            }
             if (expand || y >= 0 || kotlin.math.abs(x) > kotlin.math.abs(y)) change.consume()
         }
     }

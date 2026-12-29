@@ -73,11 +73,13 @@ internal fun PulsePlayer(
     if(analysis) SignalView(id,usb,dsd,t.playing,title,{ TransportBar(t,compact=true) }) { analysis=false }
     val reduced=rememberReduceMotion()
     val tint by animateColorAsState(accent, tween(if(reduced) 0 else 500), label = "sleeveTint")
+    val ink = if (LocalLook.current==4) rememberSleeveInk(rememberArtworkBitmap(id,uri,coverFile=file)) else null
+    val glow = lerp(ink?.primary ?: tint, Snow,.44f)
+    val low = lerp(Color(0xFF0C1017),ink?.third ?: tint,.17f)
+    val high = lerp(Color(0xFF181720),ink?.second ?: tint,.39f)
     BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(
-        listOf(tint.copy(.45f), lerp(Color(0xFF2B464B), tint, .13f).copy(.69f), Color(0xCF273849))))
+        listOf(high.copy(.45f),low.copy(.76f),low.copy(.96f))))
         .windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 8.dp, vertical = 5.dp)) {
-        val afterglow = LocalLook.current == 4
-        val ink = if (afterglow) rememberSleeveInk(rememberArtworkBitmap(id,uri,coverFile = file)) else null
         if (ink != null) {
             DotPrint(ink,Modifier.align(Alignment.BottomEnd).size(180.dp).graphicsLayer { alpha = .20f })
         }
@@ -214,7 +216,7 @@ internal fun PulsePlayer(
                         }, selected = t.mode == PlayMode.SHUFFLE)
                     }
                 }
-                PulseTimeline(Modifier.weight(1f).fillMaxWidth(), t, id, uri, position, duration, canSeek, seek)
+                PulseTimeline(Modifier.weight(1f).fillMaxWidth(), t, id, uri, position, duration, canSeek, seek, glow)
                 Text(summary, Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = info)
                     .wrapContentSize().background(Ink.copy(.66f), CircleShape).padding(horizontal = 10.dp, vertical = 4.dp),
                     fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1,
@@ -249,10 +251,12 @@ private fun SleeveLink(name:String, label:String, action:(()->Unit)?) {
 
 @Composable
 private fun PulseTimeline(modifier: Modifier, t: Transport, id: Long, uri: Uri?, position: Long,
-                          duration: Long, canSeek: Boolean, seek: (Long) -> Unit) {
+                          duration: Long, canSeek: Boolean, seek: (Long) -> Unit, glow:Color) {
     val enabled = canSeek && duration > 0
     val latest by rememberUpdatedState(seek)
     var preview by remember(id, uri) { mutableStateOf<Long?>(null) }
+    var precise by remember(id,uri) { mutableStateOf(false) }
+    var abort by remember(id,uri) { mutableStateOf(false) }
     val shown = (preview ?: position).coerceIn(0L, duration.coerceAtLeast(0L))
     val fraction = if (duration > 0) shown.toFloat() / duration else 0f
     val contextForPeaks = androidx.compose.ui.platform.LocalContext.current.applicationContext
@@ -272,27 +276,8 @@ private fun PulseTimeline(modifier: Modifier, t: Transport, id: Long, uri: Uri?,
             if (enabled) setProgress { f ->
                 if (!f.isFinite()) false else { latest((f.coerceIn(0f,1f) * duration).toLong()); true }
             }
-        }.pointerInput(id, uri, duration, enabled) {
-            if (!enabled) return@pointerInput
-            awaitEachGesture {
-                val down = awaitFirstDown()
-                fun at(x: Float) = ((x / size.width.coerceAtLeast(1)).coerceIn(0f,1f) * duration).toLong()
-                preview = at(down.position.x)
-                down.consume()
-                try {
-                    while (true) {
-                        val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                        if (c.isConsumed) break
-                        c.consume()
-                        preview = at(c.position.x)
-                        if (!c.pressed) {
-                            latest(at(c.position.x))
-                            break
-                        }
-                    }
-                } finally { preview = null }
-            }
-        }) {
+        }.scrubRail(id,uri,duration,enabled,false,
+            { time,fine,cancel -> preview=time;precise=fine;abort=cancel }, { latest(it) })) {
             val data = peaks
             val count = data?.size ?: 48
             val step = size.width / count
@@ -301,44 +286,33 @@ private fun PulseTimeline(modifier: Modifier, t: Transport, id: Long, uri: Uri?,
                 val amplitude = data?.get(i)?.let { .065f + .935f * it } ?: if (i % 5 == 0) .70f else .49f
                 val half = amplitude * size.height * .435f
                 val x = step * (i + .5f)
-                drawLine(Snow.copy(if (x < size.width * fraction) .18f else .72f),
+                drawLine(if (x < size.width * fraction) glow.copy(.92f) else Snow.copy(.36f),
                     Offset(x, mid-half), Offset(x, mid+half), step * .78f, StrokeCap.Round)
             }
             if (enabled && preview != null) drawLine(Color(0xFFFFCB76), Offset(size.width*fraction, 0f),
                 Offset(size.width*fraction, size.height), 2.dp.toPx())
         }
-        Row(Modifier.fillMaxWidth().pointerInput(id, uri, duration, enabled) {
-            // Let taps reach the transport buttons. Horizontal drags scrub even over a button.
-            if (!enabled) return@pointerInput
-            awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false,
-                    pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                var scrubbing = false
-                try {
-                    while (true) {
-                        val change = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                            .changes.firstOrNull { it.id == down.id } ?: break
-                        if (change.isConsumed) break
-                        val delta = change.position - down.position
-                        if (!scrubbing && abs(delta.y) > viewConfiguration.touchSlop && abs(delta.y) > abs(delta.x)) break
-                        if (abs(delta.x) > viewConfiguration.touchSlop) scrubbing = true
-                        if (scrubbing) {
-                            change.consume()
-                            val target = (change.position.x.toDouble() / size.width.coerceAtLeast(1)).coerceIn(0.0,1.0)
-                            preview = (target * duration).toLong()
-                            if (!change.pressed) latest((target * duration).toLong())
-                        }
-                        if (!change.pressed) break
-                    }
-                } finally { preview = null }
-            }
-        }, Arrangement.SpaceEvenly, Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().scrubRail(id,uri,duration,enabled,true,
+            { time,fine,cancel -> preview=time;precise=fine;abort=cancel }, { latest(it) }),
+            Arrangement.SpaceEvenly, Alignment.CenterVertically) {
             PulseKey(Icons.Rounded.Replay10, "后退十秒", if (enabled) ({ seek((position-10000).coerceAtLeast(0)) }) else null, disc = 42.dp)
             PulseKey(Icons.Rounded.SkipPrevious, "上一首", t.previous, middle, middle)
             PulseKey(if (t.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                 if (t.playing) "暂停" else "播放", t.toggle.takeIf { t.rows.isNotEmpty() }, button, button)
             PulseKey(Icons.Rounded.SkipNext, "下一首", t.next, middle, middle)
             PulseKey(Icons.Rounded.Forward10, "前进十秒", if (enabled) ({ seek((position+10000).coerceAtMost(duration)) }) else null, disc = 42.dp)
+        }
+        if(preview!=null) {
+            val difference=shown-position
+            val delta=if(difference>=0) "+" else "−"
+            val label=when {
+                abort -> "松开取消"
+                precise -> "精调 ×0.1   "+formatMs(shown)
+                else -> formatMs(shown)+"   "+delta+formatMs(abs(difference))
+            }
+            Text(label,Modifier.align(Alignment.Center).background(Ink,CircleShape)
+                .padding(horizontal=16.dp,vertical=10.dp),color=glow,fontWeight=FontWeight.Bold,
+                maxLines=1,fontSize=16.sp)
         }
         Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 6.dp),
             Arrangement.SpaceBetween) {
@@ -349,3 +323,53 @@ private fun PulseTimeline(modifier: Modifier, t: Transport, id: Long, uri: Uri?,
         }
     }
 }
+
+// A tap on a button always belongs to transport. After horizontal intent is clear,
+// lift to slow down or pull down to cancel. Only the final release can issue a seek.
+private fun Modifier.scrubRail(id:Long,uri:Uri?,duration:Long,enabled:Boolean,overButtons:Boolean,
+    show:(Long?,Boolean,Boolean)->Unit,commit:(Long)->Unit):Modifier =
+    pointerInput(id,uri,duration,enabled,overButtons) {
+        if(!enabled || duration<=0) return@pointerInput
+        val initial=androidx.compose.ui.input.pointer.PointerEventPass.Initial
+        val pass=if(overButtons) initial else androidx.compose.ui.input.pointer.PointerEventPass.Main
+        awaitEachGesture {
+            val down=awaitFirstDown(requireUnconsumed=!overButtons,pass=pass)
+            val width=size.width.coerceAtLeast(1).toDouble()
+            var fraction=(down.position.x/width).coerceIn(0.0,1.0)
+            var lastX=down.position.x
+            var captured=false
+            var dragged=false
+            try {
+                while(true) {
+                    val event=awaitPointerEvent(pass)
+                    val change=event.changes.singleOrNull()?.takeIf { it.id==down.id } ?: break
+                    if(change.isConsumed) break
+                    val delta=change.position-down.position
+                    if(!captured) {
+                        if(abs(delta.y)>viewConfiguration.touchSlop && abs(delta.y)>abs(delta.x)) break
+                        if(abs(delta.x)>viewConfiguration.touchSlop) {
+                            captured=true
+                            dragged=true
+                        } else if(!change.pressed) {
+                            if(overButtons) break
+                            captured=true
+                        } else continue
+                    }
+                    change.consume()
+                    val fine=dragged && delta.y < -36.dp.toPx()
+                    val cancel=delta.y > 52.dp.toPx()
+                    val multiplier=if(fine) .1 else 1.0
+                    if(!cancel) fraction=(fraction+(change.position.x-lastX)/width*multiplier).coerceIn(0.0,1.0)
+                    lastX=change.position.x
+                    val target=(fraction*duration).toLong()
+                    show(target,fine,cancel)
+                    if(!change.pressed) {
+                        if(!cancel) commit(target)
+                        break
+                    }
+                }
+            } finally {
+                if(captured) show(null,false,false)
+            }
+        }
+    }

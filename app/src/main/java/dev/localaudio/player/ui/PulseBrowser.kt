@@ -66,7 +66,8 @@ internal fun PulseBrowser(
         resetPosition()
     }
     val artists by produceState<List<ArtistSummary>?>(null, tracks, index) {
-        value = withContext(Dispatchers.Default) { ArtistIndex.build(tracks, index) }
+        value=null
+        value=withContext(Dispatchers.Default) { ArtistIndex.build(tracks,index) }
     }
     val order = LibraryTab.parseOrder(rememberPrefs("library_view").getString(LibraryTab.PREFS_KEY, null))
     Column(Modifier.fillMaxSize().background(Obsidian).windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
@@ -145,11 +146,13 @@ internal fun PulseBrowser(
                 }
             }
             // Keys dispose the old result and its callbacks as soon as input changes.
-            key(input,within,tracks,index,artists) {
-                val hits by produceState<Hits?>(null) {
+            key(input,within,index) {
+                val hits by produceState<Hits?>(null,artists) {
+                    if(artists==null && within.isEmpty()) return@produceState
+                    val people=artists.orEmpty()
                     delay(55)
                     value=withContext(Dispatchers.Default) {
-                        val terms=input.trim().split(Regex("""\s+""")).filter(String::isNotEmpty)
+                        val terms=input.trim().split(Regex("""\s+""")).filter { it.isNotEmpty() }
                         fun matches(vararg fields:String):Boolean {
                             ensureActive()
                             return terms.all { q -> fields.any { lookup.matches(it,q) } }
@@ -164,7 +167,7 @@ internal fun PulseBrowser(
                         }
                         Hits(songs, if(within.isNotEmpty()) emptyList() else index.keys.mapNotNull { k ->
                             index.members(k).firstOrNull()?.takeIf { matches(it.album,it.albumArtist,it.artist) }
-                        },if(within.isNotEmpty()) emptyList() else artists.orEmpty().filter { matches(it.name) },
+                        },if(within.isNotEmpty()) emptyList() else people.filter { matches(it.name) },
                             folders.filterKeys { matches(it,it.substringAfterLast('/')) })
                     }
                 }
