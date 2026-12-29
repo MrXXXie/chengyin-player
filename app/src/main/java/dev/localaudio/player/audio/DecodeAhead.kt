@@ -27,7 +27,26 @@ internal class DecodeAhead(
     // Reserve one wake-up slot per queue without allocating extra audio blocks.
     private val free = ArrayBlockingQueue<ByteBuffer>(depth + 1)
     private val ready = ArrayBlockingQueue<ByteBuffer>(depth + 1)
-    private val producer = Runnable { produce() }
+    // A blocked provider may ignore cancellation indefinitely. Reserve two
+    // workers for requests actually awaited by a consumer. Only the executor
+    // which removes the exact queued Runnable may adopt its source.
+    private val pendingSince = System.nanoTime()
+    @Volatile private var started = false
+    private var rescueRequested = false
+    private val producer = Runnable { started = true; produce() }
+
+    private fun rescueIfStarved() {
+        if (started || rescueRequested || cancelled ||
+            System.nanoTime() - pendingSince < 200_000_000L) return
+        rescueRequested = true
+        try {
+            rescue.execute {
+                if (pool.remove(producer)) producer.run()
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            // The original job still belongs to the bounded pool.
+        }
+    }
     private val firstReady = CountDownLatch(1)
     private val closed = AtomicBoolean()
     private val cancelled get() = closed.get()
@@ -95,6 +114,7 @@ internal class DecodeAhead(
         while (!done && ready.isEmpty()) {
             if (cancelled || cancel()) return false
             check(System.nanoTime() - since < 5_000_000_000L) { "解码器首块超时" }
+            rescueIfStarved()
             firstReady.await(5, TimeUnit.MILLISECONDS)
         }
         if (cancelled || cancel()) return false
@@ -108,6 +128,7 @@ internal class DecodeAhead(
     /** Negative means actual EOF. A bounded wait lets the writer service pause/seek. */
     fun read(into: ByteBuffer): Int {
         if (cancelled) return -1
+        if (!started) rescueIfStarved()
         val block = ready.poll() ?: if (done) ready.poll() ?: end
             else ready.poll(3, TimeUnit.MILLISECONDS) ?: return 0
         if (block === end) {
@@ -151,6 +172,9 @@ internal class DecodeAhead(
         val retire = ThreadPoolExecutor(2, 2, 15, TimeUnit.SECONDS, ArrayBlockingQueue<Runnable>(16),
             java.util.concurrent.ThreadFactory { job -> Thread(job, "UsbUnusedReader").apply { isDaemon = true } }
         ).apply { allowCoreThreadTimeOut(true) }
+        val rescue = ThreadPoolExecutor(0, 2, 15, TimeUnit.SECONDS,
+            java.util.concurrent.SynchronousQueue<Runnable>(),
+            java.util.concurrent.ThreadFactory { job -> Thread(job, "UsbReadReserve").apply { isDaemon = true } })
         val pool = ThreadPoolExecutor(4, 4, 15, TimeUnit.SECONDS, ArrayBlockingQueue<Runnable>(16),
             java.util.concurrent.ThreadFactory { task -> Thread(task, "UsbDecodeAhead").apply { isDaemon = true } }).apply { allowCoreThreadTimeOut(true) }
     }

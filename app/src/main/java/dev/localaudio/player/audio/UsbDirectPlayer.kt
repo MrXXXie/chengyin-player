@@ -391,7 +391,9 @@ object UsbDirectPlayer {
         0, 2, 15L, TimeUnit.SECONDS, java.util.concurrent.SynchronousQueue<Runnable>(),
         java.util.concurrent.ThreadFactory { job -> Thread(job, "UsbNextSource").apply { isDaemon = true } },
         // A speculative task owns no handle until started. Saturation falls back to normal EOF.
-        java.util.concurrent.ThreadPoolExecutor.DiscardPolicy()
+        java.util.concurrent.RejectedExecutionHandler { _, _ ->
+            Log.w(TAG, "USB prefetch saturated; normal drain required")
+        }
     )
 
     // Single playback worker, one candidate at a time. Stop speculative
@@ -400,6 +402,8 @@ object UsbDirectPlayer {
         2, 2, 15L, TimeUnit.SECONDS, java.util.concurrent.LinkedBlockingQueue<Runnable>(),
         java.util.concurrent.ThreadFactory { job -> Thread(job, "UsbRetireSource").apply { isDaemon = true } }
     ).apply { allowCoreThreadTimeOut(true) }
+
+    private fun closeBacklog() = retireSources.activeCount + retireSources.queue.size
 
     private fun PcmSource.integerDirect() = this is WvPcm || this is ArchivePcm || this is FlacPcmSource ||
         (this is FilePcmSource && !rawIsFloat)
@@ -592,7 +596,7 @@ object UsbDirectPlayer {
                         AudioTrace.record(tag, segmentStarted, stats = AudioTrace.Stats(sample, positionMs,
                             clipped, intervalReadNs / 1000, decodedQueue?.peakDecodeNs?.div(1000L),
                             decodedQueue?.queuedBlocks, peakWriteNs / 1000, longestGapNs / 1000,
-                            zeroWrites, retireSources.queue.size, writeCount, percentile(50), percentile(95)))
+                            zeroWrites, closeBacklog(), writeCount, percentile(50), percentile(95)))
                     }
                     lastSampleClips = clipped
                     intervalReadNs = 0L
@@ -1152,7 +1156,7 @@ object UsbDirectPlayer {
                     " maxReadUs=${longestReadNs / 1000} readsOver20ms=$slowReads" +
                     " writes=$writeCount p50WriteUs=${percentile(50)} p95WriteUs=${percentile(95)} peakWriteUs=${peakWriteNs / 1000} maxAcceptGapUs=${longestGapNs / 1000}" +
                     " decodePeakUs=${(decodedQueue?.peakDecodeNs ?: 0L) / 1000} readyBlocks=${decodedQueue?.queuedBlocks ?: 0}" +
-                    " zeroWrites=$zeroWrites closeBacklog=${retireSources.queue.size}"
+                    " zeroWrites=$zeroWrites closeBacklog=${closeBacklog()}"
             }
         }.getOrDefault(" stats=unavailable")
 
@@ -1270,7 +1274,7 @@ object UsbDirectPlayer {
         }
 
         private fun <T : Closeable> nextPlan(dsd: Boolean): Upcoming<T>? {
-            if (retireSources.queue.size >= 8) return null
+            if (closeBacklog() >= 8) return null
             val before = playlist.value
             if (before.selected?.id != track.id || before.mode !in listOf(PlayMode.ORDER, PlayMode.ALL)) return null
             val next = before.step(true, automatic = true) ?: return null

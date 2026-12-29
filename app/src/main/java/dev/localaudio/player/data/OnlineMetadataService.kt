@@ -636,7 +636,8 @@ class OnlineMetadataService(private val context: Context) {
     private suspend fun waitBeforeRetry(attempt: Int, retryAfter: String?, deadlineNanos: Long?): Boolean {
         val exponential = RETRY_BASE_DELAY_MS shl attempt.coerceIn(0, 3)
         val hinted = parseRetryAfterMs(retryAfter) ?: 0L
-        val delayMs = minOf(MAX_RETRY_DELAY_MS, maxOf(exponential, hinted)).coerceAtLeast(0L)
+        if (hinted > MAX_RETRY_DELAY_MS) return false
+        val delayMs = maxOf(exponential, hinted)
         if (deadlineNanos != null) {
             val remaining = deadlineNanos - System.nanoTime()
             if (remaining <= 0L || delayMs * 1_000_000L >= remaining) return false

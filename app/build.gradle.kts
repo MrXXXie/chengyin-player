@@ -40,14 +40,14 @@ android {
         if (providers.gradleProperty("qa").orNull == "true") {
             testInstrumentationRunner = "dev.localaudio.player.OfflineTraceProbe"
         }
-        versionCode = 25
+        versionCode = 26
         val revision = providers.gradleProperty("sourceSha").orNull ?: "unknown"
         require(revision == "unknown" || revision.matches(Regex("[0-9a-f]{40}")))
         buildConfigField("String", "SOURCE_SHA", "\"$revision\"")
         buildConfigField("int", "SCHEMA_VERSION", "1")
         manifestPlaceholders["traceRevision"] = revision
         manifestPlaceholders["traceCode"] = versionCode.toString()
-        versionName = "1.5.0-beta.1-dev25"
+        versionName = "1.5.0-rc.1"
         manifestPlaceholders["appLabel"] = "澄音"
         ndk {
             val qaAbi = providers.gradleProperty("qaAbi").orNull
@@ -98,7 +98,7 @@ android {
             // QA 验收包：-Pqa=true 时使用独立包名 dev.localaudio.player.qa.integration，与资料验收隔离。
             if (providers.gradleProperty("qa").orNull == "true") {
                 applicationIdSuffix = ".qa.integration"
-                manifestPlaceholders["appLabel"] = "澄音 1.5 验收"
+                manifestPlaceholders["appLabel"] = "澄音 1.5 RC1"
             }
         }
         release {

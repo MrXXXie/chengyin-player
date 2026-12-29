@@ -49,8 +49,13 @@ internal fun LibraryScreen(
     val lists = playlistSnapshot()
     var picking by rememberSaveable { mutableStateOf<String?>(null) }
     var dragging by remember { mutableStateOf(false) }
-    var undoExpected by remember { mutableStateOf<List<Long>?>(null) }
-    var undo by remember { mutableStateOf<Pair<String,List<Long>>?>(null) }
+    // Keep a bounded history only for this editing session. A stale snapshot
+    // must never overwrite a newer edit from import, restore or another page.
+    val historyEdits = remember { androidx.compose.runtime.mutableStateListOf<Triple<String,List<Long>,List<Long>?>>() }
+    fun rememberEdit(name: String, previous: List<Long>, expected: List<Long>?) {
+        if (historyEdits.size >= 10) historyEdits.removeAt(0)
+        historyEdits.add(Triple(name, previous, expected))
+    }
     val context = LocalContext.current
     fun save(name: String, ids: List<Long>, old: List<Long>? = lists[name]) {
         val next = ids.distinct()
@@ -58,8 +63,7 @@ internal fun LibraryScreen(
             notifyPlaylist(context,"歌单已变更或无法写入，请重新操作")
             return
         }
-        undo = if (old != null && old != next) name to old else null
-        undoExpected = next
+        if (old != null && old != next) rememberEdit(name, old, next)
         notifyPlaylist(context, "$name · ${next.size} 首，跳过 ${ids.size-next.size} 首重复")
     }
     var tabName by rememberSaveable { mutableStateOf(initialPage) }
@@ -174,8 +178,7 @@ internal fun LibraryScreen(
                     notifyPlaylist(context,"删除歌单失败")
                     return@TextButton
                 }
-                undo=name to previous
-                undoExpected=null
+                rememberEdit(name, previous, null)
                 deleting=false
                 group=""
             }
@@ -378,13 +381,16 @@ internal fun LibraryScreen(
         }
         verified?.let { Text(it.message, Modifier.padding(horizontal=18.dp), color=TextSecondary,
             style=MaterialTheme.typography.bodySmall) }
-        undo?.let { (name,ids) ->
+        historyEdits.lastOrNull()?.let { (name,ids,undoExpected) ->
             TextButton({
                 val actual = PlaylistStore.readAll(prefs)[name]
-                if (actual == undoExpected && (actual != null || PlaylistStore.validName(name, prefs.all.keys, false) == null))
-                    save(name,ids,undoExpected)
-                else notifyPlaylist(context,"歌单已变更，无法撤销")
-                undo=null
+                if (actual != undoExpected || (actual == null && PlaylistStore.validName(name, prefs.all.keys, false) != null)) {
+                    historyEdits.removeAll { it.first == name }
+                    notifyPlaylist(context,"歌单已变更，无法撤销")
+                } else if (PlaylistStore.writeIfUnchanged(prefs, name, ids, undoExpected)) {
+                    historyEdits.removeAt(historyEdits.lastIndex)
+                    notifyPlaylist(context,"已撤销 · $name")
+                } else notifyPlaylist(context,"撤销未写入，请重试")
             }) {Text("撤销对「$name」的修改",maxLines=1,overflow=TextOverflow.Ellipsis)}
         }
         if(tab==LibraryTab.RECENT) Row(Modifier.horizontalScroll(rememberScrollState())) {
@@ -661,7 +667,7 @@ internal fun LibraryScreen(
                 onQueryChange("")
                 search=false
                 group=name
-                undo=null
+                historyEdits.removeAll { it.first == name || it.first == old }
                 naming=null
                 if (old.isBlank() && data.isNotEmpty()) picking=name
             } else notifyPlaylist(context,"名称已占用或保存失败")

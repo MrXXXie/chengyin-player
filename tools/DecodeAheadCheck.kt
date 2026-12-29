@@ -73,6 +73,19 @@ fun main() {
         }
     }
     check(busy.await(2, TimeUnit.SECONDS))
+    // Four unrelated providers remain blocked until after the new source finishes.
+    val rescuedClose = CountDownLatch(1)
+    var supplied = false
+    val rescued = DecodeAhead(Closeable { rescuedClose.countDown() }, 2, 32, 48000) {
+        if (supplied) -1 else { supplied = true; it.putShort(123); 2 }
+    }
+    check(rescued.awaitFirst { false })
+    val sample = ByteBuffer.allocate(2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+    check(rescued.read(sample) == 2 && sample.getShort(0).toInt() == 123)
+    check(rescuedClose.await(1, TimeUnit.SECONDS) && unblock.count == 1L)
+    check(rescued.read(sample) == -1)
+    rescued.close()
+    cases++
     // All readers are stuck. Superseded requests must relinquish their slots
     // without waiting for an unrelated read or closing on the caller.
     val caller = Thread.currentThread()
