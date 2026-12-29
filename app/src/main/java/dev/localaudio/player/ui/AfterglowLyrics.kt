@@ -34,7 +34,7 @@ import androidx.compose.ui.platform.LocalDensity
 @Composable
 internal fun AfterglowLyrics(title:String, artist:String, lines:List<LyricLine>, plain:List<String>,
     id:Long, uri:Uri?, file:String?, position:Long, duration:Long, moving:Boolean,
-    seek:((Long)->Unit)?, controls:@Composable ()->Unit, lookup:@Composable ()->Unit, close:()->Unit) {
+    seek:((Long)->Unit)?, controls:@Composable ()->Unit, lookup:@Composable ()->Unit, tools:@Composable ()->Unit, offsetMs:Int, close:()->Unit) {
     val ink = rememberSleeveInk(rememberArtworkBitmap(id,uri,coverFile=file))
     val light = TextPrimary.luminance() < .5f
     val bright = lerp(ink.primary, if (light) Color.Black else Color.White, if(light) .62f else .52f)
@@ -47,7 +47,8 @@ internal fun AfterglowLyrics(title:String, artist:String, lines:List<LyricLine>,
     val reduced = rememberReduceMotion()
     val dragged by state.interactionSource.collectIsDraggedAsState()
     var following by rememberSaveable(id) { mutableStateOf(true) }
-    val playing = lines.binarySearchBy(position) { it.timeMs }.let { if (it < 0) -it - 2 else it }
+    val lyricClock=position-offsetMs
+    val playing = lines.binarySearchBy(lyricClock) { it.timeMs }.let { if (it < 0) -it - 2 else it }
     LaunchedEffect(dragged) { if (dragged && lines.isNotEmpty()) following = false }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         FlowingLight(ink,moving && drift,Modifier.matchParentSize())
@@ -79,11 +80,13 @@ internal fun AfterglowLyrics(title:String, artist:String, lines:List<LyricLine>,
                     prefs.edit().putBoolean("drift",drift).apply()
                 },file)
             }
+            if(!wide) tools()
             if(!wide) Row(Modifier.fillMaxWidth().padding(horizontal=22.dp,vertical=6.dp),
                 verticalAlignment=Alignment.CenterVertically) { cover(); heading() }
             Row(Modifier.weight(1f).fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                 if(wide) Column(Modifier.fillMaxWidth(.40f).verticalScroll(rememberScrollState()),
                     horizontalAlignment=Alignment.CenterHorizontally) {
+                    tools()
                     cover()
                     Spacer(Modifier.height(8.dp))
                     heading()
@@ -119,11 +122,11 @@ internal fun AfterglowLyrics(title:String, artist:String, lines:List<LyricLine>,
                             Column(Modifier.fillMaxWidth().graphicsLayer { alpha=opacity;scaleX=zoom;scaleY=zoom }
                                 .then(if(seek!=null) Modifier.clickable(onClickLabel="跳转到这行歌词") {
                                     following=true
-                                    seek(line.timeMs)
+                                    seek(lyricTarget(line.timeMs,offsetMs,duration))
                                 } else Modifier).padding(vertical=6.dp)) {
                                 if(active && words && line.text.length <= 64) {
                                     Box(Modifier.semantics { contentDescription = line.text }) {
-                                        KaraokeLine(line,position,line.voice,highlight=bright,modifier=Modifier.fillMaxWidth())
+                                        KaraokeLine(line,lyricClock,line.voice,highlight=bright,modifier=Modifier.fillMaxWidth())
                                     }
                                 } else Text(line.text,Modifier.fillMaxWidth(),color=if(active) bright else TextPrimary,
                                     fontWeight=FontWeight.Bold,fontSize=22.sp,lineHeight=32.sp,

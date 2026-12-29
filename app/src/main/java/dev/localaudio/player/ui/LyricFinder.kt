@@ -37,7 +37,9 @@ import kotlinx.coroutines.*
 internal fun LyricFinder(id:Long,title:String,artist:String,album:String,ms:Long,local:Boolean,close:()->Unit) {
     val context=LocalContext.current
     val service=remember(context) { OnlineMetadataService(context) }
-    val original=remember(id) { EnrichmentStore.get(id) }
+    var original by remember(id) { mutableStateOf(EnrichmentStore.get(id)) }
+    val canUndo = !local && original?.lyricsSource=="LRCLIB · 手动确认" && original?.hasLyrics==true
+    var confirmRemove by remember { mutableStateOf(false) }
     val protected=local || original?.hasLyrics==true
     val scope=rememberCoroutineScope()
     var query by remember { mutableStateOf(title.takeIf { MatchRules.safe(it) }.orEmpty()) }
@@ -59,11 +61,34 @@ internal fun LyricFinder(id:Long,title:String,artist:String,album:String,ms:Long
                     fontWeight=FontWeight.Bold,fontSize=20.sp)
                 Text("LRCLIB",color=TextSecondary,fontSize=13.sp)
             }
+            if(confirmRemove) AlertDialog(onDismissRequest={confirmRemove=false},
+                title={Text("撤销本曲在线歌词？")},
+                text={Text("仅移除上次从 LRCLIB 确认的歌词。保留封面、歌名和其他校正。")},
+                dismissButton={ TextButton({confirmRemove=false}) { Text("取消") } },
+                confirmButton={ TextButton({
+                    confirmRemove=false
+                    val expected=original
+                    if(expected!=null && canUndo) {
+                        busy=true
+                        scope.launch {
+                            try {
+                                val next=expected.copy(lyricsPlain="",lyricsSynced="",lyricsSource="",updatedAt=System.currentTimeMillis())
+                                if(EnrichmentStore.save(expected,next)) {
+                                    original=next
+                                    message="已撤销在线歌词，可重新选择"
+                                } else message="资料已变更，请重新打开查询"
+                            } catch(e:CancellationException) { throw e }
+                            catch(_:Exception) { message="撤销失败，请重试" }
+                            finally { busy=false }
+                        }
+                    }
+                }) { Text("确认撤销") } })
             if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if(message.isNotBlank()) Text(message,color=TextPrimary,modifier=Modifier.padding(vertical=6.dp))
             if(selected==null) {
                 LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(9.dp)) {
                     item {
+                        if(canUndo) TextButton({confirmRemove=true},enabled=!busy) { Text("撤销已确认的在线歌词") }
                         Text("查询时仅向 LRCLIB 发送下面的歌名和歌手。可清空歌手扩大搜索范围。",
                             color=TextSecondary,fontSize=13.sp)
                         OutlinedTextField(query,{query=it.take(180);choices=emptyList();message=""},
@@ -122,4 +147,32 @@ internal fun LyricFinder(id:Long,title:String,artist:String,album:String,ms:Long
             }
         }
     }
+}
+
+
+internal fun lyricTarget(time:Long,offset:Int,duration:Long):Long =
+    (time+offset).coerceIn(0L,if(duration>0) duration else Long.MAX_VALUE)
+
+@Composable
+internal fun LyricTiming(offset:Int,save:(Int)->Unit) {
+    var edit by remember { mutableStateOf(false) }
+    var value by remember { mutableIntStateOf(offset) }
+    Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center) {
+        TextButton({value=offset;edit=true}) { Text(if(offset==0) "校准歌词" else "歌词 %+.2f 秒".format(offset/1000.0),
+            color=TextPrimary) }
+    }
+    if(edit) AlertDialog(onDismissRequest={edit=false},title={Text("单曲歌词校准")},
+        text={
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(if(value==0) "原始时间" else if(value>0) "延后 $value ms" else "提前 ${-value} ms")
+                Slider(value.toFloat(),{value=(it/50).toInt()*50},valueRange=-10000f..10000f)
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    TextButton({value=(value-50).coerceAtLeast(-10000)}) { Text("提前 50 ms") }
+                    TextButton({value=0}) { Text("归零") }
+                    TextButton({value=(value+50).coerceAtMost(10000)}) { Text("延后 50 ms") }
+                }
+                Text("歌词比人声快时选延后。只调整本曲的显示与点行定位，不改文件。")
+            }
+        },confirmButton={TextButton({save(value);edit=false}) {Text("保存")}},
+        dismissButton={TextButton({edit=false}) {Text("取消")}})
 }

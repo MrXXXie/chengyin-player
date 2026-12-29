@@ -310,6 +310,17 @@ fun LyricsScreen(
             sanitizeLyricLines(raw).map { it.trim() }.filter { it.isNotEmpty() }
         }.orEmpty()
     }
+    val timing=rememberPrefs("lyric_timing")
+    val timingKey="track_$trackId"
+    var offset by remember(trackId) { mutableIntStateOf(timing.getInt(timingKey,0).coerceIn(-10000,10000)) }
+    // Positive delay moves words later, never the transport or its progress slider.
+    val lyricClock=positionMs-offset
+    val tools: @Composable ()->Unit = {
+        if(synced.isNotEmpty()) LyricTiming(offset) { value ->
+            offset=value
+            timing.edit().apply { if(value==0) remove(timingKey) else putInt(timingKey,value) }.apply()
+        }
+    }
     var finder by remember(trackId) { mutableStateOf(false) }
     val lookup: @Composable () -> Unit = {
         IconButton({finder=true}) {
@@ -322,7 +333,7 @@ fun LyricsScreen(
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
             SyncDialogBars()
             AfterglowLyrics(title, artist, synced, plainLines, trackId, uri, coverFile, positionMs, durationMs,
-                moving, onSeek, controls, lookup, onDismiss)
+                moving, onSeek, controls, lookup, tools, offset, onDismiss)
         }
         return
     }
@@ -333,8 +344,8 @@ fun LyricsScreen(
     var focus by remember { mutableIntStateOf(if (prefs.getBoolean("focus",false)) 1 else 0) }
     val backdrop = if (focus==0) rememberArtworkBitmap(trackId, uri, px=96, coverFile=coverFile) else null
     val listState = rememberLazyListState()
-    val activeIndex = remember(synced, positionMs) {
-        if (synced.isEmpty()) -1 else synced.indexOfLast { it.timeMs <= positionMs }
+    val activeIndex = remember(synced, lyricClock) {
+        if (synced.isEmpty()) -1 else synced.indexOfLast { it.timeMs <= lyricClock }
     }
     LaunchedEffect(activeIndex,focus) {
         if (activeIndex >= 0) {
@@ -416,6 +427,7 @@ fun LyricsScreen(
                         prefs.edit().putBoolean("sweep",sweep==1).apply()
                     }) { Text(if(sweep==1) "逐字" else "逐行", color=Amber) }
                 }
+                tools()
                 if (!hasLyrics) {
                     Box(
                         modifier = Modifier.weight(1f).fillMaxWidth().padding(32.dp),
@@ -457,7 +469,7 @@ fun LyricsScreen(
                             val rowModifier = Modifier
                                 .fillMaxWidth()
                                 .let { m ->
-                                    if (onSeek != null) m.clickable { onSeek(line.timeMs) } else m
+                                    if (onSeek != null) m.clickable { onSeek(lyricTarget(line.timeMs,offset,durationMs)) } else m
                                 }
                             Box(modifier = rowModifier) {
                                 if (isActive && (sweep == 0 || focus == 1)) {
@@ -467,7 +479,7 @@ fun LyricsScreen(
                                 } else if (isActive) {
                                     KaraokeLine(
                                         line = line,
-                                        positionMs = positionMs,
+                                        positionMs = lyricClock,
                                         voice = line.voice,
                                         modifier = Modifier.fillMaxWidth()
                                     )
