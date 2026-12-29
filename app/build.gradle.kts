@@ -52,13 +52,13 @@ android {
         if (qaBuild) {
             testInstrumentationRunner = "dev.localaudio.player.OfflineTraceProbe"
         }
-        versionCode = 31
+        versionCode = 32
         require(revision == "unknown" || revision.matches(Regex("[0-9a-f]{40}")))
         buildConfigField("String", "SOURCE_SHA", "\"$revision\"")
         buildConfigField("int", "SCHEMA_VERSION", "1")
         manifestPlaceholders["traceRevision"] = revision
         manifestPlaceholders["traceCode"] = versionCode.toString()
-        versionName = "1.5.0-rc.5"
+        versionName = "1.5.0-rc.6"
         manifestPlaceholders["appLabel"] = "澄音"
         ndk {
             val qaAbi = providers.gradleProperty("qaAbi").orNull

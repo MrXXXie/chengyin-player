@@ -43,6 +43,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.res.painterResource
@@ -366,15 +370,15 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
         }
         val tab = MainTab.entries.firstOrNull { it.name == tabName } ?: MainTab.LIBRARY
         fun selectTab(next: MainTab) { tabName = next.name }
-        val tracks by repository.tracks.collectAsStateWithLifecycle(initialValue = emptyList())
+        // A restored detail route must not be dismissed before Room emits its first snapshot.
+        val librarySnapshot by repository.tracks.collectAsStateWithLifecycle(initialValue = null)
+        val tracks = librarySnapshot.orEmpty()
         LaunchedEffect(repository) { repository.refreshLegacySacd() }
         LaunchedEffect(tracks) { dev.localaudio.player.data.AutoMatch.restore(context, tracks) }
         val outputState by OutputStateStore.state.collectAsStateWithLifecycle()
         val usbState by UsbDirectStore.state.collectAsStateWithLifecycle()
         val snapshot = rememberPlayerSnapshot(controller)
-        val corrections by EnrichmentStore.items.collectAsStateWithLifecycle(
-            initialValue = emptyMap<Long, TrackEnrichment>()
-        )
+        val corrections by EnrichmentStore.items.collectAsStateWithLifecycle()
         val enrichments = remember(tracks, corrections) {
             if (corrections.isEmpty()) return@remember corrections
             val byId = tracks.associateBy { it.id }
@@ -449,6 +453,9 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
         }
         val libraryState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
         // Keep only the open detail while the user visits the full player.
+        // The artist screen can be absent during rotation in the full player.
+        // Keep one bookmark at the same stable level as the saved route.
+        val artistBrowse = rememberSaveable(detail, saver = ArtistBrowseState.Saver) { ArtistBrowseState() }
         val detailState = androidx.compose.runtime.key(detail) { androidx.compose.runtime.saveable.rememberSaveableStateHolder() }
         var sleepMenu by remember { mutableStateOf(false) }
         if (sleepMenu) SleepDialog { sleepMenu=false }
@@ -575,8 +582,8 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                         Column {
                             val hasNowPlaying = if (usbState.enabled) usbState.active || usbState.title.isNotBlank() else snapshot.hasItem
                             AnimatedVisibility(visible = tab != MainTab.PLAYER && hasNowPlaying,
-                                modifier = if (tab == MainTab.LIBRARY && detail != null && hasNowPlaying)
-                                    Modifier.navigationBarsPadding() else Modifier,
+                                modifier = if (detail != null && hasNowPlaying) Modifier.navigationBarsPadding()
+                                    else Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
                                 enter = fadeIn(), exit = fadeOut()) {
                                 val visibility = this
                                 val miniCover = with(shared) {
@@ -657,10 +664,15 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                         Box(
                             modifier = Modifier
                                 .padding(padding)
-                                .then(if (route != null) Modifier.consumeWindowInsets(padding) else Modifier)
+                                .then(if (current == MainTab.LIBRARY) Modifier.consumeWindowInsets(padding)
+                                    .windowInsetsPadding(WindowInsets.safeDrawing.only(
+                                        WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)) else Modifier)
                                 .fillMaxSize()
                         ) {
-                            if (route != null) detailState.SaveableStateProvider(route) {
+                            if (route != null && librarySnapshot == null) {
+                                BackHandler { detail = null }
+                                CircularProgressIndicator(Modifier.align(Alignment.Center))
+                            } else if (route != null) detailState.SaveableStateProvider(route) {
                                 val currentMediaId = if (usbState.enabled) {
                                     usbState.trackId.takeIf { it >= 0 }?.toString()
                                 } else {
@@ -730,6 +742,8 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                     val summary = artists.firstOrNull { AlbumGrouping.fold(it.name) == AlbumGrouping.fold(artistName) }
                                     if (summary != null) {
                                         ArtistDetailScreen(
+                                            active = tab == MainTab.LIBRARY && route == detail,
+                                            browse = remember(route) { artistBrowse },
                                             lookup = libraryLookup,
                                             artist = summary,
                                             tracks = resolvedData,
