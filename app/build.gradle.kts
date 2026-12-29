@@ -40,14 +40,14 @@ android {
         if (providers.gradleProperty("qa").orNull == "true") {
             testInstrumentationRunner = "dev.localaudio.player.OfflineTraceProbe"
         }
-        versionCode = 23
+        versionCode = 24
         val revision = providers.gradleProperty("sourceSha").orNull ?: "unknown"
         require(revision == "unknown" || revision.matches(Regex("[0-9a-f]{40}")))
         buildConfigField("String", "SOURCE_SHA", "\"$revision\"")
         buildConfigField("int", "SCHEMA_VERSION", "1")
         manifestPlaceholders["traceRevision"] = revision
         manifestPlaceholders["traceCode"] = versionCode.toString()
-        versionName = "1.5.0-beta.1-dev23"
+        versionName = "1.5.0-beta.1-dev24"
         manifestPlaceholders["appLabel"] = "澄音"
         ndk {
             val qaAbi = providers.gradleProperty("qaAbi").orNull

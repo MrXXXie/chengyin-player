@@ -6,6 +6,7 @@ import java.nio.ByteOrder
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Single producer and single consumer per source. Only the producer touches
@@ -20,14 +21,16 @@ internal class DecodeAhead(
     private val readBlock: (ByteBuffer) -> Int
 ) : Closeable {
     private val depth = ((rate.toLong() * 80 / 1000 + frames - 1) / frames).coerceIn(3, 24).toInt()
-    private val free = ArrayBlockingQueue<ByteBuffer>(depth)
-    private val ready = ArrayBlockingQueue<ByteBuffer>(depth)
-    @Volatile private var cancelled = false
+    // Reserve one wake-up slot per queue without allocating extra audio blocks.
+    private val free = ArrayBlockingQueue<ByteBuffer>(depth + 1)
+    private val ready = ArrayBlockingQueue<ByteBuffer>(depth + 1)
+    private val closed = AtomicBoolean()
+    private val cancelled get() = closed.get()
     @Volatile private var done = false
     @Volatile private var failure: Throwable? = null
     @Volatile var peakDecodeNs = 0L
         private set
-    val queuedBlocks get() = ready.size
+    val queuedBlocks get() = (ready.size - if (done) 1 else 0).coerceAtLeast(0)
 
     init {
         require(stride in 1..8 && frames in 1..8192 && rate > 0)
@@ -46,8 +49,8 @@ internal class DecodeAhead(
         try {
             var emptySince = 0L
             while (!cancelled) {
-                val block = free.poll(10, TimeUnit.MILLISECONDS) ?: continue
-                if (cancelled) break
+                val block = free.take()
+                if (block === end || cancelled) break
                 block.clear()
                 val start = System.nanoTime()
                 val n = readBlock(block)
@@ -69,6 +72,7 @@ internal class DecodeAhead(
         } catch (t: Throwable) {
             failure = t
         } finally {
+            ready.add(end) // Signal EOF/error before a potentially slow source close.
             done = true
             runCatching { source.close() }
         }
@@ -83,7 +87,7 @@ internal class DecodeAhead(
             Thread.sleep(1)
         }
         if (cancelled || cancel()) return false
-        if (ready.isEmpty()) {
+        if (ready.isEmpty() || ready.peek() === end) {
             failure?.let { throw it }
             error("没有可输出的音频帧")
         }
@@ -93,13 +97,12 @@ internal class DecodeAhead(
     /** Negative means actual EOF. A bounded wait lets the writer service pause/seek. */
     fun read(into: ByteBuffer): Int {
         if (cancelled) return -1
-        val block = ready.poll() ?: if (done) {
-            // Recheck after acquiring the terminal flag: a final block may have raced poll().
-            ready.poll() ?: run {
-                failure?.let { throw it }
-                return -1
-            }
-        } else ready.poll(3, TimeUnit.MILLISECONDS) ?: return 0
+        val block = ready.poll() ?: if (done) ready.poll() ?: end
+            else ready.poll(3, TimeUnit.MILLISECONDS) ?: return 0
+        if (block === end) {
+            failure?.let { throw it }
+            return -1
+        }
         try {
             if (cancelled) return -1
             val bytes = block.remaining()
@@ -110,9 +113,13 @@ internal class DecodeAhead(
         }
     }
 
-    override fun close() { cancelled = true }
+    override fun close() {
+        // Never interrupt JNI or close a source concurrently with its reader.
+        if (closed.compareAndSet(false, true)) free.add(end)
+    }
 
     private companion object {
+        val end = ByteBuffer.allocate(0)
         val pool = ThreadPoolExecutor(4, 4, 15, TimeUnit.SECONDS, ArrayBlockingQueue<Runnable>(16),
             java.util.concurrent.ThreadFactory { task -> Thread(task, "UsbDecodeAhead").apply { isDaemon = true } }).apply { allowCoreThreadTimeOut(true) }
     }

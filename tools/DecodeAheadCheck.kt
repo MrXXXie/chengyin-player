@@ -83,5 +83,42 @@ fun main() {
     fifth.close()
     check(finished.await(2, TimeUnit.SECONDS))
     cases++
+    // Fill all three slots and cancel while the producer is waiting for space.
+    repeat(100) {
+        val stopped = CountDownLatch(1)
+        val closes = AtomicInteger()
+        val full = DecodeAhead(Closeable { closes.incrementAndGet(); stopped.countDown() }, 2, 2048, 44100) {
+            it.putShort(123); 2
+        }
+        val deadline = System.nanoTime() + 2_000_000_000L
+        while (full.queuedBlocks < 3 && System.nanoTime() < deadline) Thread.sleep(1)
+        check(full.queuedBlocks == 3)
+        repeat(4) { full.close() }
+        check(stopped.await(2, TimeUnit.SECONDS) && closes.get() == 1)
+        cases++
+    }
+    for (broken in listOf(false, true)) {
+        val closing = CountDownLatch(1)
+        val releaseClose = CountDownLatch(1)
+        var blocks = 0
+        val tail = DecodeAhead(Closeable { closing.countDown(); releaseClose.await(4, TimeUnit.SECONDS) },
+            2, 2048, 44100) {
+            if (++blocks < 3) { it.putShort(42); 2 }
+            else if (broken) error("bad CRC") else -1
+        }
+        try {
+            check(closing.await(2, TimeUnit.SECONDS))
+            check(tail.queuedBlocks == 2 && tail.awaitFirst { false })
+            val out = ByteBuffer.allocate(4)
+            repeat(2) { check(tail.read(out) == 2) }
+            check(tail.queuedBlocks == 0)
+            repeat(2) {
+                val result = runCatching { tail.read(out) }
+                if (broken) check(result.exceptionOrNull()?.message == "bad CRC")
+                else check(result.getOrThrow() == -1)
+            }
+        } finally { releaseClose.countDown(); tail.close() }
+        cases++
+    }
     println("DecodeAhead PASS: ${cases + 1} ordering, alignment, error and close cases")
 }
