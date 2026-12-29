@@ -1,5 +1,7 @@
 # 当前进度 · 1.5.0-rc.6 / 32
 
+> [Preview 8 序光](docs/UI160P8.md) · ae3b8c8 / 40 · feature/160-queue。U1–U3、M2 队列查找与手势、歌单复制与复核、列表内存。仅源码实现，构建及全部验收待 DeepSeek Harness。
+
 > [Preview 7 循光](docs/UI160P7.md) · e98a19e / 39 · feature/160-orbit。U1–U4、M2 专辑过渡、定位、迷你条和内存管理。仅源码实现，构建及全部验收待 DeepSeek Harness。
 
 > [Preview 6 余韵](docs/UI160P6.md) · 43879ca / 38 · feature/160-motion。U1–U4、M2 封面过渡、专注歌词、实时点阵与绘制优化。仅源码实现，构建及全部验收待 DeepSeek Harness。
