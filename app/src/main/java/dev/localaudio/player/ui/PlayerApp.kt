@@ -482,6 +482,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
 
         var showEq by rememberSaveable { mutableStateOf(false) }
         val pulse = look.style == 3
+        var pulseInfo by rememberSaveable { mutableStateOf(false) }
         var browser by rememberSaveable { mutableStateOf("") }
         var pulseQuery by rememberSaveable { mutableStateOf("") }
         val pulseDock: @Composable () -> Unit = {
@@ -890,7 +891,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                             },
                                             back = { selectTab(MainTab.LIBRARY) },
                                             lyrics = { if (activeId >= 0) lyricsTrackId = activeId },
-                                            info = { selectTab(MainTab.OUTPUT) },
+                                            info = { pulseInfo = true },
                                             more = { item?.let { moreTrack = it } },
                                             appearance = { appearanceOpen = true })
                                     } else if (usbState.enabled) {
@@ -945,6 +946,19 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                     }
                 }
             }
+            }
+            if (pulseInfo) FullScreenOverlay({ pulseInfo = false }) {
+                Column(Modifier.fillMaxSize().background(Obsidian).windowInsetsPadding(WindowInsets.safeDrawing)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton({ pulseInfo = false }) { Icon(Icons.Rounded.KeyboardArrowDown, "返回播放", tint = TextPrimary) }
+                        Text("音频信号路径", color = TextPrimary, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.weight(1f))
+                        TraceMarkers()
+                    }
+                    OutputScreen(context = context, outputState = outputState, usbState = usbState,
+                        controller = controller, onOpenDiagnostics = { pulseInfo = false; selectTab(MainTab.DIAG) },
+                        onOpenEq = { pulseInfo = false; showEq = true })
+                }
             }
             if (browser.isNotEmpty()) FullScreenOverlay({ browser = "" }) {
                 PulseBrowser(browser == "search", pulseQuery, { pulseQuery = it },
@@ -1268,6 +1282,33 @@ private fun NowPlayingBar(
         animationSpec = tween(280, easing = LinearEasing),
         label = "npProgress"
     )
+    if (LocalLook.current == 3) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp)
+            .clip(RoundedCornerShape(18.dp)).background(Surface2)
+            .transportGestures(transport, true, onOpen).clickable(onClick = onOpen)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                TrackArtwork(artworkId, artworkUri, 46.dp, 12.dp, coverModifier, coverFile)
+                Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                    Text(title.ifBlank { "未知曲目" }, fontSize = 15.sp, color = TextPrimary,
+                        maxLines = 1, fontWeight = FontWeight.Bold, overflow = TextOverflow.Ellipsis)
+                    Text(artist.ifBlank { statusLabel }, fontSize = 12.sp, color = TextSecondary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                IconButton(onClick = onToggle, enabled = enabled, modifier = Modifier.background(TextPrimary, CircleShape)) {
+                    Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        if (isPlaying) "暂停" else "播放", tint = Obsidian)
+                }
+                Skip(transport, true)
+                if (onQueue != null) IconButton(onQueue) {
+                    Icon(Icons.AutoMirrored.Rounded.QueueMusic, "播放队列", tint = TextPrimary)
+                }
+            }
+            LinearProgressIndicator(progress = { animatedProgress }, modifier = Modifier.fillMaxWidth().height(2.dp),
+                color = Amber, trackColor = Surface3)
+        }
+        return
+    }
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = Surface2.copy(alpha = 0.94f),

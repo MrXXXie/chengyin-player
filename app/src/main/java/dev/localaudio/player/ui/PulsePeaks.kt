@@ -47,6 +47,9 @@ internal object PulsePeaks {
                 for (j in 0 until (n - 1) step 2) peak = maxOf(peak, abs(buffer.getShort(j).toInt()))
                 samples[i] = sqrt(peak / 32768f)
             }
+            // Relative envelope only. No change to the audio path or playback gain.
+            val maximum = samples.maxOrNull() ?: 0f
+            if (maximum > 0f) for (i in samples.indices) samples[i] /= maximum
             cache.put(key, samples)
             samples
         } catch (e: CancellationException) {

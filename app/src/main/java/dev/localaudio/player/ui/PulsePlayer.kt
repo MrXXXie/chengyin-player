@@ -70,7 +70,7 @@ internal fun PulsePlayer(
 ) {
     val tint by animateColorAsState(accent, tween(500), label = "sleeveTint")
     BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(
-        listOf(tint.copy(.23f), Color(0x71161B21), Color(0xB9161922))))
+        listOf(tint.copy(.45f), lerp(Color(0xFF2B464B), tint, .13f).copy(.69f), Color(0xCF273849))))
         .windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 8.dp, vertical = 5.dp)) {
         val wide = maxWidth > maxHeight && maxWidth >= 548.dp
         val side = if (wide) minOf(maxWidth * .49f, maxHeight)
@@ -98,7 +98,8 @@ internal fun PulsePlayer(
                             else if (y < -threshold && id >= 0) goLyrics()
                         }) { change, delta ->
                             change.consume()
-                            x += delta.x; y += delta.y
+                            x += delta.x
+                            y += delta.y
                             shift = (x * .23f).coerceIn(-threshold, threshold)
                         }
                 }.combinedClickable(onClick = back, onClickLabel = "返回曲库",
@@ -124,7 +125,7 @@ internal fun PulsePlayer(
                         Modifier.clip(CircleShape).background(Ink).padding(horizontal = 11.dp, vertical = 3.dp),
                         color = Snow, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Row(Modifier.fillMaxWidth().padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Row(Modifier.clip(CircleShape).background(Ink)) {
+                        Row(Modifier.clip(CircleShape).background(if (TextPrimary.luminance() > .5f) Ink else Snow.copy(.95f))) {
                             ListeningActions(id)
                         }
                         Spacer(Modifier.weight(1f))
@@ -195,7 +196,7 @@ private fun PulseTimeline(modifier: Modifier, t: Transport, id: Long, uri: Uri?,
     val shown = (preview ?: position).coerceIn(0L, duration.coerceAtLeast(0L))
     val fraction = if (duration > 0) shown.toFloat() / duration else 0f
     val contextForPeaks = androidx.compose.ui.platform.LocalContext.current.applicationContext
-    val peaks by produceState<FloatArray?>(null, id, uri, duration > 0) {
+    val peaks by produceState<FloatArray?>(null, id, uri, duration) {
         value = null
         if (id >= 0 && duration > 0 && uri != null) {
             kotlinx.coroutines.delay(700)
@@ -237,16 +238,41 @@ private fun PulseTimeline(modifier: Modifier, t: Transport, id: Long, uri: Uri?,
             val step = size.width / count
             val mid = size.height * .47f
             for (i in 0 until count) {
-                val amplitude = data?.get(i)?.let { .08f + .92f * it } ?: if (i % 5 == 0) .70f else .49f
+                val amplitude = data?.get(i)?.let { .065f + .935f * it } ?: if (i % 5 == 0) .70f else .49f
                 val half = amplitude * size.height * .435f
                 val x = step * (i + .5f)
                 drawLine(Snow.copy(if (x < size.width * fraction) .18f else .72f),
                     Offset(x, mid-half), Offset(x, mid+half), step * .78f, StrokeCap.Round)
             }
-            if (enabled) drawLine(Color(0xFFFFCB76), Offset(size.width*fraction, 0f),
+            if (enabled && preview != null) drawLine(Color(0xFFFFCB76), Offset(size.width*fraction, 0f),
                 Offset(size.width*fraction, size.height), 2.dp.toPx())
         }
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().pointerInput(id, uri, duration, enabled) {
+            // Let taps reach the transport buttons. Horizontal drags scrub even over a button.
+            if (!enabled) return@pointerInput
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false,
+                    pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                var scrubbing = false
+                try {
+                    while (true) {
+                        val change = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                            .changes.firstOrNull { it.id == down.id } ?: break
+                        if (change.isConsumed) break
+                        val delta = change.position - down.position
+                        if (!scrubbing && abs(delta.y) > viewConfiguration.touchSlop && abs(delta.y) > abs(delta.x)) break
+                        if (abs(delta.x) > viewConfiguration.touchSlop) scrubbing = true
+                        if (scrubbing) {
+                            change.consume()
+                            val target = (change.position.x.toDouble() / size.width.coerceAtLeast(1)).coerceIn(0.0,1.0)
+                            preview = (target * duration).toLong()
+                            if (!change.pressed) latest((target * duration).toLong())
+                        }
+                        if (!change.pressed) break
+                    }
+                } finally { preview = null }
+            }
+        }, Arrangement.SpaceEvenly, Alignment.CenterVertically) {
             PulseKey(Icons.Rounded.Replay10, "后退十秒", if (enabled) ({ seek((position-10000).coerceAtLeast(0)) }) else null, disc = 42.dp)
             PulseKey(Icons.Rounded.SkipPrevious, "上一首", t.previous, middle, middle)
             PulseKey(if (t.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,

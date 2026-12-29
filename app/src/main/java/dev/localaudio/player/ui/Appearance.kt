@@ -35,7 +35,7 @@ import java.io.File
 
 internal val LocalLook = staticCompositionLocalOf { 0 }
 
-internal data class Look(val style:Int=0,val photo:String="",val scope:Int=2,val fit:Boolean=false,val opacity:Float=.55f,val light:Boolean=false,val themeMode:String="system") {
+internal data class Look(val style:Int=3,val photo:String="",val scope:Int=2,val fit:Boolean=false,val opacity:Float=.55f,val light:Boolean=false,val themeMode:String="system") {
     fun save(context:Context) {
         val mode = themeMode.takeIf { it=="light" || it=="dark" || it=="system" } ?: "system"
         // "light" is what MainActivity reads at startup; system mode is resolved by the caller.
