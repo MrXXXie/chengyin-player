@@ -480,6 +480,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
         var libraryQuery by rememberSaveable { mutableStateOf("") }
         val systemDarkNow = isSystemInDarkTheme()
 
+        var showEq by rememberSaveable { mutableStateOf(false) }
         val pulse = look.style == 3
         var browser by rememberSaveable { mutableStateOf("") }
         var pulseQuery by rememberSaveable { mutableStateOf("") }
@@ -496,7 +497,6 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
         val scanNow = { importing = true }
         if (importing) ImportDialog(repository) { importing = false }
         var lyricsTrackId by rememberSaveable { mutableStateOf<Long?>(null) }
-        var showEq by rememberSaveable { mutableStateOf(false) }
         var matching by remember { mutableStateOf<TrackEntity?>(null) }
         var moreTrack by remember { mutableStateOf<TrackEntity?>(null) }
         var addTrack by remember { mutableStateOf<Long?>(null) }
