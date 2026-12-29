@@ -4,6 +4,13 @@
 
 [RC5 已通过及未执行项](docs/RC5.md) · [下一阶段与历史计划](ROADMAP.md) · [正式发布条件](docs/RELEASE_CHECKLIST.md)
 
+## RC5 后续 · U2 / M1 / M3 / M4 三档曲库与音频联合长跑（未发布）
+
+- 从 `463dc8d` 新开 `perf/rc5-library-scale-soak`。中间候选 `77a7212` 的 5 万首首次检索变慢，定位到冷查询继续扫描已建好索引的后半段，修正后以 `a4b5d15` 重跑。[逐轮对照](docs/RC5_LIBRARY_SCALE.md) · [脱敏读数](docs/RC5_LIBRARY_SCALE_RESULTS.json)。[PR #3](https://github.com/MrXXXie/chengyin-player/pull/3) 继续复核 `1d5c47f`。
+- **模拟器**：同配置全新 AVD 各三轮，万首热搜 P95 中位数 188.49 → 133.82 ms，启动至首条可见 2564.57 → 1785.57 ms；万首另跑 3 轮完整回归，合计热搜 6/6 轮 ≤150 ms、启动 5/6 轮 ≤2 秒（最慢启动 2041.86 ms）。3 万 / 5 万首热搜 P95 中位数 128.30 / 117.14 ms，启动至可见 2183.86 / 2741.42 ms，5 万首首搜 890.94 → 129.77 ms。万首正式对照含首搜汇总 P95 仍为 162.86 ms，完整回归组为 124.65 ms。系统冷启另计。
+- **软件 PASS**：31/31 主机、ARM64 完整无损 QA、Lint 无新增。原 8 个 .so 同哈希，新增库只处理界面读音。检索与系统队列恢复对照、33 项音频回归、SAF 及 WV+WVC；原 20 轮 + 万首检索 1 轮 + 万首界面联合 20 轮 + 5 万首后台检索 5 轮，48,010 项逐字节校验，会话和流全部回收。界面联合 12.7 分钟，395 次命中、395 个封面、79 次后台往返。
+- **真机、DAC、物理输出 NOT RUN**。下一步：查万首个别轮次超标和首搜长尾，继续优化大库启动，用同一台真机补键盘和播放中检索，优先 [A05 实拔与回录](docs/RC5_AUDIO_DEVICE.md)。
+
 ## RC5 后续 · U2 / M1 / M3 曲库加速与音频门槛（未发布）
 
 - 从 `51d0269` 新开 `perf/rc5-library-startup-search`；应用变更 `e6e36a3`、受测 `1f356ef`。[原版与优化版逐轮对照](docs/RC5_LIBRARY_PERF.md) · [脱敏读数](docs/RC5_LIBRARY_PERF_RESULTS.json)。[PR #3](https://github.com/MrXXXie/chengyin-player/pull/3) 沿用原候选。
