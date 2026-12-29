@@ -12,14 +12,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
@@ -29,9 +28,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.produceState
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.statusBars
@@ -42,7 +42,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +70,32 @@ import dev.localaudio.player.ui.theme.Teal
 import dev.localaudio.player.ui.theme.TextPrimary
 import dev.localaudio.player.ui.theme.TextSecondary
 
+/** Only primitives survive activity recreation; no track list or player is retained. */
+internal class ArtistBrowseState {
+    var showAllAlbums by mutableStateOf(false)
+    var showAllSongs by mutableStateOf(false)
+    val letter = mutableStateOf<String?>(null)
+    var trackId: Long? = null
+    var index = 0
+    var offset = 0
+
+    companion object {
+        val Saver = listSaver<ArtistBrowseState, Any?>(
+            save = { listOf(it.showAllAlbums, it.showAllSongs, it.letter.value, it.trackId, it.index, it.offset) },
+            restore = { values ->
+                ArtistBrowseState().apply {
+                    showAllAlbums = values[0] as Boolean
+                    showAllSongs = values[1] as Boolean
+                    letter.value = values[2] as String?
+                    trackId = values[3] as Long?
+                    index = values[4] as Int
+                    offset = values[5] as Int
+                }
+            }
+        )
+    }
+}
+
 /**
  * 歌手详情页：Monogram 头像、统计、播放全部/随机、关联专辑网格与歌曲列表。
  *
@@ -77,10 +103,12 @@ import dev.localaudio.player.ui.theme.TextSecondary
  * - 关联专辑经 [ArtistIndex.albumsFor] 计算，两列展示（大字 fontScale >= 1.5 时单列），
  *   默认最多 6 张可展开。歌曲默认最多 5 首可展开。
  * - 本页不会自动播放。
- * - 页面自带 statusBarsPadding / navigationBarsPadding，按全屏详情页设计（顶部有自带返回栏）。
+ * - 顶部自带返回栏；侧边、底部系统栏及迷你条由外层 Scaffold 统一预留。
  */
 @Composable
 internal fun ArtistDetailScreen(
+    active: Boolean,
+    browse: ArtistBrowseState,
     artist: ArtistSummary,
     lookup: LibraryLookup,
     tracks: List<TrackEntity>,
@@ -94,9 +122,11 @@ internal fun ArtistDetailScreen(
     onOpenAlbum: (AlbumKey) -> Unit,
     onTrackMore: (TrackEntity) -> Unit
 ) {
-    BackHandler(onBack = onBack)
+    BackHandler(enabled = active, onBack = onBack)
 
-    val listState = key(artist.name) { rememberLazyListState() }
+    // AnimatedContent keeps the outgoing list alive while the mini player disappears.
+    // Its last layout can have a taller viewport than the one the user actually left.
+    val listState = remember(browse) { LazyListState(browse.index, browse.offset) }
     val collapsed by remember(listState) {
         derivedStateOf {
             listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 240
@@ -108,8 +138,8 @@ internal fun ArtistDetailScreen(
     }
     val singleColumn = LocalDensity.current.fontScale >= 1.5f
     val columns = if (singleColumn) 1 else 2
-    var showAllAlbums by rememberSaveable(artist.name) { mutableStateOf(false) }
-    var showAllSongs by rememberSaveable(artist.name) { mutableStateOf(false) }
+    val showAllAlbums = browse.showAllAlbums
+    val showAllSongs = browse.showAllSongs
     // A–Z is an explicit browsing choice, independent of the artist's album order.
     val alphabetical by produceState<Pair<List<TrackEntity>, List<LetterStop>>?>(null, originalSongs, showAllSongs) {
         value = null
@@ -135,6 +165,28 @@ internal fun ArtistDetailScreen(
     val playable = songs.isNotEmpty()
     // Hero, album heading, rows (or empty state), optional expander, song heading.
     val songStart = 3 + maxOf(1, albumRows.size) + (if (albums.size > 6) 1 else 0)
+    val orderReady = !showAllSongs || alphabetical != null
+    LaunchedEffect(listState, active, orderReady) {
+        if (!active || !orderReady) return@LaunchedEffect
+        // Restore after the asynchronous title sort. Recompute the prefix, too:
+        // changing the font scale can switch the album grid from two columns to one.
+        val song = browse.trackId?.let { id -> visibleSongs.indexOfFirst { it.id == id } } ?: -1
+        val index = if (song >= 0) songStart + song else browse.index
+        if (index != listState.firstVisibleItemIndex || browse.offset != listState.firstVisibleItemScrollOffset) {
+            listState.scrollToItem(index, browse.offset)
+        }
+        snapshotFlow {
+            val first = listState.firstVisibleItemIndex
+            val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == first }
+            item?.let { Triple(it.key as? Long, first, listState.firstVisibleItemScrollOffset) }
+        }.collect { position ->
+            if (position != null) {
+                browse.trackId = position.first
+                browse.index = position.second
+                browse.offset = position.third
+            }
+        }
+    }
     val stops = remember(alphabetical, songStart, showAllSongs) {
         if (!showAllSongs) emptyList() else alphabetical?.second.orEmpty().map { it.copy(index = it.index + songStart) }
     }
@@ -142,8 +194,11 @@ internal fun ArtistDetailScreen(
     val topPx = WindowInsets.statusBars.getTop(density) + with(density) { 56.dp.roundToPx() }
 
     Box(modifier = Modifier.fillMaxSize().background(Obsidian)) {
-        IndexedPane(stops, { listState.firstVisibleItemIndex },
-            { listState.requestScrollToItem(it, -topPx) }, topInset = with(density) { topPx.toDp() }) {
+        IndexedPane(stops, firstVisible = {
+            listState.layoutInfo.visibleItemsInfo.firstOrNull { it.offset + it.size > topPx }?.index
+                ?: listState.firstVisibleItemIndex
+        }, jump = { listState.requestScrollToItem(it, -topPx) },
+            topInset = with(density) { topPx.toDp() }, selection = browse.letter) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 state = listState,
@@ -250,7 +305,7 @@ internal fun ArtistDetailScreen(
                         item(key = "artist-albums-expand") {
                             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                                 TextButton(
-                                    onClick = { showAllAlbums = !showAllAlbums },
+                                    onClick = { browse.showAllAlbums = !showAllAlbums },
                                     modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
                                     Text(
@@ -281,7 +336,7 @@ internal fun ArtistDetailScreen(
                 } else {
                     itemsIndexed(
                         items = visibleSongs,
-                        key = { index, track -> "artist-song-$index-${track.id}" }
+                        key = { _, track -> track.id }
                     ) { index, track ->
                         val enrichment = enrichments[track.id]
                         val isCurrent = currentMediaId == track.id.toString()
@@ -321,7 +376,10 @@ internal fun ArtistDetailScreen(
                         item(key = "artist-songs-expand") {
                             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                                 TextButton(
-                                    onClick = { showAllSongs = !showAllSongs },
+                                    onClick = {
+                                        browse.letter.value = null
+                                        browse.showAllSongs = !showAllSongs
+                                    },
                                     modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
                                     Text(
@@ -336,7 +394,7 @@ internal fun ArtistDetailScreen(
                 }
 
                 item(key = "artist-bottom") {
-                    Spacer(Modifier.navigationBarsPadding().height(12.dp))
+                    Spacer(Modifier.height(12.dp))
                 }
             }
         }
