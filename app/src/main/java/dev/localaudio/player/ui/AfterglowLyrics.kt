@@ -34,7 +34,7 @@ import androidx.compose.ui.platform.LocalDensity
 @Composable
 internal fun AfterglowLyrics(title:String, artist:String, lines:List<LyricLine>, plain:List<String>,
     id:Long, uri:Uri?, file:String?, position:Long, duration:Long, moving:Boolean,
-    seek:((Long)->Unit)?, controls:@Composable ()->Unit, close:()->Unit) {
+    seek:((Long)->Unit)?, controls:@Composable ()->Unit, lookup:@Composable ()->Unit, close:()->Unit) {
     val ink = rememberSleeveInk(rememberArtworkBitmap(id,uri,coverFile=file))
     val light = TextPrimary.luminance() < .5f
     val bright = lerp(ink.primary, if (light) Color.Black else Color.White, if(light) .62f else .52f)
@@ -57,6 +57,7 @@ internal fun AfterglowLyrics(title:String, artist:String, lines:List<LyricLine>,
             Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically) {
                 IconButton(close) { Icon(Icons.Rounded.KeyboardArrowDown,"收起歌词",tint=TextPrimary) }
                 Text("沉浸歌词",Modifier.weight(1f),fontWeight=FontWeight.Bold,color=TextPrimary,maxLines=1)
+                lookup()
                 if (hasExtra) TextButton({layers=!layers; prefs.edit().putBoolean("layers",layers).apply()}) {
                     Text(if (layers) "多行" else "单行",color=bright)
                 }
@@ -96,7 +97,7 @@ internal fun AfterglowLyrics(title:String, artist:String, lines:List<LyricLine>,
                         Column(Modifier.align(Alignment.Center),horizontalAlignment=Alignment.CenterHorizontally) {
                             DotPrint(ink,Modifier.size(if(compact)64.dp else 122.dp))
                             Text("暂无歌词",color=TextPrimary,fontSize=18.sp,fontWeight=FontWeight.Bold)
-                            Text("可在曲目资料中补全",color=TextSecondary,fontSize=13.sp)
+                            Text("点击顶部搜索按钮在线找歌词",color=TextSecondary,fontSize=13.sp)
                         }
                     } else LazyColumn(Modifier.fillMaxSize(),state=state,
                         contentPadding=PaddingValues(horizontal=22.dp,vertical=if(lines.isEmpty())18.dp else spacing),

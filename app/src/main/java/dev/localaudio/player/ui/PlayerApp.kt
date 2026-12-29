@@ -1104,6 +1104,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                 }
                 androidx.compose.runtime.key(lyricsId) {
                     LyricsScreen(
+                        album = le?.album ?: lt?.album.orEmpty(), local = lt?.localLyrics?.isNotBlank()==true,
                         immersive = nova, moving = playbackWasPlaying && !showEq && !settingsOpen,
                         controls = { TransportBar(transport, compact = true) },
                         title = cleanText(le?.title ?: lt?.title ?: usbState.title, "歌词"),

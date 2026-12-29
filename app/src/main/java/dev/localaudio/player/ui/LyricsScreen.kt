@@ -1,5 +1,6 @@
 package dev.localaudio.player.ui
 
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -294,6 +296,7 @@ fun LyricsScreen(
     uri: android.net.Uri?,
     coverFile: String?,
     onSeek: ((Long) -> Unit)?,
+    album: String, local:Boolean,
     immersive: Boolean = false,
     moving: Boolean = false,
     controls: @Composable () -> Unit = {},
@@ -307,12 +310,19 @@ fun LyricsScreen(
             sanitizeLyricLines(raw).map { it.trim() }.filter { it.isNotEmpty() }
         }.orEmpty()
     }
+    var finder by remember(trackId) { mutableStateOf(false) }
+    val lookup: @Composable () -> Unit = {
+        IconButton({finder=true}) {
+            Icon(Icons.Rounded.Search,"在线找歌词",tint=TextPrimary)
+        }
+        if(finder) LyricFinder(trackId,title,artist,album,durationMs,local) {finder=false}
+    }
     if (immersive) {
         Dialog(onDismissRequest = onDismiss,
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
             SyncDialogBars()
             AfterglowLyrics(title, artist, synced, plainLines, trackId, uri, coverFile, positionMs, durationMs,
-                moving, onSeek, controls, onDismiss)
+                moving, onSeek, controls, lookup, onDismiss)
         }
         return
     }
@@ -396,6 +406,7 @@ fun LyricsScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                    lookup()
                     if(synced.isNotEmpty()) androidx.compose.material3.TextButton(onClick = {
                         focus = 1 - focus
                         prefs.edit().putBoolean("focus",focus==1).apply()
