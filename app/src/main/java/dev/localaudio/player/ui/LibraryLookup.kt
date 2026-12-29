@@ -9,23 +9,32 @@ import java.util.concurrent.ConcurrentHashMap
 
 /** Per-library display keys. Never write a reading back to a tag or album identity. */
 internal class LibraryLookup {
-    private data class Reading(val spelling: String, val initials: String)
+    internal class Reading(val spelling: String, val initials: String)
     private val cache = ConcurrentHashMap<String, Reading>()
-    private val latin by lazy {
-        try {
-            Transliterator.getInstance("Han-Latin; Latin-ASCII")
-        } catch (_: IllegalArgumentException) {
-            null
+    // A space separates an ASCII edition/track suffix from the full Han phrase.
+    // Preserve the whole phrase (including contextual readings), never split by character.
+    private val prefixes = object : LinkedHashMap<String, String>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>) = size > 128
+    }
+
+    private fun transliterate(text: String): String {
+        val converter = latin ?: return text
+        val split = text.indexOf(' ', text.indexOfLast { it.code >= 128 })
+        if (split > 0 && split < text.lastIndex && text[split - 1].isLetter()) {
+            val prefix = text.substring(0, split + 1)
+            val converted = synchronized(converter) {
+                prefixes.getOrPut(prefix) { converter.transliterate(prefix) }
+            }
+            return converted + text.substring(split + 1)
         }
+        return synchronized(converter) { converter.transliterate(text) }
     }
 
     // Called from the background catalogue builder, never from a pointer or player callback.
-    private fun reading(name: String): Reading = cache.computeIfAbsent(name) {
-        val text = Normalizer.normalize(it.take(512), Normalizer.Form.NFKC)
-        val folded = if (text.all { c -> c.code < 128 }) text else {
-            val converter = latin
-            if (converter == null) text else synchronized(converter) { converter.transliterate(text) }
-        }
+    internal fun reading(name: String): Reading = cache.computeIfAbsent(name) {
+        val input = it.take(512)
+        val folded = if (input.all { c -> c.code < 128 }) input
+            else transliterate(Normalizer.normalize(input, Normalizer.Form.NFKC))
         val full = StringBuilder()
         val short = StringBuilder()
         var start = true
@@ -69,8 +78,18 @@ internal class LibraryLookup {
         return if (descending) b.compareTo(a) else a.compareTo(b)
     }
 
-    private companion object {
-        val unknown = setOf("", "<unknown>", "未知歌手", "未知艺术家", "未知专辑", "未分类", "未知曲目", "—")
+    companion object {
+        fun prepareReadings() { latin }
+
+        // ICU setup is expensive. Only share the converter; its calls are serialized.
+        private val latin by lazy {
+            try {
+                Transliterator.getInstance("Han-Latin; Latin-ASCII")
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+        }
+        private val unknown = setOf("", "<unknown>", "未知歌手", "未知艺术家", "未知专辑", "未分类", "未知曲目", "—")
     }
 }
 

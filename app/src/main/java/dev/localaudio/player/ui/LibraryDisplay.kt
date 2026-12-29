@@ -125,11 +125,11 @@ private fun Options(labels:List<String>, selected:Int, action:(Int)->Unit) {
 @Composable
 internal fun LibrarySong(
     t:TrackEntity, cover:String?, style:LibraryStyle, grid:Boolean, active:Boolean, playing:Boolean,
-    choosing:Boolean, selected:Boolean, click:()->Unit, hold:()->Unit, more:()->Unit
+    choosing:Boolean, selected:Boolean, searching:Boolean, click:()->Unit, hold:()->Unit, more:()->Unit
 ) {
     val gap=listOf(3,7,11)[style.density].dp
     val size=listOf(40,50,60)[style.density].dp
-    val title = cleanText(t.title, LocalTagReader.cleanFilename(t.displayName))
+    val title = cleanText(t.title, "").ifEmpty { LocalTagReader.cleanFilename(t.displayName) }
     val sub=buildList {
         if(style.artist) add(MatchRules.artistLabel(t.artist,t.albumArtist).ifBlank{"未知歌手"})
         if(style.album && t.album.isNotBlank()) add(t.album)
@@ -153,7 +153,7 @@ internal fun LibrarySong(
     if(grid) Column(base) {
         Box(Modifier.fillMaxWidth()) {
             if(style.cover) BoxWithConstraints(Modifier.fillMaxWidth()) {
-                TrackArtwork(t.id,LibraryRepository.trackUri(t.id),maxWidth,12.dp,coverFile=cover)
+                TrackArtwork(t.id,LibraryRepository.trackUri(t.id),maxWidth,12.dp,coverFile=cover,deferRead=searching)
             } else Spacer(Modifier.height(48.dp))
             if(active && playing) Icon(Icons.Rounded.GraphicEq,"播放中",
                 Modifier.align(Alignment.BottomStart).background(Surface1).padding(4.dp),tint=Amber)
@@ -164,7 +164,7 @@ internal fun LibrarySong(
         labels()
     } else Row(base.heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically) {
         if(style.cover) {
-            TrackArtwork(t.id,LibraryRepository.trackUri(t.id),size,9.dp,coverFile=cover)
+            TrackArtwork(t.id,LibraryRepository.trackUri(t.id),size,9.dp,coverFile=cover,deferRead=searching)
             Spacer(Modifier.width(10.dp))
         }
         Column(Modifier.weight(1f)) { labels() }

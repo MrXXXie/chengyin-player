@@ -24,11 +24,21 @@ internal data class BrowseOrder(val field: SortField, val descending: Boolean = 
 internal class NaturalText(locale: Locale = Locale.getDefault()) {
     private val collator = Collator.getInstance(if (locale.language == "zh") Locale.SIMPLIFIED_CHINESE else locale)
         .apply { strength = Collator.SECONDARY }
-    private val tokens = Regex("[0-9]+|[^0-9]+")
     private val cache = HashMap<String, List<String>>()
     private fun parts(text: String) = cache.getOrPut(text) {
-        val value = Normalizer.normalize(text.trim(), Normalizer.Form.NFKC)
-        tokens.findAll(value).map { it.value }.toList()
+        val trimmed = text.trim()
+        val value = if (trimmed.all { it.code < 128 }) trimmed else Normalizer.normalize(trimmed, Normalizer.Form.NFKC)
+        // The same ASCII digit runs as [0-9]+|[^0-9]+ without allocating regex matches.
+        val result = ArrayList<String>(3)
+        var start = 0
+        while (start < value.length) {
+            val digit = value[start] in '0'..'9'
+            var end = start + 1
+            while (end < value.length && (value[end] in '0'..'9') == digit) end++
+            result.add(value.substring(start, end))
+            start = end
+        }
+        result
     }
 
     /** Ascending natural order: digit runs compare numerically, other runs by collator. */
@@ -38,6 +48,7 @@ internal class NaturalText(locale: Locale = Locale.getDefault()) {
         for (i in 0 until minOf(x.size, y.size)) {
             val l = x[i]
             val r = y[i]
+            if (l == r) continue
             val ln = l[0] in '0'..'9'
             val rn = r[0] in '0'..'9'
             val c = when {

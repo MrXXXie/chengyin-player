@@ -1,0 +1,101 @@
+package dev.localaudio.player.ui
+
+import dev.localaudio.player.data.TrackEntity
+import java.util.BitSet
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.ensureActive
+
+/**
+ * A lossy *candidate* filter for one immutable post-correction library. A hit is
+ * never a result until the original field/initials rules agree. A missing index,
+ * unsupported term or oversized library uses ordinary matching.
+ */
+internal class TrackSearch(
+    private val data: List<TrackEntity>,
+    private val lookup: LibraryLookup,
+) {
+    @Volatile private var index: Array<BitSet>? = null
+
+    // Case folding like Char.equals(ignoreCase=true); don't expand a character
+    // to multiple code points. Non-BMP query terms bypass the candidate filter.
+    private fun fold(c: Char): Int = when {
+        c in 'A'..'Z' -> c.code + 32
+        c.code < 128 -> c.code
+        else -> c.uppercaseChar().lowercaseChar().code
+    }
+
+    private fun pair(a: Int, b: Int) = ((a * 131 + b) and 1023) + 256
+
+    /** Only the preparation coroutine writes the bitsets. Publish them together. */
+    suspend fun prepare() {
+        // 1280 bits per track, at most 5 MiB. No copy of the library or query history.
+        if (index != null || data.size !in 256..32768) return
+        val ctx = coroutineContext
+        val result = Array(1280) { BitSet(data.size) }
+        fun add(row: Int, value: String) {
+            var previous = -1
+            for (c in value) {
+                val code = fold(c)
+                result[code and 255].set(row)
+                if (previous >= 0) result[pair(previous, code)].set(row)
+                previous = code
+            }
+        }
+        fun addName(row: Int, name: String) {
+            add(row, name)
+            if (name.isBlank()) return
+            val reading = lookup.reading(name)
+            add(row, reading.spelling)
+            add(row, reading.initials)
+        }
+        data.forEachIndexed { i, t ->
+            if (i % 32 == 0) ctx.ensureActive()
+            addName(i, t.title)
+            addName(i, t.artist)
+            addName(i, t.album)
+            if (t.albumArtist != t.artist) addName(i, t.albumArtist)
+            add(i, t.folder)
+            val leaf = t.folder.substringAfterLast('/')
+            if (leaf != t.album) addName(i, leaf)
+            add(i, t.displayName)
+            add(i, t.mimeType)
+        }
+        ctx.ensureActive()
+        index = result
+    }
+
+    private fun matches(t: TrackEntity, term: String): Boolean =
+        lookup.matches(t.title, term) || lookup.matches(t.artist, term) ||
+            lookup.matches(t.album, term) || lookup.matches(t.albumArtist, term) ||
+            lookup.matches(t.folder.substringAfterLast('/'), term) ||
+            t.folder.contains(term, true) || t.displayName.contains(term, true) || t.mimeType.contains(term, true)
+
+    suspend fun filter(terms: List<String>): List<TrackEntity> {
+        if (terms.isEmpty()) return data
+        val ctx = coroutineContext
+        val bits = index
+        val candidates = if (bits == null) null else BitSet(data.size).apply {
+            set(0, data.size)
+            for (term in terms) {
+                ctx.ensureActive()
+                if (term.any { it.isSurrogate() }) continue
+                var previous = -1
+                for (c in term) {
+                    val code = fold(c)
+                    and(bits[if (previous < 0) code and 255 else pair(previous, code)])
+                    if (isEmpty) return emptyList()
+                    previous = code
+                }
+            }
+        }
+        val found = ArrayList<TrackEntity>()
+        var i = candidates?.nextSetBit(0) ?: 0
+        while (i in data.indices) {
+            ctx.ensureActive()
+            val t = data[i]
+            if (terms.all { matches(t, it) }) found.add(t)
+            i = candidates?.nextSetBit(i + 1) ?: (i + 1)
+        }
+        return found
+    }
+}

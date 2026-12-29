@@ -32,7 +32,7 @@ def main():
     ap.add_argument("serial")
     ap.add_argument("--adb", default="adb")
     ap.add_argument("--wavpack", default="wavpack")
-    ap.add_argument("--suite", choices=("saf", "library", "all"), default="all")
+    ap.add_argument("--suite", choices=("saf", "library", "search", "all"), default="all")
     ap.add_argument("--rounds", type=int, default=3)
     ap.add_argument("--output", type=Path, required=True)
     args = ap.parse_args()
@@ -70,7 +70,7 @@ def main():
         tmp = Path(root)
         (tmp / "private").mkdir()
         (tmp / "private" / "isolated").touch()
-        saf = args.suite != "library"
+        saf = args.suite in ("saf", "all")
         if saf:
             prepare(tmp, args.wavpack)
         try:
@@ -94,6 +94,7 @@ def main():
                     raise
             if args.suite != "saf":
                 run("seed")
+            if args.suite in ("library", "all"):
                 for i in range(args.rounds):
                     cold = sh("am", "start", "-W", "-S", "-n", PACKAGE + "/dev.localaudio.player.MainActivity")
                     match = re.search(r"TotalTime: (\d+)", cold)
@@ -106,6 +107,11 @@ def main():
                         raise SystemExit("Incomplete benchmark")
                     results["rounds"].append(record)
                     print("round", i + 1, "cold ms", record["cold_total_ms"], "frame p95 us", record["frame_p95_us"])
+            if args.suite in ("search", "all"):
+                proof = run("search")
+                results["search"] = [s for s in proof.splitlines() if s.startswith("PASS search-")]
+                if len(results["search"]) != 2 or "PASS search-latest-clear-albums" not in results["search"]:
+                    raise SystemExit("Missing search regression evidence")
         finally:
             if saf:
                 sh("rm", "-rf", docs)

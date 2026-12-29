@@ -16,6 +16,11 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import androidx.lifecycle.lifecycleScope
+import dev.localaudio.player.data.AppDatabase
+import dev.localaudio.player.ui.LibraryLookup
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import com.google.common.util.concurrent.ListenableFuture
 import dev.localaudio.player.data.LibraryRepository
 import dev.localaudio.player.data.EnrichmentStore
@@ -46,6 +51,10 @@ class MainActivity : ComponentActivity() {
         repository = LibraryRepository(applicationContext)
         UsbDirectPlayer.init(applicationContext)
         EnrichmentStore.init(applicationContext)
+        // Overlap cold ICU initialization with the first Room read and UI setup.
+        lifecycleScope.launch(Dispatchers.Default) {
+            if (AppDatabase.get(applicationContext).trackDao().count() > 0) LibraryLookup.prepareReadings()
+        }
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED

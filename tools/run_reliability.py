@@ -174,9 +174,17 @@ def main():
                     data["source"] == revision and all(r["source"] == revision for r in data["rounds"]),
                     "Incomplete library or grant checks")
             summary["library"] = summarize(data["rounds"])
+            require(len(data["search"]) == 2, "Missing search correctness checks")
+            summary["search"] = data["search"]
             summary["performance"] = ("OVER_TARGET" if summary["library"]["observed_p95_over_target"]
                                       else "BASELINE_ONLY")
             passed("saf+baseline-captured")
+            load = command("audio-search", *direct, "--stress", 1, "--search-load")
+            extra = json.loads(next(line[13:] for line in load.splitlines() if line.startswith("STRESS_STATS ")))
+            require(extra["source"] == revision, "Wrong concurrent stress build")
+            summary["audio_search"] = {"stress": extra, "overlap": next(
+                line for line in load.splitlines() if line.startswith("SEARCH_LOAD "))}
+            passed("audio+search")
         check_source()
         summary["status"] = "PASS"
     finally:

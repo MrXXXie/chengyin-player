@@ -669,8 +669,9 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                         WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)) else Modifier)
                                 .fillMaxSize()
                         ) {
-                            if (route != null && librarySnapshot == null) {
-                                BackHandler { detail = null }
+                            if (current == MainTab.LIBRARY && librarySnapshot == null) {
+                                // No empty-library prompt or disposable empty grid before the first Room result.
+                                if (route != null) BackHandler { detail = null }
                                 CircularProgressIndicator(Modifier.align(Alignment.Center))
                             } else if (route != null) detailState.SaveableStateProvider(route) {
                                 val currentMediaId = if (usbState.enabled) {

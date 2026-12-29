@@ -34,6 +34,7 @@ class OfflineTraceProbe : Instrumentation() {
                 when (test) {
                     "grant", "saf", "release", "released" -> SafProbe(this, dir, report).run(test)
                     "seed", "library" -> LibraryBenchmark(this, report).run(test)
+                    "search" -> LibrarySearchProbe(this, report).run()
                     else -> error("Unknown suite")
                 }
                 report.appendLine("PASS $test")
@@ -49,7 +50,10 @@ class OfflineTraceProbe : Instrumentation() {
                 check(!capture || stress == null)
                 if (capture) AudioTrace.start()
                 try {
-                    if (stress == null) worker.run() else worker.runStress(stress.toInt())
+                    if (options.getString("searchLoad") == "yes") {
+                        check(stress != null)
+                        LibrarySearchProbe(this, report).withSearchLoad { worker.runStress(stress.toInt()) }
+                    } else if (stress == null) worker.run() else worker.runStress(stress.toInt())
                 } finally {
                     if (capture) {
                         AudioTrace.stop()

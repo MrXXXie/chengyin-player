@@ -170,6 +170,7 @@ def main():
     parser.add_argument("--adb", default="adb")
     parser.add_argument("--ffmpeg", default="ffmpeg")
     parser.add_argument("--wavpack", help="WavPack CLI for additional hybrid correction checks")
+    parser.add_argument("--search-load", action="store_true", help="additional stress pass on seeded CyReliabilityQA")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--stress", type=int, metavar="ROUNDS",
                        help="run 1024 tracks and at least 3072 controls per round (1-20)")
@@ -178,6 +179,8 @@ def main():
     args = parser.parse_args()
     if args.stress is not None and not 1 <= args.stress <= 20:
         parser.error("--stress must be between 1 and 20 rounds")
+    if args.search_load and args.stress is None:
+        parser.error("--search-load requires --stress")
     if args.trace is not None and (args.trace.exists() or not args.trace.parent.is_dir()):
         parser.error("--trace must name a new file in an existing directory")
     if not re.fullmatch(r"emulator-[0-9]+", args.serial):
@@ -188,6 +191,8 @@ def main():
 
     if adb("shell", "getprop", "ro.kernel.qemu") != "1":
         parser.error("Not an emulator")
+    if args.search_load and adb("emu", "avd", "name").splitlines()[0] != "CyReliabilityQA":
+        parser.error("Use the disposable CyReliabilityQA emulator")
     token = "cy-direct-" + secrets.token_hex(8)
     remote, cache = "/data/local/tmp/" + token, "cache/" + token
     with tempfile.TemporaryDirectory() as tmp:
@@ -198,6 +203,8 @@ def main():
             extras = ["-e", "direct", token]
             if args.stress is not None:
                 extras += ["-e", "stress", str(args.stress)]
+            if args.search_load:
+                extras += ["-e", "searchLoad", "yes"]
             if args.trace is not None:
                 extras += ["-e", "trace", "yes"]
             command = [args.adb, "-s", args.serial, "shell", "am", "instrument", "-w", "-r",
@@ -215,6 +222,10 @@ def main():
             print(result)
             if args.stress is not None:
                 validate_stress(result, args.stress)
+                if args.search_load:
+                    overlap = re.findall(r"^SEARCH_LOAD rows=10000 queries=(\d+) active=(\d+)$", result, re.MULTILINE)
+                    if len(overlap) != 1 or not 0 < int(overlap[0][1]) <= int(overlap[0][0]):
+                        raise SystemExit("Missing simultaneous search + audio evidence")
             else:
                 # Preserve evidence of a failing handoff too; a valid trace is NOT a test receipt.
                 if args.trace is not None:

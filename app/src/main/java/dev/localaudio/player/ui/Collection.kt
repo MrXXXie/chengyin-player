@@ -4,6 +4,10 @@ import android.content.Context
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -245,13 +249,17 @@ internal fun LibraryScreen(
     val verified = if (albumView) key(members) { rememberAlbumOrder(members) } else null
     val albumPending = albumView && verified?.ready != true
     val historyIds = if (latest) added else recent
-    val snapshot = remember(data,query,tab,group,sort,lists,historyIds,verified?.order,albumIndex,flat,recursive) {
-        BrowseSnapshot(data,query,tab,group,sort,lists,historyIds,verified?.order,albumIndex,flat,recursive,lookup)
+    val trackSearch = remember(data, lookup) { TrackSearch(data, lookup) }
+    val prepareTrackSearch = search && !(tab == LibraryTab.ALBUMS && group.isEmpty())
+    LaunchedEffect(trackSearch, prepareTrackSearch) {
+        if (prepareTrackSearch) withContext(Dispatchers.Default) { trackSearch.prepare() }
     }
-    val catalog by produceState<BrowseResult?>(null,snapshot) {
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { snapshot.build() }
+    val snapshot = remember(trackSearch,tab,group,sort,lists,historyIds,verified?.order,albumIndex,flat,recursive) {
+        BrowseSnapshot(data,tab,group,sort,lists,historyIds,verified?.order,albumIndex,flat,recursive,lookup,trackSearch)
     }
-    val current = if (albumPending) null else catalog?.takeIf { it.owner === snapshot }
+    DisposableEffect(snapshot) { onDispose { snapshot.cancel() } }
+    SideEffect { snapshot.request(scope, query) }
+    val current = if (albumPending) null else snapshot.result?.takeIf { it.query == query }
     val groups = remember(current,flat,tab,group,pins,visits,recentFolders) {
         val rows=current?.groups.orEmpty()
         if (tab!=LibraryTab.FOLDERS || !flat || group.isNotEmpty()) rows
@@ -355,7 +363,11 @@ internal fun LibraryScreen(
         }
         }
         if (search) {
-            OutlinedTextField(query, onQueryChange,
+            OutlinedTextField(query, { text ->
+                // Start filtering during the edit, not after the next layout pass.
+                snapshot.request(scope, text)
+                onQueryChange(text)
+            },
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp).focusRequester(searchFocus),
                 placeholder = { Text(if (tab == LibraryTab.ALBUMS) "专辑、歌手、年份、拼音或首字母" else "歌曲、歌手、文件夹或拼音") },
                 trailingIcon = {
@@ -601,6 +613,30 @@ internal fun LibraryScreen(
                 }
                 return@SaveableStateProvider
             }
+            @Composable
+            fun songCell(i: Int) {
+                val t = songs[i]
+                fun toggle() {
+                    selected = if (t.id in selected) selected - t.id else selected + t.id
+                }
+                LibrarySong(t, enrichments[t.id]?.coverFile, style, columns > 1, currentMediaId == t.id.toString(),
+                    isPlaying, choosing, t.id in selected, query.isNotBlank(),
+                    click = { if (choosing) toggle() else onPlay(songs, i) },
+                    hold = { choosing = true; toggle() }, more = { detail = t })
+            }
+            // Tiny, single-section result sets don't need a lazy grid or a letter rail.
+            // Keep the same cells, keys, controls, scrolling and large-font behaviour.
+            if (query.isNotBlank() && columns == 1 && groups.isEmpty() && stops.size < 2 && songs.size in 1..4) {
+                val offset = rememberScrollState()
+                LaunchedEffect(query) {
+                    if (previousQuery != query) offset.scrollTo(0)
+                    previousQuery = query
+                }
+                Column(Modifier.fillMaxSize().verticalScroll(offset).padding(horizontal = 12.dp, vertical = 4.dp)) {
+                    for (i in songs.indices) key(songs[i].id) { songCell(i) }
+                }
+                return@SaveableStateProvider
+            }
             val layoutKey = "${style.encode()}|${columns}|${systemDensity.density}|${systemDensity.fontScale}"
             val restoreAnchor = remember(tab, group, songs, groups.size, query, layoutKey) {
                 if (tab==LibraryTab.FOLDERS && query.isBlank() && group.isNotBlank() &&
@@ -679,16 +715,7 @@ internal fun LibraryScreen(
                             }
                         }
                     }
-                    items(songs.size,key={songs[it].id}) { i ->
-                        val t=songs[i]
-                        fun toggle() {
-                            selected=if(t.id in selected) selected-t.id else selected+t.id
-                        }
-                        LibrarySong(t,enrichments[t.id]?.coverFile,style,columns>1,currentMediaId==t.id.toString(),
-                            isPlaying,choosing,t.id in selected,
-                            click={if(choosing) toggle() else onPlay(songs,i)},
-                            hold={choosing=true;toggle()},more={detail=t})
-                    }
+                    items(songs.size,key={songs[it].id}) { i -> songCell(i) }
                 }
             }
         }
@@ -746,26 +773,46 @@ internal fun LibraryScreen(
 @Composable
 internal fun rememberPrefs(name:String) = LocalContext.current.getSharedPreferences(name, Context.MODE_PRIVATE)
 
-private class BrowseResult(val owner: BrowseSnapshot, val groups: List<Pair<String,List<TrackEntity>>>,
+private class BrowseResult(val query: String, val groups: List<Pair<String,List<TrackEntity>>>,
     val songs: List<TrackEntity>, val groupLetters: Map<String, String>, val songStops: List<LetterStop>)
 
-private class BrowseSnapshot(val data: List<TrackEntity>, val query:String, val tab:LibraryTab, val group:String,
+private class BrowseSnapshot(val data: List<TrackEntity>, val tab:LibraryTab, val group:String,
     val sort:BrowseOrder, val lists:Map<String,List<Long>>, val recent:String, val albumOrder:AlbumOrder?,
-    val albumIndex: AlbumIndex, val flat:Boolean, val recursive:Boolean, val lookup: LibraryLookup) {
-    suspend fun build(): BrowseResult {
+    val albumIndex: AlbumIndex, val flat:Boolean, val recursive:Boolean, val lookup: LibraryLookup,
+    val trackSearch: TrackSearch) {
+    var result by mutableStateOf<BrowseResult?>(null)
+        private set
+    private var requested: String? = null
+    private var pending: Job? = null
+    private var unfiltered: BrowseResult? = null
+
+    fun cancel() { pending?.cancel() }
+
+    // Requests and publication are confined to the composition's main dispatcher.
+    fun request(scope: CoroutineScope, query: String) {
+        if (query == requested) return
+        requested = query
+        cancel()
+        if (query.isEmpty() && unfiltered != null) {
+            result = unfiltered
+            return
+        }
+        pending = scope.launch {
+            val next = withContext(Dispatchers.Default) { build(query) }
+            ensureActive()
+            if (requested == query) {
+                if (query.isEmpty()) unfiltered = next
+                result = next
+            }
+        }
+    }
+
+    private suspend fun build(query: String): BrowseResult {
         val context = kotlin.coroutines.coroutineContext
         val terms = query.trim().split(Regex("""\s+""")).filter { it.isNotEmpty() }
         val albums = tab == LibraryTab.ALBUMS && group.isEmpty()
         // Search whole albums below, so one matching track never shrinks the card's count or artwork.
-        val matches = if (terms.isEmpty() || albums) data else data.filter { t ->
-            context.ensureActive()
-            terms.all { term ->
-                lookup.matches(t.title, term) || lookup.matches(t.artist, term) ||
-                    lookup.matches(t.album, term) || lookup.matches(t.albumArtist, term) ||
-                    lookup.matches(t.folder.substringAfterLast('/'), term) ||
-                    t.folder.contains(term, true) || t.displayName.contains(term, true) || t.mimeType.contains(term, true)
-            }
-        }
+        val matches = if (albums) data else trackSearch.filter(terms)
         val groups = linkedMapOf<String,MutableList<TrackEntity>>()
         fun put(key:String,t:TrackEntity) { groups.getOrPut(key){mutableListOf()}.add(t) }
         val songs = mutableListOf<TrackEntity>()
@@ -867,6 +914,6 @@ private class BrowseSnapshot(val data: List<TrackEntity>, val query:String, val 
                 lookup.field(track, sort.field)?.let { songIndex.putIfAbsent(lookup.section(it), i) }
             }
         }
-        return BrowseResult(this, ordered, songs, letters, songIndex.map { LetterStop(it.key, it.value) })
+        return BrowseResult(query, ordered, songs, letters, songIndex.map { LetterStop(it.key, it.value) })
     }
 }
