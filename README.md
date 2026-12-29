@@ -4,9 +4,9 @@
 
 [MrXXXie](https://github.com/MrXXXie) 开发的 Android 14+ 本地音乐播放器。使用 Kotlin、Jetpack Compose、Media3 和 USB DAC 直连。喜欢这个项目可以到 [GitHub 点 Star](https://github.com/MrXXXie/chengyin-player)。
 
-**CHENGYIN Player · v1.5.0-beta.1-dev / 22**。0a3f7a6 已有独立 QA 构建，新增诊断导出从 f968dd0 开始，需另行构建和联测。 [稳定版下载](https://github.com/MrXXXie/chengyin-player/releases/latest) 与本分支独立。上一次公开稳定基线为 v1.2.4。
+**CHENGYIN Player · v1.5.0-beta.1-dev25 / 25（源码预览）**。当前公开预览为 dev25，应用候选 `dbddadd`（`3d0f4a4` 仅补充离线诊断与记录）。独立 QA ARM64 已构建并完成有限真机验证；本次不提供 APK、不是正式升级版。日常使用请下载 [v1.2.4 稳定版](https://github.com/MrXXXie/chengyin-player/releases/tag/v1.2.4)。
 
-[进度与证据](CHENGYIN_PROGRESS.md) · [1.5 到 2.0](ROADMAP.md) · [验收矩阵](docs/ACCEPTANCE_155.md) · [构建与再链接](docs/CODECS.md) · [发布清单](docs/RELEASE_CHECKLIST.md)
+[dev25 预览说明](docs/RELEASE_NOTES_DEV25.md) · [进度与证据](CHENGYIN_PROGRESS.md) · [1.5 到 2.0](ROADMAP.md) · [验收矩阵](docs/ACCEPTANCE_155.md) · [构建与再链接](docs/CODECS.md) · [发布清单](docs/RELEASE_CHECKLIST.md)
 
 ## 两款配套软件
 
