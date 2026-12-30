@@ -5,12 +5,15 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
-import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface TrackDao {
-    @Query("SELECT * FROM tracks")
-    fun observeAll(): Flow<List<TrackEntity>>
+    // Fixed projection, independent of column order after in-place migrations.
+    @Query("""SELECT id, title, artist, album, durationMs, mimeType, sizeBytes, displayName,
+        albumArtist, trackNumber, discNumber, year, genre, sampleRate, bitDepth, channels,
+        bitrateKbps, codec, tagSource, titleSource, location, folder, localLyrics,
+        hasEmbeddedArt, addedOrder FROM tracks""")
+    fun libraryCursor(): android.database.Cursor
 
     @Query("SELECT * FROM corrections ORDER BY trackId")
     suspend fun corrections(): List<TrackEnrichment>

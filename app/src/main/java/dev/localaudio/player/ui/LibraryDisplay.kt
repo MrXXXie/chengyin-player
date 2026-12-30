@@ -14,6 +14,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -127,8 +129,8 @@ internal fun LibrarySong(
     t:TrackEntity, cover:String?, style:LibraryStyle, grid:Boolean, active:Boolean, playing:Boolean,
     choosing:Boolean, selected:Boolean, searching:Boolean, click:()->Unit, hold:()->Unit, more:()->Unit
 ) {
-    val gap=listOf(3,7,11)[style.density].dp
-    val size=listOf(40,50,60)[style.density].dp
+    val gap=(3 + 4 * style.density).dp
+    val size=(40 + 10 * style.density).dp
     val title = cleanText(t.title, "").ifEmpty { LocalTagReader.cleanFilename(t.displayName) }
     val sub=buildList {
         if(style.artist) add(MatchRules.artistLabel(t.artist,t.albumArtist).ifBlank{"未知歌手"})
@@ -148,7 +150,9 @@ internal fun LibrarySong(
     }
     val action:@Composable ()->Unit = {
         if(choosing) Checkbox(selected,{click()})
-        else IconButton(more) { Icon(Icons.Rounded.MoreVert,"更多 · $title",tint=TextSecondary) }
+        else IconButton(more, Modifier.semantics { contentDescription = "更多 · $title" }) {
+            Icon(Icons.Rounded.MoreVert,null,tint=TextSecondary)
+        }
     }
     if(grid) Column(base) {
         Box(Modifier.fillMaxWidth()) {

@@ -29,32 +29,43 @@ import dev.localaudio.player.data.*
 import dev.localaudio.player.data.playlist.PlaylistStore
 import kotlinx.coroutines.*
 
-private data class Shelf(val duration:Long, val recent:List<TrackEntity>, val artists:Int)
+private data class Shelf(val duration:Long, val recent:List<TrackEntity>, val artists:Int, val albums:Int)
 
 @Composable
-internal fun AfterglowHome(tracks:List<TrackEntity>, index:AlbumIndex, tags:Map<Long,TrackEnrichment>,
+internal fun AfterglowHome(tracks:List<TrackEntity>, index:Lazy<AlbumIndex>, artists:Lazy<List<ArtistCount>>,
+    tags:Map<Long,TrackEnrichment>,
     current:TrackEntity?, t:Transport, position:Long, duration:Long,
     library:()->Unit, category:(LibraryTab)->Unit, search:()->Unit, settings:()->Unit, addMusic:()->Unit,
     player:()->Unit, lyrics:()->Unit, openAlbum:(TrackEntity)->Unit, play:(List<TrackEntity>,Int)->Unit) {
-    val shelf by produceState<Shelf?>(null, tracks, index) {
-        value = withContext(Dispatchers.Default) {
-            Shelf(tracks.sumOf { it.durationMs.coerceAtLeast(0) },
-                tracks.asReversed().sortedByDescending { it.addedOrder }.asSequence()
-                    .distinctBy { index.keyOf(it.id) }.take(14).toList(), ArtistIndex.build(tracks,index).size)
+    val shelf by key(index) {
+        produceState<Shelf?>(null) {
+            value = withContext(Dispatchers.Default) {
+                val albums = index.value
+                Shelf(tracks.sumOf { it.durationMs.coerceAtLeast(0) },
+                    tracks.asReversed().asSequence().distinctBy { albums.keyOf(it.id) }.take(14).toList(),
+                    artists.value.size, albums.size)
+            }
         }
     }
     val historyPrefs=rememberPrefs("recent")
     val recentIds=remember(current?.id,t.playing) {
         historyPrefs.getString("ids","").orEmpty().split(',').mapNotNull(String::toLongOrNull).distinct()
     }
-    val listened by produceState<List<TrackEntity>>(emptyList(),tracks,recentIds) {
-        value=withContext(Dispatchers.Default) {
-            val byId=tracks.associateBy { it.id }
-            recentIds.mapNotNull { byId[it] }.distinctBy { index.keyOf(it.id) }.take(14)
+    val listened by key(index, recentIds) {
+        produceState<List<TrackEntity>>(emptyList()) {
+            if (recentIds.isNotEmpty()) value=withContext(Dispatchers.Default) {
+                val albums = index.value
+                val wanted = recentIds.toHashSet()
+                val byId = tracks.asSequence().filter { it.id in wanted }.associateBy { it.id }
+                recentIds.mapNotNull { byId[it] }.distinctBy { albums.keyOf(it.id) }.take(14)
+            }
         }
     }
     var recentMode by rememberSaveable { mutableStateOf(false) }
-    val featured = current ?: shelf?.recent?.firstOrNull()
+    // Repository order is (addedOrder, id); corrections preserve it. This is
+    // exactly the first item of the reverse distinct-by-album shelf, even on
+    // a tie. Show the real, actionable song without waiting for artist counts.
+    val featured = current ?: tracks.lastOrNull()
     val uri = featured?.let { LibraryRepository.trackUri(it.id) }
     val art = featured?.let { tags[it.id]?.coverFile }
     val bitmap = rememberArtworkBitmap(featured?.id ?: -1,uri,coverFile=art)
@@ -145,7 +156,7 @@ internal fun AfterglowHome(tracks:List<TrackEntity>, index:AlbumIndex, tags:Map<
                     else -> "${ms/3600000}h ${ms/60000%60}m"
                 }
                 Row(Modifier.fillMaxWidth().padding(horizontal=17.dp, vertical=10.dp),Arrangement.SpaceBetween) {
-                    listOf("歌曲" to tracks.size.toString(),"专辑" to index.size.toString(),
+                    listOf("歌曲" to tracks.size.toString(),"专辑" to (shelf?.albums?.toString() ?: "—"),
                         "歌手" to (shelf?.artists?.toString() ?: "—"), "总时长" to time).forEachIndexed { i, stat ->
                         Column(Modifier.weight(if(i==3) 1.6f else 1f)) {
                             Row(verticalAlignment=Alignment.CenterVertically) {

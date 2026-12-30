@@ -17,12 +17,12 @@ import androidx.core.content.ContextCompat
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.flowWithLifecycle
 import dev.localaudio.player.data.AppDatabase
+import dev.localaudio.player.data.TrackEntity
 import dev.localaudio.player.ui.LibraryLookup
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import com.google.common.util.concurrent.ListenableFuture
 import dev.localaudio.player.data.LibraryRepository
@@ -36,9 +36,27 @@ import dev.localaudio.player.audio.UsbDirectPlayer
 class MainActivity : ComponentActivity() {
     private var controller by mutableStateOf<MediaController?>(null)
     private lateinit var repository: LibraryRepository
+    private val library = MutableStateFlow<List<TrackEntity>?>(null)
+    private var observation: Job? = null
+
+    private fun observeLibrary() {
+        if (observation != null) return
+        observation = lifecycleScope.launch {
+            // Room and tag cleanup are upstream of flowOn(IO). Deliver on
+            // main, so stopping the activity cannot publish a late snapshot.
+            repository.tracks.collect { library.value = it }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Start the one subscription before configuring the window and media
+        // controller. A separate first() would read the entire catalogue twice.
+        repository = LibraryRepository(applicationContext)
+        observeLibrary()
+        lifecycleScope.launch(Dispatchers.Default) {
+            if (AppDatabase.get(applicationContext).trackDao().count() > 0) LibraryLookup.prepareReadings()
+        }
         val storedLook = Look.load(this)
         val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
@@ -51,15 +69,6 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
-        repository = LibraryRepository(applicationContext)
-        // Overlap cold ICU initialization with the first Room read and UI setup.
-        lifecycleScope.launch(Dispatchers.Default) {
-            if (AppDatabase.get(applicationContext).trackDao().count() > 0) LibraryLookup.prepareReadings()
-        }
-        // Subscribe at STARTED rather than after the first Compose layout. One Room
-        // collector per visible activity; stop observing while in the background.
-        val library = repository.tracks.flowWithLifecycle(lifecycle)
-            .stateIn(lifecycleScope, SharingStarted.Eagerly, null)
         UsbDirectPlayer.init(applicationContext)
         EnrichmentStore.init(applicationContext)
 
@@ -97,6 +106,17 @@ class MainActivity : ComponentActivity() {
                 library = library
             )
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        observeLibrary()
+    }
+
+    override fun onStop() {
+        observation?.cancel()
+        observation = null
+        super.onStop()
     }
 
     override fun onDestroy() {

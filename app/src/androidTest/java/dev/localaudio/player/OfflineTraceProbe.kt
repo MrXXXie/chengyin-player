@@ -33,9 +33,20 @@ class OfflineTraceProbe : Instrumentation() {
                 report.appendLine("source=${BuildConfig.SOURCE_SHA} emulator only")
                 when (test) {
                     "grant", "saf", "release", "released" -> SafProbe(this, dir, report).run(test)
-                    "seed", "library" -> LibraryBenchmark(this, report,
-                        options.getString("rows", "10000").toInt()).run(test)
+                    "seed", "library", "home" -> {
+                        val count = options.getString("rows", "10000").toInt()
+                        if (test == "home") HomeBenchmark(this, count).measure(report)
+                        else {
+                            LibraryBenchmark(this, report, count).run(test)
+                            // Never touch appearance until the synthetic seed
+                            // and its full Room/cover checks have succeeded.
+                            if (test == "seed") options.getString("surface")?.let {
+                                HomeBenchmark(this, count).selectSurface(it)
+                            }
+                        }
+                    }
                     "search" -> LibrarySearchProbe(this, report).run()
+                    "memory" -> SearchMemoryProbe(this).measure(options.getString("surface").orEmpty(), report)
                     else -> error("Unknown suite")
                 }
                 report.appendLine("PASS $test")

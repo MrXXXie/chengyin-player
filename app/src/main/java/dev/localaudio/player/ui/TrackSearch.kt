@@ -3,7 +3,10 @@ package dev.localaudio.player.ui
 import dev.localaudio.player.data.TrackEntity
 import java.util.BitSet
 import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -25,9 +28,13 @@ internal class TrackSearch(
         index = null
     }
 
-    // Bound the table to 32,768 bits per bucket. Above that a bit covers two
-    // adjacent records. This may admit more candidates, but cannot drop a match.
-    private val stride = if (data.size <= 32768) 1 else 2
+    // Spend at most 16,384 bits per bucket. A bit only narrows the range;
+    // records sharing it always undergo separate, exact matches below.
+    private val stride = when {
+        data.size <= 8192 -> 1
+        data.size <= 32768 -> 2
+        else -> 4
+    }
     private val slots = (data.size + stride - 1) / stride
 
     // Case folding like Char.equals(ignoreCase=true); don't expand a character
@@ -40,12 +47,23 @@ internal class TrackSearch(
 
     private fun pair(a: Int, b: Int) = ((a * 131 + b) and 1023) + 256
 
-    /** Only the preparation coroutine writes the bitsets. Publish them together. */
-    suspend fun prepare() = builder.withLock { buildIndex() }
-
-    private suspend fun buildIndex() {
+    // A tap can start the work before the editor's first composition (including
+    // IME animation). Restored editors also call prepare. Don't queue another
+    // build if that tap is still running when memory pressure invalidates it.
+    fun onOpen(scope: CoroutineScope) {
         val epoch = generation
-        // At most 5 MiB of bit storage. No copy of the library or query history.
+        if (index == null) scope.launch(Dispatchers.Default) { prepare(epoch) }
+    }
+
+    /** Only the preparation coroutine writes the bitsets. Publish them together. */
+    suspend fun prepare() = prepare(generation)
+
+    private suspend fun prepare(epoch: Long) = builder.withLock {
+        if (epoch == generation) buildIndex(epoch)
+    }
+
+    private suspend fun buildIndex(epoch: Long) {
+        // At most 2.5 MiB of bit storage. No copy of the library or query history.
         if (index != null || data.size !in 256..65536) return
         val ctx = coroutineContext
         val result = Array(1280) { BitSet(slots) }
@@ -60,10 +78,47 @@ internal class TrackSearch(
         }
         fun addName(row: Int, name: String) {
             add(row, name)
-            if (name.isBlank()) return
-            val reading = lookup.reading(name)
-            add(row, reading.spelling)
-            add(row, reading.initials)
+            if (name.isEmpty()) return
+            // The raw text already covers every ASCII letter and in-word
+            // pair. Supply only joins across separators and between initials.
+            // Keep full ICU handling for every other script and long input.
+            var previous = -1
+            var initial = -1
+            var first = 0
+            val lastNonAscii = name.indexOfLast { it.code >= 128 }
+            if (name.length > 512 || lastNonAscii >= 0) {
+                if (name.isBlank()) return
+                // Mirror LibraryLookup's whole-phrase boundary. Reuse the Han
+                // phrase before an ASCII suffix rather than materializing both
+                // complete keys for every numbered track. No per-Han splitting.
+                val suffix = lastNonAscii + 2
+                val shared = name.length <= 512 && suffix < name.length &&
+                    name[suffix - 1] == ' ' && (0..lastNonAscii).all {
+                        name[it] in '一'..'鿿' && name[it].isLetter()
+                    }
+                val reading = lookup.reading(if (shared) name.substring(0, suffix) else name)
+                add(row, reading.spelling)
+                add(row, reading.initials)
+                if (!shared) return
+                first = suffix
+                previous = reading.spelling.lastOrNull()?.let(::fold) ?: -1
+                initial = reading.initials.lastOrNull()?.let(::fold) ?: -1
+            }
+            var start = true
+            for (offset in first until name.length) {
+                val code = fold(name[offset])
+                if (code !in 'a'.code..'z'.code && code !in '0'.code..'9'.code) {
+                    start = true
+                    continue
+                }
+                if (start) {
+                    if (previous >= 0) result[pair(previous, code)].set(row)
+                    if (initial >= 0) result[pair(initial, code)].set(row)
+                    initial = code
+                    start = false
+                }
+                previous = code
+            }
         }
         data.forEachIndexed { position, t ->
             if (position % 32 == 0) {
@@ -71,15 +126,20 @@ internal class TrackSearch(
                 if (generation != epoch) return
             }
             val i = position / stride
+            // Adjacent album tracks often contribute the very same fields.
+            // Only elide work when that value is already in this *same* slot.
+            val previous = if (position % stride == 0) null else data[position - 1]
             addName(i, t.title)
-            addName(i, t.artist)
-            addName(i, t.album)
-            if (t.albumArtist != t.artist) addName(i, t.albumArtist)
-            add(i, t.folder)
-            val leaf = t.folder.substringAfterLast('/')
-            if (leaf != t.album) addName(i, leaf)
+            if (previous?.artist != t.artist) addName(i, t.artist)
+            if (previous?.album != t.album) addName(i, t.album)
+            if (t.albumArtist != t.artist && previous?.albumArtist != t.albumArtist) addName(i, t.albumArtist)
+            if (previous?.folder != t.folder) {
+                add(i, t.folder)
+                val leaf = t.folder.substringAfterLast('/')
+                if (leaf != t.album) addName(i, leaf)
+            }
             addName(i, t.displayName)
-            add(i, t.mimeType)
+            if (previous?.mimeType != t.mimeType) add(i, t.mimeType)
         }
         ctx.ensureActive()
         synchronized(this) { if (epoch == generation) index = result }
@@ -87,7 +147,7 @@ internal class TrackSearch(
 
     private fun matches(t: TrackEntity, term: String, browser: Boolean): Boolean =
         lookup.matches(t.title, term) || lookup.matches(t.artist, term) ||
-            lookup.matches(t.album, term) || lookup.matches(t.albumArtist, term) ||
+            lookup.matches(t.album, term) || (t.albumArtist != t.artist && lookup.matches(t.albumArtist, term)) ||
             if (browser) lookup.matches(t.displayName, term)
             else lookup.matches(t.folder.substringAfterLast('/'), term) ||
             t.folder.contains(term, true) || t.displayName.contains(term, true) || t.mimeType.contains(term, true)
@@ -116,7 +176,7 @@ internal class TrackSearch(
             ctx.ensureActive()
             // A first edit can race index construction. Pick up a newly
             // published table at a slot boundary, without waiting, restarting
-            // the scan or revisiting either member of a completed pair.
+            // the scan or revisiting members of a completed slot.
             if (selected == null && slot % 64 == 0) selected = index?.let(::candidates)
             slot = selected?.nextSetBit(slot) ?: slot
             if (slot < 0) break

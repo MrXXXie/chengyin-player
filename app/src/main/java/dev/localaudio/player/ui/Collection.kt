@@ -3,6 +3,10 @@ package dev.localaudio.player.ui
 import android.content.Context
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +59,85 @@ private fun LibraryAction(icon: ImageVector, label: String, enabled: Boolean = t
     }
 }
 
+// Editing a query does not change the tab layout or selection.
+@Composable
+private fun LibraryCategoryBar(tabOrder: List<LibraryTab>, tab: LibraryTab,
+                               select: (LibraryTab) -> Unit, edit: () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // Equal touch areas on phones. Only overflow when the font or viewport requires it.
+        val cell = maxOf(48.dp, (48f * LocalDensity.current.fontScale).dp)
+        val itemWidth = maxOf(cell, maxWidth / tabOrder.size)
+        val rail=rememberScrollState()
+        val anchor=tabOrder.indexOf(tab)
+        val widthPx=with(LocalDensity.current) { itemWidth.roundToPx() }
+        LaunchedEffect(tab,tabOrder,widthPx,rail.maxValue) {
+            if(anchor>=0 && rail.maxValue>0 && rail.maxValue<Int.MAX_VALUE)
+                rail.scrollTo((widthPx*anchor).coerceAtMost(rail.maxValue))
+        }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rail)) {
+            tabOrder.forEach { item ->
+                val active = item == tab
+                Box(
+                    modifier = Modifier
+                        .width(itemWidth).heightIn(min = 48.dp)
+                        .combinedClickable(
+                            onClick = { if (item != tab) select(item) },
+                            onLongClick = edit,
+                            onLongClickLabel = "自定义分类栏"
+                        )
+                        // Keep the click/long-click actions above and expose the
+                        // label and selected state together, not the underline.
+                        .clearAndSetSemantics {
+                            role = Role.Tab
+                            this.selected = active
+                            text = AnnotatedString(item.label)
+                        }
+                        .padding(vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(item.label, style=MaterialTheme.typography.labelLarge, maxLines=1, color=if(active) Amber else TextSecondary)
+                        Spacer(Modifier.height(4.dp))
+                        Box(Modifier.width(18.dp).height(2.dp).background(if(active) Amber else androidx.compose.ui.graphics.Color.Transparent))
+                    }
+                }
+            }
+        }
+    }
+}
+
+// No floating label or decoration animation on the first edit. Keep a
+// fixed slot for the trailing action even while the query is empty.
+@Composable
+internal fun LibraryQueryField(
+    query: String, change: (String) -> Unit, modifier: Modifier, hint: String,
+    shape: androidx.compose.ui.graphics.Shape = MaterialTheme.shapes.extraSmall,
+    clear: @Composable () -> Unit
+) {
+    val input = remember { MutableInteractionSource() }
+    val focused by input.collectIsFocusedAsState()
+    val colors = MaterialTheme.colorScheme
+    BasicTextField(query, change, modifier,
+        interactionSource = input,
+        textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
+        cursorBrush = SolidColor(colors.primary),
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+            autoCorrectEnabled = false, imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+        singleLine = true
+    ) { editor ->
+        Row(Modifier.heightIn(min = 56.dp).border(if (focused) 2.dp else 1.dp,
+            if (focused) colors.primary else colors.outline, shape)
+            .padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f).padding(vertical = 12.dp)) {
+                if (query.isEmpty()) Text(hint, color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                editor()
+            }
+            if (query.isNotEmpty()) clear() else Spacer(Modifier.size(48.dp))
+        }
+    }
+}
+
 @Composable
 internal fun LibraryScreen(
     initialPage: String, lookup: LibraryLookup, trackSearch: TrackSearch,
@@ -95,6 +178,7 @@ internal fun LibraryScreen(
     val tab = LibraryTab.fromId(tabName) ?: LibraryTab.SONGS
     var group by rememberSaveable { mutableStateOf("") }
     var search by rememberSaveable { mutableStateOf(query.isNotEmpty()) }
+    val scope = rememberCoroutineScope()
     val searchFocus = remember { FocusRequester() }
     var focusSearch by remember { mutableStateOf(false) }
     fun closeSearch() {
@@ -103,6 +187,7 @@ internal fun LibraryScreen(
         onQueryChange("")
     }
     fun openSearch() {
+        if (tab != LibraryTab.ALBUMS || group.isNotEmpty()) trackSearch.onOpen(scope)
         search = true
         focusSearch = true
     }
@@ -222,7 +307,6 @@ internal fun LibraryScreen(
         }) { Text("删除歌单",color=Danger) }
     },dismissButton={TextButton({deleting=false}) { Text("取消") }})
     var sortingList by remember(group) { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
     var export by remember { mutableStateOf<List<TrackEntity>>(emptyList()) }
     val createFile = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument("audio/x-mpegurl")
@@ -329,54 +413,19 @@ internal fun LibraryScreen(
             }
         }
     }
-    Column(Modifier.fillMaxSize().statusBarsPadding().then(if (search) Modifier.imePadding() else Modifier)) {
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
         // Bound the toolbar independently so landscape, search and selection leave room for songs.
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val controls = rememberScrollState()
             LaunchedEffect(tab,group,search,choosing) { controls.scrollTo(0) }
             val railHeight=maxOf(48.dp,(26f*LocalDensity.current.fontScale+16f).dp)
             val compactRail=maxHeight*.43f < 56.dp+railHeight && maxWidth>=480.dp
-            val categories:@Composable ()->Unit = {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            // Equal touch areas on phones. Only overflow when the font or viewport requires it.
-            val cell = maxOf(48.dp, (48f * LocalDensity.current.fontScale).dp)
-            val itemWidth = maxOf(cell, maxWidth / tabOrder.size)
-            val rail=rememberScrollState()
-            val anchor=tabOrder.indexOf(tab)
-            val widthPx=with(LocalDensity.current) { itemWidth.roundToPx() }
-            LaunchedEffect(tab,tabOrder,widthPx,rail.maxValue) {
-                if(anchor>=0 && rail.maxValue>0 && rail.maxValue<Int.MAX_VALUE)
-                    rail.scrollTo((widthPx*anchor).coerceAtMost(rail.maxValue))
-            }
-            Row(Modifier.fillMaxWidth().horizontalScroll(rail)) {
-            tabOrder.forEach { item ->
-                val active = item == tab
-                Box(
-                    modifier = Modifier
-                        .width(itemWidth).heightIn(min = 48.dp)
-                        .combinedClickable(
-                            onClick = {
-                                if (item != tab) {
-                                    tabName = item.id
-                                    group = ""
-                                    if (item == LibraryTab.FOLDERS) recentFolders = false
-                                }
-                            },
-                            onLongClick = { tabEditor = true },
-                            onLongClickLabel = "自定义分类栏"
-                        )
-                        .padding(vertical = 6.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(item.label, style=MaterialTheme.typography.labelLarge, maxLines=1, color=if(active) Amber else TextSecondary)
-                        Spacer(Modifier.height(4.dp))
-                        Box(Modifier.width(18.dp).height(2.dp).background(if(active) Amber else androidx.compose.ui.graphics.Color.Transparent))
-                    }
-                }
-            }
-        }
-        }
+            val categories: @Composable () -> Unit = {
+                LibraryCategoryBar(tabOrder, tab, { item ->
+                    tabName = item.id
+                    group = ""
+                    if (item == LibraryTab.FOLDERS) recentFolders = false
+                }, { tabEditor = true })
             }
             val toolbarLimit=maxOf(maxHeight*.43f,if(compactRail) railHeight else 56.dp+railHeight)
                 .coerceAtMost((maxHeight-48.dp).coerceAtLeast(railHeight))
@@ -427,18 +476,13 @@ internal fun LibraryScreen(
         }
         }
         if (search) {
-            OutlinedTextField(query, { text ->
+            LibraryQueryField(query, { text ->
                 // Start filtering during the edit, not after the next layout pass.
                 snapshot.request(scope, text)
                 onQueryChange(text)
-            },
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp).focusRequester(searchFocus),
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                    autoCorrectEnabled = false, imeAction = androidx.compose.ui.text.input.ImeAction.Search),
-                placeholder = { Text(if (tab == LibraryTab.ALBUMS) "专辑、歌手、年份、拼音或首字母" else "歌曲、歌手、文件夹或拼音") },
-                trailingIcon = {
-                    if (query.isNotEmpty()) LibraryAction(Icons.Rounded.Clear,"清空搜索") { onQueryChange("") }
-                }, singleLine = true)
+            }, Modifier.fillMaxWidth().padding(horizontal = 16.dp).focusRequester(searchFocus),
+                hint = if (tab == LibraryTab.ALBUMS) "专辑、歌手、年份、拼音或首字母" else "歌曲、歌手、文件夹或拼音"
+            ) { LibraryAction(Icons.Rounded.Clear, "清空搜索") { onQueryChange("") } }
             LaunchedEffect(focusSearch) {
                 if (focusSearch) {
                     searchFocus.requestFocus()
@@ -897,10 +941,13 @@ private class BrowseSnapshot(val data: List<TrackEntity>, val tab:LibraryTab, va
                 else if (group.isEmpty() && (query.isBlank() || members.isNotEmpty() || name.contains(query,true)))
                     groups[name] = members.toMutableList()
             }
+        } else if (tab == LibraryTab.SONGS) {
+            // Already filtered and in catalogue order. Copy references in bulk
+            // for the display sort; don't walk the generic folder/group path.
+            songs.addAll(matches)
         } else for (t in matches) {
             context.ensureActive()
             when (tab) {
-                LibraryTab.SONGS -> songs.add(t)
                 LibraryTab.FOLDERS -> {
                     val path = t.folder.ifBlank { "未分类" }.trim('/')
                     val prefix = if (group.isEmpty()) "" else "$group/"
@@ -934,16 +981,17 @@ private class BrowseSnapshot(val data: List<TrackEntity>, val tab:LibraryTab, va
             // 未核验专辑：保持曲库流的顺序（持久化的首次入库顺序 addedOrder），
             // 绝不按标题、拼音、文件名或本地碟/曲号推测重排。
             tab == LibraryTab.SONGS || tab == LibraryTab.FOLDERS || tab == LibraryTab.ARTISTS -> {
+                var comparisons = 0
                 val comparator = Comparator<TrackEntity> { left, right ->
-                    context.ensureActive()
+                    if (comparisons++ % 32 == 0) context.ensureActive()
                     ordering.songs.compare(left, right)
                 }
                 if (songs.isNotEmpty() && lookup.field(songs.first(), sort.field) != null) {
                     // Classify once, not twice per comparison and again for the rail.
                     // Sorting each bucket preserves the old primary key and id tie-break.
                     val buckets = mutableMapOf<String, MutableList<TrackEntity>>()
-                    for (t in songs) {
-                        context.ensureActive()
+                    for ((i, t) in songs.withIndex()) {
+                        if (i % 32 == 0) context.ensureActive()
                         val section = lookup.section(checkNotNull(lookup.field(t, sort.field)))
                         buckets.getOrPut(section) { mutableListOf() }.add(t)
                     }
@@ -955,6 +1003,7 @@ private class BrowseSnapshot(val data: List<TrackEntity>, val tab:LibraryTab, va
                         songs.addAll(rows)
                     }
                 } else songs.sortWith(comparator)
+                context.ensureActive()
             }
         }
         fun label(name: String) = when(tab) {

@@ -19,8 +19,8 @@ object AutoMatch {
     private var revision = 0L
     private var journal: MatchJournal? = null
 
-    suspend fun restore(context: Context, tracks: List<TrackEntity>) {
-        if (tracks.isEmpty() || state.value.running) return
+    suspend fun restore(context: Context, byId: Map<Long, TrackEntity>) {
+        if (byId.isEmpty() || state.value.running) return
         val token = ++revision
         try {
             EnrichmentStore.awaitReady()
@@ -28,7 +28,6 @@ object AutoMatch {
             journal = db
             val rows = db.read()
             if (revision != token) return
-            val byId = tracks.associateBy { it.id }
             val valid = rows.filter { row ->
                 val track = byId[row.id] ?: return@filter false
                 row.copy(queued=true, failure=null, candidate=null) == MatchEntry(track, EnrichmentStore.get(row.id))

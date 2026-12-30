@@ -49,6 +49,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.imeAnimationTarget
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -129,6 +134,11 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
@@ -308,7 +318,7 @@ internal fun formatMs(ms: Long): String {
     val total = (ms / 1000).coerceAtLeast(0)
     val m = total / 60
     val s = total % 60
-    return String.format(Locale.US, "%d:%02d", m, s)
+    return if (s < 10) "$m:0$s" else "$m:$s"
 }
 
 internal fun formatLabel(mime: String): String = when (mime.lowercase(Locale.US)) {
@@ -349,6 +359,7 @@ internal fun formatDurationLong(ms: Long): String {
     return if (h > 0) "${h}h ${m}m" else "${m} 分钟"
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
               library: kotlinx.coroutines.flow.StateFlow<List<TrackEntity>?>) {
@@ -380,13 +391,13 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
         val librarySnapshot by library.collectAsStateWithLifecycle()
         val tracks = librarySnapshot.orEmpty()
         LaunchedEffect(repository) { repository.refreshLegacySacd() }
-        LaunchedEffect(tracks) { dev.localaudio.player.data.AutoMatch.restore(context, tracks) }
         val outputState by OutputStateStore.state.collectAsStateWithLifecycle()
         val usbState by UsbDirectStore.state.collectAsStateWithLifecycle()
         val snapshot = rememberPlayerSnapshot(controller)
         val corrections by EnrichmentStore.items.collectAsStateWithLifecycle()
         // The queue, corrections and mini-player all use the same Room snapshot.
         val byId = remember(tracks) { tracks.associateBy { it.id } }
+        LaunchedEffect(tracks) { dev.localaudio.player.data.AutoMatch.restore(context, byId) }
         val enrichments = remember(tracks, corrections) {
             if (corrections.isEmpty()) return@remember corrections
             corrections.mapValues { (id, info) ->
@@ -399,7 +410,13 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
         }
         val transport = rememberTransport(controller, usbState, enrichments, byId)
         val resolvedData = remember(tracks, enrichments) {
-            if (enrichments.isEmpty()) return@remember tracks
+            // Art and lyrics alone must not allocate another catalogue or
+            // invalidate the search index / root sorting for unchanged tags.
+            if (enrichments.none { (id, e) ->
+                    val t = byId[id]
+                    t != null && (t.title != e.title || t.artist != e.artist ||
+                        t.album != e.album || t.albumArtist != e.albumArtist)
+                }) return@remember tracks
             tracks.map { t ->
                 val e = enrichments[t.id]
                 if (e == null) t else t.copy(title = e.title.ifBlank { t.title }, artist = e.artist.ifBlank { t.artist },
@@ -425,6 +442,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
             onDispose { app.unregisterComponentCallbacks(listener) }
         }
         val resolvedAlbumIndex = remember(resolvedData) { lazy { AlbumGrouping.index(resolvedData) } }
+        val artistCounts = remember(resolvedData) { lazy { ArtistIndex.counts(resolvedData) } }
         val snackbar = remember { SnackbarHostState() }
         val playbackSource = if (usbState.enabled) PlaybackSource.USB else PlaybackSource.SYSTEM
         val playbackPosition = if (usbState.enabled) usbState.positionMs else snapshot.positionMs
@@ -512,12 +530,17 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
         var browser by rememberSaveable {
             mutableStateOf(if (nova && tabs == DEFAULT_BOTTOM_TABS) "home" else "")
         }
+        // A fresh Nova process starts inside a full-screen dialog. Don't sort
+        // and lay out an invisible library underneath it. Once visited, keep
+        // the library composed just as before (selection, scroll and query).
+        var libraryOpened by rememberSaveable { mutableStateOf(browser.isEmpty()) }
         var pulseQuery by rememberSaveable { mutableStateOf("") }
         val browserState=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
         var searchParent by rememberSaveable { mutableStateOf("") }
         var detailOrigin by rememberSaveable { mutableStateOf("") }
         var playerOrigin by rememberSaveable { mutableStateOf("") }
         fun openSearchOverlay() {
+            trackSearch.onOpen(scope)
             searchParent=browser.takeIf { it=="home" || it=="library" }.orEmpty()
             browser="search"
         }
@@ -649,7 +672,12 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
             )
             androidx.compose.runtime.CompositionLocalProvider(LocalLook provides look.style, LocalReducedMotion provides observeReducedMotion(), LocalCovered provides (showEq || lyricsTrackId != null || showBottomNav || showTools || importing || matching != null || showAuto)) {
             val motion = pulse && !rememberReduceMotion()
-            SharedTransitionLayout {
+            // Nova's first full-screen window covers the entire scene, not
+            // just the list. Defer hidden shared transitions, bottom bars and
+            // loading UI too. Keep the snackbar host so messages still expire.
+            if (!libraryOpened && browser.isNotEmpty() && tab == MainTab.LIBRARY && detail == null) {
+                SnackbarHost(snackbar)
+            } else SharedTransitionLayout {
                 val shared = this
                 androidx.compose.material3.Scaffold(
                     containerColor = Color.Transparent,
@@ -779,12 +807,19 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
                                     boundsTransform = { _,_ -> tween(315,easing=FastOutSlowInEasing) })
                             }
                         }
+                        // safeDrawing includes the moving IME. On the library root
+                        // lay out the toolbar and grid for its destination once,
+                        // not again for every frame of the keyboard animation.
+                        val insets = if (current == MainTab.LIBRARY && route == null)
+                            WindowInsets.systemBars.union(WindowInsets.displayCutout)
+                                .union(WindowInsets.imeAnimationTarget)
+                        else WindowInsets.safeDrawing
                         androidx.compose.runtime.CompositionLocalProvider(LocalAlbumMotion provides albumMotion) {
                         Box(
                             modifier = Modifier
                                 .padding(padding)
                                 .then(if (current == MainTab.LIBRARY) Modifier.consumeWindowInsets(padding)
-                                    .windowInsetsPadding(WindowInsets.safeDrawing.only(
+                                    .windowInsetsPadding(insets.only(
                                         WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)) else Modifier)
                                 .fillMaxSize()
                         ) {
@@ -884,7 +919,9 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
                                 }
                             } else
                             when (current) {
-                                MainTab.LIBRARY -> libraryState.SaveableStateProvider("library") { LibraryScreen(
+                                MainTab.LIBRARY -> libraryState.SaveableStateProvider("library") {
+                                    if (!libraryOpened) androidx.compose.runtime.SideEffect { libraryOpened = true }
+                                    LibraryScreen(
                                     initialPage = libraryPage, lookup = libraryLookup, trackSearch = trackSearch, tracks = resolvedData, albumIndex = resolvedAlbumIndex,
                                     enrichments = enrichments,
                                     onSettings={settingsOpen=true},
@@ -1104,7 +1141,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
                         }
                 }
                 if (browser == "home" && nova) {
-                    AfterglowHome(resolvedData, resolvedAlbumIndex.value, enrichments,
+                    AfterglowHome(resolvedData, resolvedAlbumIndex, artistCounts, enrichments,
                         remember(resolvedData,activeId) { resolvedData.firstOrNull { it.id == activeId } }, transport, playbackPosition, playbackDuration,
                         library = { browser = "" }, category = categoryAction,
                         search = { openSearchOverlay() }, settings = { browser = ""; settingsOpen = true },
@@ -1113,7 +1150,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
                         lyrics = { browser = ""; if (activeId >= 0) lyricsTrackId = activeId },
                         openAlbum = albumAction, play = playAction)
                 } else PulseBrowser(browser == "search", pulseQuery, { pulseQuery = it },
-                    resolvedData, resolvedAlbumIndex.value, libraryLookup, trackSearch, enrichments,
+                    resolvedData, resolvedAlbumIndex, artistCounts, libraryLookup, trackSearch, enrichments,
                     close = { closeOverlay() }, search = { openSearchOverlay() },
                     category = categoryAction, queue = { browser = ""; transport.show() },
                     player = { playerOrigin=browser; browser = ""; selectTab(MainTab.PLAYER) }, album = albumAction,
@@ -1576,7 +1613,14 @@ private fun AppBottomBar(
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 64.dp)
-                        .combinedClickable(onClick={onSelect(tab)}, onLongClick=edit, onLongClickLabel="自定义底栏"),
+                        .combinedClickable(onClick={onSelect(tab)}, onLongClick=edit, onLongClickLabel="自定义底栏")
+                        // One selected tab and one label, not separate copies
+                        // of the same name on the icon and text.
+                        .clearAndSetSemantics {
+                            role = Role.Tab
+                            this.selected = selectedTab
+                            text = AnnotatedString(tab.label)
+                        },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
@@ -1590,7 +1634,7 @@ private fun AppBottomBar(
                     Spacer(Modifier.height(7.dp))
                     Icon(
                         imageVector = iconForTab(tab),
-                        contentDescription = tab.label,
+                        contentDescription = null,
                         tint = tint,
                         modifier = Modifier.size(22.dp)
                     )

@@ -11,6 +11,7 @@ import dev.localaudio.player.data.maintenance.RelinkPlanner
 import dev.localaudio.player.data.playbackstate.PlaybackStateCodec
 import dev.localaudio.player.data.playbackstate.PlaybackStateStore
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flowOn
 import java.io.File
@@ -18,16 +19,16 @@ import java.security.MessageDigest
 import java.nio.ByteBuffer
 
 class LibraryRepository(private val context: Context) {
-    private val dao = AppDatabase.get(context).trackDao()
+    private val database = AppDatabase.get(context)
+    private val dao = database.trackDao()
     private val resolver = context.contentResolver
     /**
      * 数据库查询不提供业务排序：此流显式按持久化的首次入库顺序 addedOrder（再按 id）排列，
      * 未核验专辑据此保留原有顺序；其它视图另由 LibraryOrdering 显式排序。
      */
-    val tracks = dao.observeAll().map { list ->
-        list.forEach { if (it.location.isNotBlank()) locations[it.id] = Uri.parse(it.location) }
-        list.map { it.cleanTags() }.sortedWith(compareBy<TrackEntity>({ it.addedOrder }, { it.id }))
-    }.flowOn(Dispatchers.Default)
+    val tracks: Flow<List<TrackEntity>> = database.libraryRows { id, uri ->
+        locations[id] = Uri.parse(uri)
+    }
     private data class Entry(val uri: Uri, val name: String, val mime: String, val size: Long,
         val folder: String, val id: Long, val duration: Long = 0, val title: String = "",
         val artist: String = "", val album: String = "", val lrc: Uri? = null)
@@ -367,16 +368,58 @@ class LibraryRepository(private val context: Context) {
 }
 
 
-private fun String.tagText() = trim { it.isWhitespace() || it == '\u0000' }
-    .takeUnless { it.equals("<unknown>",true) || it == "—" }.orEmpty()
+private fun Char.tagPadding() = this !in '!'..'~' && (this == '\u0000' || isWhitespace())
 
-// Older indices may contain an ID3v1 NUL or MediaStore's folder-name fallback.
-private fun TrackEntity.cleanTags(): TrackEntity {
-    val artistText = artist.tagText()
-    val albumText = album.tagText().takeUnless {
-        tagSource != "embedded" && it == folder.substringAfterLast('/')
-    }.orEmpty()
-    val name = title.tagText().ifBlank { LocalTagReader.cleanFilename(displayName) }
-    return if (name==title && artistText==artist && albumText==album) this
-        else copy(title=name, artist=artistText, album=albumText)
+private fun String.tagText(): String {
+    if (isEmpty()) return this
+    val text = if (this[0].tagPadding() || this[lastIndex].tagPadding()) trim { it.tagPadding() } else this
+    return if (text == "—" || (text.isNotEmpty() && text[0] == '<' && text.equals("<unknown>", true))) "" else text
 }
+
+// Room still owns the query, schema and invalidation. Clean while decoding so
+// the first full snapshot needs only one list, not a second pass over 50k rows.
+// Never publish a cursor or a partially decoded list across a flow boundary.
+internal fun AppDatabase.libraryRows(location: (Long, String) -> Unit): Flow<List<TrackEntity>> =
+    invalidationTracker.createFlow("tracks").map {
+        val ctx = currentCoroutineContext()
+        val cleaned = trackDao().libraryCursor().use { c ->
+            // This is a single forward scan. Do not refill a cursor window
+            // with rows we've already decoded just to allow scrolling back.
+            (c as? android.database.sqlite.SQLiteCursor)?.setFillWindowForwardOnly(true)
+            val rows = ArrayList<TrackEntity>(c.count)
+            var last: TrackEntity? = null
+            while (c.moveToNext()) {
+                if (rows.size % 64 == 0) ctx.ensureActive()
+                val id = c.getLong(0)
+                val filename = c.getString(7)
+                val source = c.getString(18).reuse(last?.tagSource)
+                val uri = c.getString(20)
+                val folder = c.getString(21).reuse(last?.folder)
+                if (uri.isNotEmpty() && uri.isNotBlank()) location(id, uri)
+                // Older indices may contain ID3v1 NUL or the folder-name fallback.
+                val title = c.getString(1).tagText().ifEmpty { LocalTagReader.cleanFilename(filename) }
+                val artist = c.getString(2).tagText().reuse(last?.artist)
+                val album = c.getString(3).tagText().reuse(last?.album)
+                val row = TrackEntity(
+                    id = id, title = title, artist = artist,
+                    album = if (source != "embedded" && album == folder.substringAfterLast('/')) "" else album,
+                    durationMs = c.getLong(4), mimeType = c.getString(5).reuse(last?.mimeType),
+                    sizeBytes = c.getLong(6), displayName = filename, albumArtist = c.getString(8).reuse(artist),
+                    trackNumber = c.getInt(9), discNumber = c.getInt(10), year = c.getInt(11),
+                    genre = c.getString(12).reuse(last?.genre), sampleRate = c.getInt(13),
+                    bitDepth = c.getInt(14), channels = c.getInt(15), bitrateKbps = c.getInt(16),
+                    codec = c.getString(17).reuse(last?.codec), tagSource = source,
+                    titleSource = c.getString(19).reuse(last?.titleSource), location = uri, folder = folder,
+                    localLyrics = c.getString(22), hasEmbeddedArt = c.getInt(23) != 0, addedOrder = c.getLong(24)
+                )
+                rows.add(row)
+                last = row
+            }
+            rows
+        }
+        cleaned.sortWith(catalogueOrder)
+        cleaned
+    }.flowOn(Dispatchers.IO)
+
+// Share equal neighbouring tags, without a process-wide interning table.
+private fun String.reuse(previous: String?) = if (previous != null && this == previous) previous else this

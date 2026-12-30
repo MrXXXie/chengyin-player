@@ -32,15 +32,89 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.focus.focusRequester
 import dev.localaudio.player.data.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 
-private data class Hits(val songs: List<TrackEntity>, val albums: List<TrackEntity>, val artists: List<ArtistSummary>,
-    val folders: Map<String,Int>)
+private data class BrowserEdit(val query: String, val directory: String)
+private class Directory(val path: String, val count: Int) {
+    val leaf = path.substringAfterLast('/')
+}
+private data class Hits(val songs: List<TrackEntity>, val albums: List<TrackEntity>, val artists: List<ArtistCount>,
+    val folders: List<Directory>)
 private enum class Group(val label:String) { ALL("全部"), SONG("歌曲"), ALBUM("专辑"), ARTIST("歌手"), FOLDER("文件夹") }
 
+// Album, artist and albumArtist are also song fields. Every matching
+// album therefore has a witness in the exact (not just candidate) hits.
+// Keep the first member as the card and preserve the full index's tie order.
+internal suspend fun browserAlbums(index: AlbumIndex, songs: List<TrackEntity>,
+                                  lookup: LibraryLookup, terms: List<String>, needle: String): List<TrackEntity> {
+    if (songs.isEmpty()) return emptyList()
+    val ctx = currentCoroutineContext()
+    val found = hashSetOf<AlbumKey>()
+    for (song in songs) {
+        ctx.ensureActive()
+        val key = index.keyOf(song.id) ?: continue
+        if (key !in found && terms.all { term ->
+                lookup.matches(song.album, term) || lookup.matches(song.albumArtist, term) ||
+                    lookup.matches(song.artist, term)
+            }) found.add(key)
+    }
+    return index.keys.mapNotNull { key ->
+        ctx.ensureActive()
+        if (key in found) index.members(key).firstOrNull() else null
+    }.sortedBy {
+        when {
+            it.album.equals(needle, true) -> 0
+            it.album.startsWith(needle, true) -> 1
+            else -> 2
+        }
+    }
+}
+
+private suspend fun findHits(
+    input: String, within: String, trackSearch: TrackSearch, lookup: LibraryLookup,
+    albumsIndex: Lazy<AlbumIndex>, people: List<ArtistCount>, folders: List<Directory>
+): Hits = withContext(Dispatchers.Default) {
+    val terms=input.trim().split(Regex("""\s+""")).filter { it.isNotEmpty() }
+    val needle=input.trim()
+    val songs=ArrayList<TrackEntity>()
+    val exact=ArrayList<TrackEntity>()
+    val prefix=ArrayList<TrackEntity>()
+    for(tr in trackSearch.filter(terms, browser = true)) {
+        ensureActive()
+        if(within.isNotEmpty() && tr.folder.trim('/')!=within) continue
+        when {
+            needle.isEmpty() -> songs.add(tr)
+            tr.title.equals(needle,true) -> exact.add(tr)
+            tr.title.startsWith(needle,true) -> prefix.add(tr)
+            else -> songs.add(tr)
+        }
+    }
+    // Stable partitions apply only to global search. Album and playlist orders are untouched.
+    val ranked=if(exact.isEmpty() && prefix.isEmpty()) songs else
+        ArrayList<TrackEntity>(songs.size+exact.size+prefix.size).apply {
+            addAll(exact);addAll(prefix);addAll(songs)
+        }
+    if(within.isNotEmpty()) return@withContext Hits(ranked,emptyList(),emptyList(),emptyList())
+    val albums = browserAlbums(albumsIndex.value, ranked, lookup, terms, needle)
+    val artists = people.filter { person ->
+        ensureActive()
+        terms.all { lookup.matches(person.name, it) }
+    }
+    val directories = folders.filter { folder ->
+        ensureActive()
+        terms.all { lookup.matches(folder.path, it) ||
+            (folder.leaf != folder.path && lookup.matches(folder.leaf, it)) }
+    }
+    Hits(ranked, albums, artists, directories)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PulseBrowser(
     searching: Boolean, query: String, update: (String) -> Unit, tracks: List<TrackEntity>,
-    index: AlbumIndex, lookup: LibraryLookup, trackSearch: TrackSearch, tags: Map<Long,TrackEnrichment>,
+    albumsIndex: Lazy<AlbumIndex>, artistCounts: Lazy<List<ArtistCount>>,
+    lookup: LibraryLookup, trackSearch: TrackSearch, tags: Map<Long,TrackEnrichment>,
     close: () -> Unit, search: () -> Unit, category: (LibraryTab) -> Unit, queue: () -> Unit,
     player: () -> Unit, album: (TrackEntity) -> Unit, artist: (String) -> Unit,
     folder: (String) -> Unit, options:(TrackEntity)->Unit, activeId:Long, transport:Transport,
@@ -53,6 +127,9 @@ internal fun PulseBrowser(
     val keyboard=LocalFocusManager.current
     var filter by rememberSaveable { mutableStateOf(Group.ALL) }
     var directory by rememberSaveable { mutableStateOf("") }
+    val currentEdit = BrowserEdit(query, directory)
+    val edits = remember { MutableStateFlow(currentEdit) }
+    SideEffect { edits.value = currentEdit } // also handles clearing the directory
     val results=rememberLazyListState()
     val covers=rememberLazyListState()
     val chips=rememberScrollState()
@@ -61,7 +138,9 @@ internal fun PulseBrowser(
     fun type(text:String) {
         if(text.isBlank() && directory.isEmpty()) filter=Group.ALL
         resetPosition()
-        update(text.take(100))
+        val next = text.take(100)
+        edits.value = BrowserEdit(next, directory)
+        update(next)
     }
     fun selectGroup(group:Group) {
         keyboard.clearFocus()
@@ -69,32 +148,57 @@ internal fun PulseBrowser(
         resetPosition()
     }
     // Build secondary indexes once per search surface, not once per character.
-    val directoryCounts by produceState<Map<String,Int>?>(null,tracks,searching) {
-        value=null
-        if(searching) value=withContext(Dispatchers.Default) {
-            val counts=linkedMapOf<String,Int>()
-            for(track in tracks) {
-                ensureActive()
-                val path=track.folder.trim('/')
-                if(path.isNotBlank()) counts[path]=(counts[path] ?: 0)+1
+    val directoryCounts by key(trackSearch, searching) {
+        produceState<List<Directory>?>(null) {
+            if(searching) value=withContext(Dispatchers.Default) {
+                val counts=linkedMapOf<String,Int>()
+                for(track in tracks) {
+                    ensureActive()
+                    val path=track.folder.trim('/')
+                    if(path.isNotBlank()) counts[path]=(counts[path] ?: 0)+1
+                }
+                counts.map { Directory(it.key, it.value) }
             }
-            counts
         }
     }
-    val artists by produceState<List<ArtistSummary>?>(null, tracks, index) {
-        value=null
-        value=withContext(Dispatchers.Default) { ArtistIndex.build(tracks,index) }
+    val summary by key(albumsIndex, artistCounts) {
+        produceState<Pair<AlbumIndex, List<ArtistCount>>?>(null) {
+            value = withContext(Dispatchers.Default) { albumsIndex.value to artistCounts.value }
+        }
+    }
+    val artists = summary?.second
+    // Start work during the edit, independent of IME layout. Reuse the
+    // chips and list for quick replacements; never bind an earlier query
+    // or a result from a different snapshot to the current controls.
+    val publication by key(trackSearch, searching, artists != null, directoryCounts != null) {
+        produceState<Pair<BrowserEdit, Hits>?>(null) {
+            if (!searching) return@produceState
+            edits.collectLatest { edit ->
+                val (text, within) = edit
+                if (within.isEmpty() && (text.isBlank() || artists == null || directoryCounts == null)) {
+                    value = null
+                    return@collectLatest
+                }
+                if (text.length == 1) delay(55)
+                val hits = findHits(text, within, trackSearch, lookup, albumsIndex,
+                    artists.orEmpty(), directoryCounts.orEmpty())
+                currentCoroutineContext().ensureActive()
+                if (edit == edits.value) value = edit to hits
+            }
+        }
     }
     val order = LibraryTab.parseOrder(rememberPrefs("library_view").getString(LibraryTab.PREFS_KEY, null))
-    Column(Modifier.fillMaxSize().background(Obsidian).windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
+    val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout).union(WindowInsets.imeAnimationTarget)
+    Column(Modifier.fillMaxSize().background(Obsidian).windowInsetsPadding(insets)) {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(close) { Icon(Icons.Rounded.Close,"关闭", tint = TextPrimary) }
             if (searching) {
-                OutlinedTextField(query, { type(it) }, Modifier.weight(1f).focusRequester(focus),
-                    singleLine = true, shape = CircleShape, placeholder = { Text("歌名、拼音、文件夹", maxLines = 1) },
-                    trailingIcon = { if (query.isNotEmpty()) IconButton({ type(""); focus.requestFocus() }) {
-                        Icon(Icons.Rounded.Backspace, "清空")
-                    } })
+                LibraryQueryField(query, { type(it) }, Modifier.weight(1f).focusRequester(focus),
+                    hint = "歌名、拼音、文件夹", shape = CircleShape) {
+                    IconButton({ type(""); focus.requestFocus() }) {
+                        Icon(Icons.Rounded.Backspace, "清空", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
                 val playing=transport.rows.getOrNull(transport.index)
                 if(playing!=null && WindowInsets.ime.getBottom(LocalDensity.current)==0) {
                     IconButton({transport.toggle()}) {
@@ -127,7 +231,7 @@ internal fun PulseBrowser(
                     }
                     val count = when (page) {
                         LibraryTab.SONGS -> tracks.size
-                        LibraryTab.ALBUMS -> index.size
+                        LibraryTab.ALBUMS -> summary?.first?.size
                         LibraryTab.ARTISTS -> artists?.size
                         else -> null
                     }
@@ -153,7 +257,6 @@ internal fun PulseBrowser(
             }
         } else {
             val within=directory
-            val input=query
             if(within.isNotEmpty()) {
                 Row(Modifier.padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
                     IconButton({ folder(within) }) { Icon(Icons.Rounded.Folder,"打开文件夹",tint=Amber) }
@@ -161,74 +264,57 @@ internal fun PulseBrowser(
                     TextButton({ directory="";selectGroup(Group.ALL) }) { Text("全库") }
                 }
             }
-            // Keys dispose the old result and its callbacks as soon as input changes.
-            key(input,within,index,directoryCounts!=null) {
-                val hits by produceState<Hits?>(null,artists) {
-                    if((artists==null || directoryCounts==null) && within.isEmpty()) return@produceState
-                    val people=artists.orEmpty()
-                    val folders=directoryCounts.orEmpty()
-                    delay(55)
-                    value=withContext(Dispatchers.Default) {
-                        val terms=input.trim().split(Regex("""\s+""")).filter { it.isNotEmpty() }
-                        fun matches(vararg fields:String):Boolean {
-                            ensureActive()
-                            return terms.all { q -> fields.any { lookup.matches(it,q) } }
-                        }
-                        val needle=input.trim()
-                        val songs=ArrayList<TrackEntity>()
-                        val exact=ArrayList<TrackEntity>()
-                        val prefix=ArrayList<TrackEntity>()
-                        for(tr in trackSearch.filter(terms, browser = true)) {
-                            ensureActive()
-                            if(within.isNotEmpty() && tr.folder.trim('/')!=within) continue
-                            when {
-                                needle.isEmpty() -> songs.add(tr)
-                                tr.title.equals(needle,true) -> exact.add(tr)
-                                tr.title.startsWith(needle,true) -> prefix.add(tr)
-                                else -> songs.add(tr)
-                            }
-                        }
-                        // Stable partitions apply only to global search. Album and playlist orders are untouched.
-                        val ranked=if(exact.isEmpty() && prefix.isEmpty()) songs else
-                            ArrayList<TrackEntity>(songs.size+exact.size+prefix.size).apply {
-                                addAll(exact);addAll(prefix);addAll(songs)
-                            }
-                        if(within.isNotEmpty()) return@withContext Hits(ranked,emptyList(),emptyList(),emptyMap())
-                        val albums=index.keys.mapNotNull { k ->
-                            val members=index.members(k)
-                            val first=members.firstOrNull() ?: return@mapNotNull null
-                            if(matches(first.album,first.albumArtist,first.artist) ||
-                                members.any { it!==first && matches(it.album,it.albumArtist,it.artist) }) first else null
-                        }.sortedBy {
-                            when {
-                                it.album.equals(needle,true) -> 0
-                                it.album.startsWith(needle,true) -> 1
-                                else -> 2
-                            }
-                        }
-                        Hits(ranked,albums,people.filter { matches(it.name) },
-                            folders.filterKeys { matches(it,it.substringAfterLast('/')) })
+            key(trackSearch, within) {
+                val hit = publication?.takeIf { it.first == currentEdit }?.second
+                // Keep the filter controls mounted while the next edit is
+                // being resolved, but never show stale counts or clickable hits.
+                val totals = if (hit == null) emptyMap() else
+                    mapOf(Group.SONG to hit.songs.size, Group.ARTIST to hit.artists.size,
+                        Group.ALBUM to hit.albums.size, Group.FOLDER to hit.folders.size)
+                if(within.isEmpty()) Row(Modifier.horizontalScroll(chips).padding(horizontal=12.dp),
+                    horizontalArrangement=Arrangement.spacedBy(7.dp)) {
+                    Group.entries.forEach { g ->
+                        FilterChip(filter==g,{selectGroup(g)},{Text(g.label+(totals[g]?.let { " · $it" } ?: ""))},shape=CircleShape)
                     }
                 }
-                val hit=hits
-                if(hit==null || (artists==null && within.isEmpty())) LinearProgressIndicator(Modifier.fillMaxWidth(),color=Amber)
-                else {
-                    val totals=mapOf(Group.SONG to hit.songs.size,Group.ARTIST to hit.artists.size,
-                        Group.ALBUM to hit.albums.size,Group.FOLDER to hit.folders.size)
-                    if(within.isEmpty()) Row(Modifier.horizontalScroll(chips).padding(horizontal=12.dp),
-                        horizontalArrangement=Arrangement.spacedBy(7.dp)) {
-                        Group.entries.forEach { g ->
-                            FilterChip(filter==g,{selectGroup(g)},{Text(g.label+(totals[g]?.let { " · $it" } ?: ""))},shape=CircleShape)
+                fun display(g:Group)=filter==Group.ALL || filter==g
+                val all=filter==Group.ALL
+                @Composable
+                fun songCell(hit: Hits, i: Int) {
+                    val tr = hit.songs[i]
+                    Row(Modifier.fillMaxWidth().clickable { play(hit.songs,i) }
+                        .padding(start=16.dp,end=4.dp,top=6.dp,bottom=6.dp),verticalAlignment=Alignment.CenterVertically) {
+                        TrackArtwork(tr.id,LibraryRepository.trackUri(tr.id),48.dp,coverFile=tags[tr.id]?.coverFile,deferRead=true)
+                        Column(Modifier.weight(1f).padding(horizontal=12.dp)) {
+                            Text(tr.title,color=if(activeId==tr.id) Amber else TextPrimary,maxLines=1,overflow=TextOverflow.Ellipsis)
+                            Text(tr.artist.ifBlank { tr.albumArtist },color=TextSecondary,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
                         }
+                        Text(formatMs(tr.durationMs),color=TextSecondary,fontSize=12.sp)
+                        IconButton({options(tr)}) { Icon(Icons.Rounded.MoreVert,"曲目操作",tint=TextSecondary) }
                     }
-                    fun display(g:Group)=filter==Group.ALL || filter==g
-                    val all=filter==Group.ALL
-                    val folders=remember(hit) { hit.folders.entries.toList() }
-                    LaunchedEffect(results.isScrollInProgress) {
-                        if(results.isScrollInProgress) keyboard.clearFocus()
+                }
+                LaunchedEffect(results.isScrollInProgress) {
+                    if (results.isScrollInProgress) keyboard.clearFocus()
+                }
+                // Use the same small-result path as the library: no lazy
+                // subcomposition for a few rows, preserve scrolling at 2x font.
+                if (hit != null && hit.songs.size in 1..4 && (filter == Group.SONG ||
+                        (all && hit.artists.isEmpty() && hit.albums.isEmpty() && hit.folders.isEmpty()))) {
+                    val scroll = rememberScrollState()
+                    LaunchedEffect(currentEdit) { scroll.scrollTo(0) }
+                    LaunchedEffect(scroll.isScrollInProgress) {
+                        if (scroll.isScrollInProgress) keyboard.clearFocus()
                     }
-                    LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=results,
-                        contentPadding=PaddingValues(bottom=20.dp)) {
+                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(bottom=20.dp)) {
+                        SectionLabel("歌曲", hit.songs.size)
+                        for (i in hit.songs.indices) ReusableContent(hit.songs[i].id) { songCell(hit, i) }
+                    }
+                } else LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=results,
+                    contentPadding=PaddingValues(bottom=20.dp)) {
+                    if(hit == null) {
+                        item { LinearProgressIndicator(Modifier.fillMaxWidth(), color = Amber) }
+                    } else {
+                        val folders=hit.folders
                         if(totals.none { display(it.key) && it.value>0 }) item {
                             Column(Modifier.padding(22.dp)) {
                                 Text("没有匹配结果",color=TextSecondary)
@@ -243,7 +329,7 @@ internal fun PulseBrowser(
                                     .heightIn(min=52.dp),verticalAlignment=Alignment.CenterVertically) {
                                     Icon(Icons.Rounded.Person,null,tint=TextSecondary)
                                     Text(person.name,Modifier.weight(1f).padding(horizontal=12.dp),color=TextPrimary)
-                                    Text("${person.trackIds.size} 首",color=TextSecondary)
+                                    Text("${person.count} 首",color=TextSecondary)
                                 }
                             }
                             if(all && hit.artists.size>2) item { TextButton({selectGroup(Group.ARTIST)}) { Text("全部歌手 ›") } }
@@ -251,6 +337,7 @@ internal fun PulseBrowser(
                         if(display(Group.ALBUM) && hit.albums.isNotEmpty()) {
                             item { SectionLabel("专辑",hit.albums.size) }
                             if(!all) itemsIndexed(hit.albums,key={_,tr->"album-${tr.id}"}) { _,tr ->
+                                val index = albumsIndex.value // populated before publishing these hits
                                 val members=index.keyOf(tr.id)?.let { index.members(it) }.orEmpty()
                                 val cover=remember(members,tags) { pickCoverTrack(members,tags) } ?: tr
                                 Row(Modifier.fillMaxWidth().clickable { album(tr) }
@@ -282,7 +369,8 @@ internal fun PulseBrowser(
                         if(display(Group.FOLDER) && folders.isNotEmpty()) {
                             item { SectionLabel("文件夹",folders.size) }
                             items(if(all) minOf(2,folders.size) else folders.size) { i ->
-                                val (path,count)=folders[i]
+                                val path = folders[i].path
+                                val count = folders[i].count
                                 Row(Modifier.fillMaxWidth().clickable { folder(path) }.padding(horizontal=16.dp)
                                     .heightIn(min=58.dp),verticalAlignment=Alignment.CenterVertically) {
                                     Icon(Icons.Rounded.Folder,null,tint=Amber)
@@ -296,17 +384,8 @@ internal fun PulseBrowser(
                         }
                         if(all && folders.size>2) item { TextButton({selectGroup(Group.FOLDER)}) { Text("全部文件夹 ›") } }
                         if(display(Group.SONG) && hit.songs.isNotEmpty()) item { SectionLabel("歌曲",hit.songs.size) }
-                        if(display(Group.SONG)) itemsIndexed(hit.songs,key={_,tr->"song-${tr.id}"}) { i,tr ->
-                            Row(Modifier.fillMaxWidth().clickable { play(hit.songs,i) }
-                                .padding(start=16.dp,end=4.dp,top=6.dp,bottom=6.dp),verticalAlignment=Alignment.CenterVertically) {
-                                TrackArtwork(tr.id,LibraryRepository.trackUri(tr.id),48.dp,coverFile=tags[tr.id]?.coverFile)
-                                Column(Modifier.weight(1f).padding(horizontal=12.dp)) {
-                                    Text(tr.title,color=if(activeId==tr.id) Amber else TextPrimary,maxLines=1,overflow=TextOverflow.Ellipsis)
-                                    Text(tr.artist.ifBlank { tr.albumArtist },color=TextSecondary,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-                                }
-                                Text(formatMs(tr.durationMs),color=TextSecondary,fontSize=12.sp)
-                                IconButton({options(tr)}) { Icon(Icons.Rounded.MoreVert,"曲目操作",tint=TextSecondary) }
-                            }
+                        if(display(Group.SONG)) itemsIndexed(hit.songs,key={_,tr->"song-${tr.id}"}) { i,_ ->
+                            songCell(hit, i)
                         }
                     }
                 }

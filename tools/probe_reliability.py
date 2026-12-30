@@ -32,14 +32,16 @@ def main():
     ap.add_argument("serial")
     ap.add_argument("--adb", default="adb")
     ap.add_argument("--wavpack", default="wavpack")
-    ap.add_argument("--suite", choices=("saf", "library", "search", "all"), default="all")
+    ap.add_argument("--suite", choices=("saf", "library", "home", "search", "all",
+                                       "library-memory", "home-memory"), default="all",
+                    help="home: Nova; library/all: original style 3; *-memory: separate 75-edit run")
     ap.add_argument("--rounds", type=int, default=3)
     ap.add_argument("--rows", type=int, choices=(10000, 30000, 50000), default=10000,
-                    help="dedicated fresh emulator per size; larger runs require --suite library")
+                    help="dedicated fresh emulator per size; larger runs require --suite library or home")
     ap.add_argument("--output", type=Path, required=True)
     args = ap.parse_args()
-    if args.rows != 10000 and args.suite != "library":
-        ap.error("Use --suite library for a scaled benchmark")
+    if args.rows != 10000 and args.suite not in ("library", "home"):
+        ap.error("Use --suite library or home for a scaled benchmark")
     if not re.fullmatch(r"emulator-[0-9]+", args.serial) or not 1 <= args.rounds <= 20:
         ap.error("Specify emulator-N and 1..20 rounds")
     if args.output.exists():
@@ -59,8 +61,11 @@ def main():
     results = {"serial_kind": "emulator", "build": sh("getprop", "ro.build.fingerprint"),
                "size": sh("wm", "size"), "density": sh("wm", "density"), "rounds": []}
 
+    surface = "home" if args.suite.startswith("home") else "library"
+
     def run(test):
         out = sh("am", "instrument", "-w", "-r", "-e", "reliability", test, "-e", "token", token,
+                 "-e", "surface", surface,
                  "-e", "rows", str(args.rows),
                  PACKAGE + ".test/dev.localaudio.player.OfflineTraceProbe")
         if not out.endswith("INSTRUMENTATION_CODE: -1") or "PASS " + test not in out.splitlines():
@@ -99,27 +104,48 @@ def main():
                     raise
             if args.suite != "saf":
                 run("seed")
-            if args.suite in ("library", "all"):
+                results["surface"] = surface
+            if args.suite.endswith("-memory"):
+                for _ in range(args.rounds):
+                    proof = run("memory")
+                    samples = json.loads(next(s[7:] for s in proof.splitlines() if s.startswith("MEMORY ")))
+                    if (list(samples) != ["loaded", "search25", "search50", "search75", "closed"]
+                            or any(min(s["pss_kib"], s["java_used_kib"], s["native_used_kib"]) <= 0
+                                   or s["gc_count"] < 0 for s in samples.values())):
+                        raise SystemExit("Incomplete memory samples")
+                    results["rounds"].append(samples)
+            if args.suite in ("library", "home", "all"):
                 for i in range(args.rounds):
                     cold = sh("am", "start", "-W", "-S", "-n", PACKAGE + "/dev.localaudio.player.MainActivity")
                     match = re.search(r"TotalTime: (\d+)", cold)
                     if "Status: ok" not in cold or "LaunchState: COLD" not in cold or not match:
                         raise SystemExit("No cold launch timing: " + cold)
-                    measurement = run("library")
-                    record = json.loads(next(line[8:] for line in measurement.splitlines() if line.startswith("LIBRARY ")))
+                    measurement = run(surface)
+                    prefix = surface.upper() + " "
+                    record = json.loads(next(line[len(prefix):] for line in measurement.splitlines() if line.startswith(prefix)))
                     record["cold_total_ms"] = int(match[1])
-                    if (record["rows"] != args.rows or len(record["search_us"]) != 25
-                            or "cycle30" not in record["samples"]):
+                    if (record["rows"] != args.rows or record["source"] != results["source"]
+                            or len(record["search_us"]) != 25 or min(record["search_us"]) <= 0
+                            or record["launch_to_row_us"] <= 0):
                         raise SystemExit("Incomplete benchmark")
                     results["rounds"].append(record)
-                    print("round", i + 1, "cold ms", record["cold_total_ms"], "frame p95 us", record["frame_p95_us"])
+                    if surface == "home":
+                        if min(record[k] for k in ("tap_to_edit_us", "loaded_pss_kib", "search_pss_kib")) <= 0:
+                            raise SystemExit("Incomplete home benchmark")
+                        print("home", i + 1, "row us", record["launch_to_row_us"], "first us", record["search_us"][0])
+                    else:
+                        if "cycle30" not in record["samples"]:
+                            raise SystemExit("Incomplete library benchmark")
+                        print("round", i + 1, "cold ms", record["cold_total_ms"], "frame p95 us", record["frame_p95_us"])
             if args.suite in ("search", "all"):
                 proof = run("search")
                 results["search"] = [s for s in proof.splitlines() if s.startswith("PASS search-")]
                 results["extra"] = [s for s in proof.splitlines() if s.startswith(("PASS queue-", "PASS scale-"))]
-                if results["extra"] != ["PASS scale-index 32768 32769 50000 65536 65537 ICU parity",
+                if results["extra"] != ["PASS scale-rows projection, tags, order, updates, deletion and restart",
+                                        "PASS scale-index 32768 32769 50000 65536 65537 ICU parity",
+                                        "PASS scale-browser fields, album witnesses, artist counts and trim",
                                         "PASS queue-lookup corrections, DSD exclusion, missing, duplicate and resume"]:
-                    raise SystemExit("Missing indexed search or system queue equivalence checks")
+                    raise SystemExit("Missing library row, indexed search or system queue equivalence checks")
                 if len(results["search"]) != 2 or "PASS search-latest-clear-albums" not in results["search"]:
                     raise SystemExit("Missing search regression evidence")
         finally:
