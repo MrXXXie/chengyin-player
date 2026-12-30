@@ -18,6 +18,7 @@
 - [澄音 RC3 复核及独立验收指令](RC3_WAV_HANDOFF.md)
 - [RC6 独立 QA 交付](RC6.md)
 - [> 历史 v1.3 验收模板，旧状态仅作参考。当前版本见 [进度](../../CHENGYIN_PROGRESS.md)。](RELEASE_CHECKLIST_130.md)
+- [1.5.0-beta.1-dev25 源码预览](RELEASE_NOTES_DEV25.md)
 - [澄音 1.5.0 RC1](RELEASE_NOTES_RC1.md)
 - [澄音 v1.5.0-alpha.2 独立测试与修复任务](TEST_150_ALPHA2.md)
 - [澄音 v1.5.0-alpha.3 · 界面改造交接报告](UI_150_ALPHA3.md)

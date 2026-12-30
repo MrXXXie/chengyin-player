@@ -6,7 +6,7 @@
 
 ## 当前交接点
 
-当前集成分支为 `integration/160-preview9`。先读 [Preview 9 验收摘要](qa/preview9/README.md)和[遗留清单](qa/preview9/TODO.md)。P8 仅有升级样本与 P9 交互回归，未认定 P8 独立验收完成。后续优先关闭 U1–U4、A05 缺口，M2 补同条件多轮数据。未经维护者批准不合并或发布。
+开发从 `origin/main` 新建独立分支。Preview 9 的应用基线是 `5efbabb`，交接与来源见 [PR #4](https://github.com/MrXXXie/chengyin-player/pull/4) 和[分支索引](CONTRIBUTING.md)。先读 [Preview 9 验收摘要](qa/preview9/README.md)和[遗留清单](qa/preview9/TODO.md)。P8 仅有升级样本与 P9 交互回归，未认定 P8 独立验收完成。后续优先关闭 U1–U4、A05 缺口，M2 补同条件多轮数据。未经维护者批准不合并或发布。
 
 ### 1.5 协作来源与历史门禁
 

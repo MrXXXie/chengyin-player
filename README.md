@@ -24,7 +24,7 @@
 | **v1.5.0-rc.5** | 仅供验收，独立 Debug 包，Android 14+ / ARM64 | [下载 QA APK](https://github.com/MrXXXie/chengyin-player/releases/download/v1.5.0-rc.5/chengyin-1.5.0-rc.5-qa-arm64.apk) · [说明与校验](https://github.com/MrXXXie/chengyin-player/releases/tag/v1.5.0-rc.5) |
 | 历史版本 | 早期正式版与源码版本 | [全部 Releases](https://github.com/MrXXXie/chengyin-player/releases) |
 
-> RC5 可与稳定版并存，数据独立，仅支持同签名的旧 QA 包升级。请勿卸载稳定版或清数据解决签名冲突。下面介绍的是 main 的 RC5 功能，稳定版功能以其发布说明为准。
+> RC5 可与稳定版并存，数据独立，仅支持同签名的旧 QA 包升级。请勿卸载稳定版或清数据解决签名冲突。main 已进入 1.6 Preview 9 开发阶段。下载前请对照相应版本的发布说明。
 
 ## 核心功能
 
@@ -61,7 +61,7 @@
 
 支持代码与真实设备支持是两件事。详见 [编解码器与构建说明](docs/CODECS.md) 和 [验收矩阵](docs/history/ACCEPTANCE_155.md)。
 
-## RC5 进度
+## RC5 历史验收范围
 
 专辑和歌手详情保留迷你播放条，支持拼音首字母搜索、字母导航和固定文件夹。修正 USB 断开时靠近曲尾的进度保存逻辑。歌手列表返回偏移、横屏索引遮挡和末尾分组高亮仍待修复。现有记录不能证明物理输出位精确或无爆音。
 
