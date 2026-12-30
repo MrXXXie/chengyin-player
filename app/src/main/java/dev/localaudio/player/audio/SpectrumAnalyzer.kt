@@ -17,7 +17,8 @@ object SpectrumStore {
     private val _bands = MutableStateFlow(List(BAND_COUNT) { 0f })
     val bands: StateFlow<List<Float>> = _bands.asStateFlow()
 
-    data class Levels(val peak: Float, val rms: Float, val frames: Int, val centerFrame: Long, val lagMs: Long)
+    data class Levels(val peak: Float, val rms: Float, val frames: Int, val centerFrame: Long, val lagMs: Long,
+        val window: StereoWindow? = null)
     private val _levels = MutableStateFlow<Levels?>(null)
     val levels = _levels.asStateFlow()
     private val generation = java.util.concurrent.atomic.AtomicLong()
@@ -106,6 +107,7 @@ object SpectrumStore {
                 }
                 var peak=0f
                 var sum=0.0
+                analyzer.beginWindow()
                 for(i in 0 until frames) {
                     val l=data[2*i]
                     val r=data[2*i+1]
@@ -116,7 +118,7 @@ object SpectrumStore {
                 val result=analyzer.compute()
                 val behind = latestPlayed - center
                 if (behind !in 0L..(rate/10L) || System.nanoTime()-scheduledNs > 100_000_000L) return
-                val levels=Levels(peak,kotlin.math.sqrt(sum/(2*frames)).toFloat(),frames,center,behind*1000L/rate)
+                val levels=Levels(peak,kotlin.math.sqrt(sum/(2*frames)).toFloat(),frames,center,behind*1000L/rate,analyzer.snapshot(frames))
                 synchronized(generation) {
                     if(generation.get()==epoch) {
                         _levels.value=levels
@@ -184,7 +186,52 @@ class SpectrumAnalyzer(
         }
     }
 
+    private val edgesHz = IntArray(bandCount+1) { i ->
+        val bin=if(i==bandCount) bandEnd.last() else bandStart[i]
+        ((bin-.5)*sampleRate/fftSize).toInt()
+    }
+    private var peakHz:Float?=null
+    // Input windows can be separated by gaps. Never splice unrelated samples in an FFT.
+    private var rawPeakL=0f
+    private var rawPeakR=0f
+    private var powerL=0.0
+    private var powerR=0.0
+    private var cross=0.0
+
+    internal fun beginWindow() {
+        rawPeakL=0f
+        rawPeakR=0f
+        powerL=0.0
+        powerR=0.0
+        cross=0.0
+        writePos=0
+        left.fill(0f)
+        right.fill(0f)
+    }
+
+    internal fun snapshot(frames:Int, mono:Boolean=false):StereoWindow {
+        val n=frames.coerceIn(1,fftSize)
+        val count=min(n,384)
+        val xy=FloatArray(count*2)
+        for(i in 0 until count) {
+            xy[2*i]=left[i]
+            xy[2*i+1]=right[i]
+        }
+        val corr=if(mono || min(powerL,powerR)<1e-12) null else
+            (cross/kotlin.math.sqrt(powerL*powerR)).toFloat().coerceIn(-1f,1f)
+        return StereoWindow(sampleRate,mono,xy,rawPeakL,rawPeakR,kotlin.math.sqrt(powerL/n).toFloat(),
+            kotlin.math.sqrt(powerR/n).toFloat(),corr,if(n==fftSize) peakHz else null,edgesHz)
+    }
+
     fun pushSample(l: Float, r: Float = l) {
+        // Preserve over-range float levels in meters, clamp only the display samples.
+        val a=if(l.isFinite()) l else 0f
+        val b=if(r.isFinite()) r else 0f
+        rawPeakL=max(rawPeakL,kotlin.math.abs(a))
+        rawPeakR=max(rawPeakR,kotlin.math.abs(b))
+        powerL+=a.toDouble()*a
+        powerR+=b.toDouble()*b
+        cross+=a.toDouble()*b
         left[writePos] = if (l.isFinite()) l.coerceIn(-1f, 1f) else 0f
         right[writePos] = if (r.isFinite()) r.coerceIn(-1f, 1f) else 0f
         writePos = (writePos + 1) % fftSize
@@ -200,6 +247,8 @@ class SpectrumAnalyzer(
         fft(re, im)
         val gain = (fftSize - 1) / 4f // Hann window coherent gain for a real sinusoid
         var peak = -120f
+        var peakBin=0
+        var best=0f
         for (b in 0 until bandCount) {
             var strongest = 0f
             for (k in bandStart[b] until bandEnd[b]) {
@@ -207,11 +256,13 @@ class SpectrumAnalyzer(
                 // Mirror-pair power avoids cancellation for out-of-phase channels.
                 val energy = re[k]*re[k] + im[k]*im[k] + re[m]*re[m] + im[m]*im[m]
                 strongest = max(strongest, energy)
+                if(energy>best) { best=energy; peakBin=k }
             }
             val db = 10f * log10(max(1e-12f, strongest / (4f * gain * gain)))
             powerDb[b] = db
             peak = max(peak, db)
         }
+        peakHz=if(peakBin>0 && peak > -96f) peakBin.toFloat()*sampleRate/fftSize else null
         ceilingDb = max(peak + 3f, ceilingDb - 0.45f).coerceIn(-70f, 0f)
         val floor = max(-96f, ceilingDb - 62f)
         for (b in 0 until bandCount) {
@@ -268,3 +319,8 @@ class SpectrumAnalyzer(
         }
     }
 }
+
+/** Snapshot from the analysis worker. Arrays are published once and never modified. */
+data class StereoWindow(val rate:Int,val mono:Boolean,val xy:FloatArray,
+    val leftPeak:Float,val rightPeak:Float,val leftRms:Float,val rightRms:Float,
+    val correlation:Float?,val peakHz:Float?,val edgesHz:IntArray)

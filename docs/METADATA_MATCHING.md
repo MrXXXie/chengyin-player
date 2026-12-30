@@ -1,9 +1,9 @@
-> 历史记录，状态仅对应文内版本。最新验收范围见 [整合矩阵](ACCEPTANCE_155.md)。
+> 历史记录，状态仅对应文内版本。最新验收范围见 [整合矩阵](history/ACCEPTANCE_155.md)。
 
 # 澄音 · 音乐资料匹配与顺序保护设计（v1.3.0）
 
 > 状态：**v1.3.0 文档定稿（对应工作树，未提交、未构建、未跑门禁/真机）**。本文描述设计与当前代码实现；凡标注「待验证 / `[待填]`」的结论尚未执行。
-> 关联：[ADR-001](adr/ADR-001-album-local-order.md) · [DESIGN-v1.3.0](DESIGN-v1.3.0.md) · [RELEASE_CHECKLIST](RELEASE_CHECKLIST_130.md) · [CHENGYIN_PROGRESS](../CHENGYIN_PROGRESS.md) · [v1.3.0-TEST-PLAN](v1.3.0-TEST-PLAN.md)
+> 关联：[ADR-001](adr/ADR-001-album-local-order.md) · [DESIGN-v1.3.0](history/DESIGN-v1.3.0.md) · [RELEASE_CHECKLIST](history/RELEASE_CHECKLIST_130.md) · [CHENGYIN_PROGRESS](../CHENGYIN_PROGRESS.md) · [v1.3.0-TEST-PLAN](history/v1.3.0-TEST-PLAN.md)
 
 ---
 
@@ -189,7 +189,7 @@
 
 ## 10. 验收与回归映射
 
-> 状态以 `CHENGYIN_PROGRESS.md` 与 `docs/RELEASE_CHECKLIST_130.md` 为准；本表只做映射。**当前所有动态项均未执行（NOT RUN / 待运行）。**
+> 状态以 `CHENGYIN_PROGRESS.md` 与 `docs/history/RELEASE_CHECKLIST_130.md` 为准；本表只做映射。**当前所有动态项均未执行（NOT RUN / 待运行）。**
 
 | 验收主题 | 用例编号（独立测试目录 / 仓库） | 证据路径 | 当前状态（v1.3.0 工作树） |
 |---|---|---|---|
@@ -223,7 +223,7 @@
 | ADR-001 | 未核验专辑的本地顺序口径（D4） | 已采用（方案 A），待回归 | [ADR-001-album-local-order.md](adr/ADR-001-album-local-order.md) |
 | （规划） | 跨地区容错与错误模型（D1/D2/D3） | 实现于 `OnlineMetadataService.lookupAlbum`，未单独立 ADR | 本文 §4 |
 | （规划） | 外部服务信任边界与字段约束（S2/S3） | 实现于 `MatchRules` / `OnlineMetadataService.fetchBytes`，未单独立 ADR | 本文 §7–§8 |
-| （规划） | 发布签名 A1/A2 | 待维护者核对指纹后决定 | [RELEASE_CHECKLIST_130.md](RELEASE_CHECKLIST_130.md) §9 |
+| （规划） | 发布签名 A1/A2 | 待维护者核对指纹后决定 | [RELEASE_CHECKLIST_130.md](history/RELEASE_CHECKLIST_130.md) §9 |
 
 ## 12. 变更记录
 
@@ -247,4 +247,4 @@
 - **联网匹配与归一化（任务 2）**：`AlbumRules` 对专辑名/曲目名的相等判定在严格 `key` 之外增加 `MatchRules.compact` 补集（仅保留 Unicode 字母/数字，忽略标点与空格；Live/Remaster/Deluxe 等词仍参与比较）。`reviewAlbum` 在部分地区失败但已有近似候选时返回 `Review(complete=false)` 供比较，UI 仍禁止在 `complete=false` 时应用曲序。`enrich` 本地 `artist` 为空时使用 `albumArtist` 作为查询/置信度艺人；`supplement` 仍不写 `albumArtist`、只补空白。
 - **扫描顺序保持（任务 3）**：`LibraryRepository.scan` 预读已有 `addedOrder`；SAF 文档归一化为 MediaStore ID 时继承原 `addedOrder`，保存时优先保留已有/继承序号，保证未核验专辑顺序在重扫/ID 归一化后不变。
 - **管理页（任务 5）**：`AutoMatchDialog` 在“本地检查”区增加“从本地目录补封面”（含权限请求）、“用专辑艺人补歌手 N”、“按文件夹名补专辑 N”、“清除失效封面引用 N”及结果提示；`LibraryTools` 专辑面板按实际封面来源列出撤销项，“封面缓存”面板显示引用/可清理/总占用并支持二次确认清理。
-- **验证口径**：交接包 harness（lookup41/rules24/enrich23/legacy1/corrupt1/gate4）94/94 PASS；`LocalMetadataCheck.kt` 与 `check_migration_6_7.py` PASS；arm64 QA `assembleDebug` + `lintDebug`（0 errors / 61 warnings / 2 hints）；`Android 模拟器`（Android 14 x86_64）实测管理页本地封面/艺术家/专辑补全、撤销、缓存清理、冷启动与重扫持久化。整合版验证范围见 [验收记录](INTEGRATION_150.md)。
+- **验证口径**：交接包 harness（lookup41/rules24/enrich23/legacy1/corrupt1/gate4）94/94 PASS；`LocalMetadataCheck.kt` 与 `check_migration_6_7.py` PASS；arm64 QA `assembleDebug` + `lintDebug`（0 errors / 61 warnings / 2 hints）；`Android 模拟器`（Android 14 x86_64）实测管理页本地封面/艺术家/专辑补全、撤销、缓存清理、冷启动与重扫持久化。整合版验证范围见 [验收记录](history/INTEGRATION_150.md)。

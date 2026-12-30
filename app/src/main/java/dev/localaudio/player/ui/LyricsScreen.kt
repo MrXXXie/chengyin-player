@@ -1,5 +1,6 @@
 package dev.localaudio.player.ui
 
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -90,7 +92,8 @@ data class LyricLine(
     val text: String,
     val tokens: List<LyricToken>,
     val voice: Int = 0,
-    val explicitWords: Boolean = false
+    val explicitWords: Boolean = false,
+    val secondary: List<String> = emptyList()
 )
 
 private val LINE_TIME_RE = Regex("""\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?]""")
@@ -159,7 +162,9 @@ private fun timeToMs(min: String, sec: String, frac: String): Long {
 }
 
 /** Parses plain or enhanced LRC. Returns sorted lines with word tokens (implicit if no <tags>). */
-fun parseEnhancedLyrics(lrc: String): List<LyricLine> {
+fun parseEnhancedLyrics(lrc: String): List<LyricLine> = parseLyricLayers(lrc, false)
+
+private fun parseLyricLayers(lrc: String, layered: Boolean): List<LyricLine> {
     if (lrc.isBlank()) return emptyList()
     val rawLines = sanitizeLyricLines(lrc)
     val globalOffset = rawLines.firstNotNullOfOrNull { line ->
@@ -211,11 +216,15 @@ fun parseEnhancedLyrics(lrc: String): List<LyricLine> {
     }
     if (entries.isEmpty()) return emptyList()
     entries.sortBy { it.timeMs }
-    // Remove exact duplicate timestamps (keep the richer/longer line).
+    // Keep distinct text at a shared timestamp as secondary lines, never invent a translation.
+    val companions = if (layered) entries.groupBy { it.timeMs } else emptyMap()
+    // Keep explicit timing when available.
     val dedup = ArrayList<RawLine>()
     for (e in entries) {
         if (dedup.isNotEmpty() && dedup.last().timeMs == e.timeMs) {
-            if (e.plain.length > dedup.last().plain.length) dedup[dedup.lastIndex] = e
+            if (if (layered) e.explicit && !dedup.last().explicit else e.plain.length > dedup.last().plain.length) {
+                dedup[dedup.lastIndex] = e
+            }
         } else {
             dedup.add(e)
         }
@@ -260,7 +269,9 @@ fun parseEnhancedLyrics(lrc: String): List<LyricLine> {
                 tokens.add(LyricToken(chars[ci].toString(), start, max(start + 60L, end), ci, ci + 1))
             }
         }
-        out.add(LyricLine(e.timeMs, e.plain, tokens, e.voice, e.explicit))
+        val secondary = companions[e.timeMs].orEmpty().asSequence().map { it.plain }
+            .filter { it != e.plain }.distinct().take(2).toList()
+        out.add(LyricLine(e.timeMs, e.plain, tokens, e.voice, e.explicit, secondary))
     }
     return out
 }
@@ -285,16 +296,46 @@ fun LyricsScreen(
     uri: android.net.Uri?,
     coverFile: String?,
     onSeek: ((Long) -> Unit)?,
+    album: String, local:Boolean,
+    immersive: Boolean = false,
+    moving: Boolean = false,
     controls: @Composable () -> Unit = {},
     onDismiss: () -> Unit
 ) {
-    val synced = remember(enrichment?.lyricsSynced) {
-        enrichment?.lyricsSynced?.takeIf { it.isNotBlank() }?.let { parseEnhancedLyrics(it) }.orEmpty()
+    val synced = remember(enrichment?.lyricsSynced, immersive) {
+        enrichment?.lyricsSynced?.takeIf { it.isNotBlank() }?.let { parseLyricLayers(it, immersive) }.orEmpty()
     }
     val plainLines = remember(enrichment?.lyricsPlain) {
         enrichment?.lyricsPlain?.takeIf { it.isNotBlank() }?.let { raw ->
             sanitizeLyricLines(raw).map { it.trim() }.filter { it.isNotEmpty() }
         }.orEmpty()
+    }
+    val timing=rememberPrefs("lyric_timing")
+    val timingKey="track_$trackId"
+    var offset by remember(trackId) { mutableIntStateOf(timing.getInt(timingKey,0).coerceIn(-10000,10000)) }
+    // Positive delay moves words later, never the transport or its progress slider.
+    val lyricClock=positionMs-offset
+    val tools: @Composable ()->Unit = {
+        if(synced.isNotEmpty()) LyricTiming(offset) { value ->
+            offset=value
+            timing.edit().apply { if(value==0) remove(timingKey) else putInt(timingKey,value) }.apply()
+        }
+    }
+    var finder by remember(trackId) { mutableStateOf(false) }
+    val lookup: @Composable () -> Unit = {
+        IconButton({finder=true}) {
+            Icon(Icons.Rounded.Search,"在线找歌词",tint=TextPrimary)
+        }
+        if(finder) LyricFinder(trackId,title,artist,album,durationMs,local) {finder=false}
+    }
+    if (immersive) {
+        Dialog(onDismissRequest = onDismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+            SyncDialogBars()
+            AfterglowLyrics(title, artist, synced, plainLines, trackId, uri, coverFile, positionMs, durationMs,
+                moving, onSeek, controls, lookup, tools, offset, onDismiss)
+        }
+        return
     }
     val source = enrichment?.lyricsSource.orEmpty()
     val hasLyrics = synced.isNotEmpty() || plainLines.isNotEmpty()
@@ -303,8 +344,8 @@ fun LyricsScreen(
     var focus by remember { mutableIntStateOf(if (prefs.getBoolean("focus",false)) 1 else 0) }
     val backdrop = if (focus==0) rememberArtworkBitmap(trackId, uri, px=96, coverFile=coverFile) else null
     val listState = rememberLazyListState()
-    val activeIndex = remember(synced, positionMs) {
-        if (synced.isEmpty()) -1 else synced.indexOfLast { it.timeMs <= positionMs }
+    val activeIndex = remember(synced, lyricClock) {
+        if (synced.isEmpty()) -1 else synced.indexOfLast { it.timeMs <= lyricClock }
     }
     LaunchedEffect(activeIndex,focus) {
         if (activeIndex >= 0) {
@@ -376,6 +417,7 @@ fun LyricsScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                    lookup()
                     if(synced.isNotEmpty()) androidx.compose.material3.TextButton(onClick = {
                         focus = 1 - focus
                         prefs.edit().putBoolean("focus",focus==1).apply()
@@ -385,6 +427,7 @@ fun LyricsScreen(
                         prefs.edit().putBoolean("sweep",sweep==1).apply()
                     }) { Text(if(sweep==1) "逐字" else "逐行", color=Amber) }
                 }
+                tools()
                 if (!hasLyrics) {
                     Box(
                         modifier = Modifier.weight(1f).fillMaxWidth().padding(32.dp),
@@ -401,7 +444,7 @@ fun LyricsScreen(
                             Text("暂无歌词", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                "可在播放页点击「校正资料」补全歌词；支持 LRC / 增强逐字 LRC",
+                                "点击顶部搜索按钮在线找歌词，支持 LRC / 增强逐字 LRC",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary,
                                 textAlign = TextAlign.Center
@@ -426,7 +469,7 @@ fun LyricsScreen(
                             val rowModifier = Modifier
                                 .fillMaxWidth()
                                 .let { m ->
-                                    if (onSeek != null) m.clickable { onSeek(line.timeMs) } else m
+                                    if (onSeek != null) m.clickable { onSeek(lyricTarget(line.timeMs,offset,durationMs)) } else m
                                 }
                             Box(modifier = rowModifier) {
                                 if (isActive && (sweep == 0 || focus == 1)) {
@@ -436,7 +479,7 @@ fun LyricsScreen(
                                 } else if (isActive) {
                                     KaraokeLine(
                                         line = line,
-                                        positionMs = positionMs,
+                                        positionMs = lyricClock,
                                         voice = line.voice,
                                         modifier = Modifier.fillMaxWidth()
                                     )
@@ -525,10 +568,11 @@ fun LyricsScreen(
 }
 
 @Composable
-private fun KaraokeLine(
+internal fun KaraokeLine(
     line: LyricLine,
     positionMs: Long,
     voice: Int,
+    highlight: androidx.compose.ui.graphics.Color = Amber,
     modifier: Modifier = Modifier
 ) {
     val measurer = rememberTextMeasurer()
@@ -569,7 +613,7 @@ private fun KaraokeLine(
                 color = baseColor,
                 topLeft = Offset(offsetX, 0f)
             )
-            val luminous = Amber
+            val luminous = highlight
             for (token in line.tokens) {
                 if (token.charStart >= line.text.length) continue
                 val endChar = (token.charEnd - 1).coerceIn(token.charStart, line.text.length - 1)

@@ -1,0 +1,703 @@
+{
+  "baseline": "1f356efe9f987e7da20497a3e9201ab4d8b8db59",
+  "candidate": "a4b5d15c40622bc5c05b41ac8dbb29bcdf26a408",
+  "hardware": "NOT RUN",
+  "baseline_apks": {
+    "app-debug.apk": "960f8f92c5b5413812ace3f22a462e6195043dcbdacea92e8519a409f7e42f13",
+    "app-debug-androidTest.apk": "7333ad9047e854b84ee71a225c0ddf6b6811db30e92288da47e64db2a66b6bab"
+  },
+  "baseline_scale_probe_sha256": "6bfd4ffbdba6cbf5739134006262e8c9db735bcbff9edbf32103f0cc2a827dd9",
+  "candidate_apks": {
+    "app-debug.apk": "54fa1fe0620bb9471ff65017e42fcaac1c54df77166431251f420ded8b69fb5a",
+    "app-debug-androidTest.apk": "c46fba7f3a2e341999f9a4b76b542927d5cf044872268addf1cd1f2249ada022"
+  },
+  "identical_so_sha256": {
+    "lib/arm64-v8a/libandroidx.graphics.path.so": "41e9a793c43a0f4fddb19e33f346bace464f30f888ba7b9eaf96294ea115bfb6",
+    "lib/arm64-v8a/libc++_shared.so": "cd61762848882a16c8244c964a6f396c0caa0b440588a210ce9cc4ab0e6d9f0c",
+    "lib/arm64-v8a/libcylossless.so": "9e529afb1806c769f50069b4fe66653de4f1295795a32c6d4234975a808de390",
+    "lib/arm64-v8a/libcywv.so": "f563917b43dc179b25f23576e17fac47ee7e2ca6fb5bae53104b7bdb80fa3db7",
+    "lib/arm64-v8a/libflacdirect.so": "531ca5960a7a8e9152c97ef9c8f8928294f8fa255cf22ea1fa7b200a7871a660",
+    "lib/arm64-v8a/liboboe.so": "1734846f571fa2b9573462894195b79ccefe27813f4587717115cea33ea8fc87",
+    "lib/arm64-v8a/liboboeengine.so": "8abd8219865629792060040d0c0e39d35fea5110360569bf51aed42200a039f6",
+    "lib/arm64-v8a/libusbdac.so": "b858030a68569fa9e2910ec18e85310b3fbb91130b29da2f2671804bf8b9d7ee"
+  },
+  "added_ui_so_sha256": {
+    "lib/arm64-v8a/libcyreadings.so": "01bfe3d0b31f9b2e8b1a4120298a25914dc94052131c3c41bf1900f8fd4fe8a4"
+  },
+  "thresholds_ms": {
+    "warm_p95": 150,
+    "launch_to_row": 2000
+  },
+  "environment": {
+    "build": "Android/sdk_phone64_arm64/emu64a:16/BE2A.250530.026.D1/13818094:userdebug/test-keys",
+    "size": "Physical size: 1080x2400",
+    "density": "Physical density: 420"
+  },
+  "pss_order": [
+    "loaded",
+    "search",
+    "scroll3",
+    "scroll6",
+    "scroll9",
+    "scroll12",
+    "scroll15",
+    "scroll18",
+    "scroll21",
+    "scroll24",
+    "cycle5",
+    "cycle10",
+    "cycle15",
+    "cycle20",
+    "cycle25",
+    "cycle30",
+    "rotated",
+    "background",
+    "resumed"
+  ],
+  "10k": {
+    "before": [
+      {
+        "cold_total_ms": 872,
+        "launch_to_row_us": 2564569,
+        "search_us": [147600, 67800, 150824, 115458, 105970, 134815, 159401, 82960, 214017, 48618, 111352, 88076, 86222, 85863, 108418, 119688, 66980, 188485, 112339, 93140, 86461, 112376, 61928, 122195, 60213],
+        "resume_to_row_us": 177244,
+        "frame_p95_us": 131208,
+        "frame_p99_us": 189243,
+        "frames": 720,
+        "missed_metrics": 0,
+        "pss_kib": [144570, 165492, 156271, 161254, 166345, 171572, 154991, 159769, 164773, 169985, 157619, 157231, 172338, 172750, 171954, 171390, 169222, 165105, 170081],
+        "blocking_gc_delta_ms": 0,
+        "peak_java_kib": 35411
+      },
+      {
+        "cold_total_ms": 1227,
+        "launch_to_row_us": 2521494,
+        "search_us": [423945, 149600, 119967, 83502, 85048, 69891, 141830, 162305, 151401, 86014, 113314, 78704, 89524, 109207, 144252, 69761, 91350, 198352, 65963, 145034, 107219, 91951, 92479, 147393, 122552],
+        "resume_to_row_us": 193043,
+        "frame_p95_us": 131780,
+        "frame_p99_us": 167122,
+        "frames": 697,
+        "missed_metrics": 0,
+        "pss_kib": [144365, 164482, 155542, 160922, 166094, 171370, 153586, 157952, 162506, 167274, 157794, 175646, 171642, 172050, 172898, 172918, 173002, 165090, 169970],
+        "blocking_gc_delta_ms": 0,
+        "peak_java_kib": 37335
+      },
+      {
+        "cold_total_ms": 993,
+        "launch_to_row_us": 2635924,
+        "search_us": [170629, 79248, 152150, 124002, 162222, 94823, 89147, 222318, 88185, 81573, 76736, 107034, 155710, 63388, 89646, 106637, 99901, 225500, 67075, 90247, 99483, 94552, 95894, 121866, 111409],
+        "resume_to_row_us": 183424,
+        "frame_p95_us": 135163,
+        "frame_p99_us": 169203,
+        "frames": 698,
+        "missed_metrics": 0,
+        "pss_kib": [144427, 165697, 156377, 161393, 166581, 171417, 154881, 159169, 163793, 168653, 157245, 175797, 172117, 172461, 172081, 172121, 172753, 165201, 170201],
+        "blocking_gc_delta_ms": 0,
+        "peak_java_kib": 37787
+      }
+    ],
+    "after": [
+      {
+        "cold_total_ms": 944,
+        "launch_to_row_us": 1724232,
+        "search_us": [659414, 42954, 126476, 133816, 77340, 107663, 94704, 101604, 113486, 42623, 162858, 37904, 95689, 52981, 106626, 88706, 96473, 88514, 85122, 87137, 77882, 83781, 47608, 57569, 53997],
+        "resume_to_row_us": 160005,
+        "frame_p95_us": 125793,
+        "frame_p99_us": 164393,
+        "frames": 461,
+        "missed_metrics": 0,
+        "pss_kib": [144026, 174013, 150772, 154986, 159532, 164548, 150143, 154036, 158777, 162718, 157034, 160905, 165483, 169874, 156386, 160970, 171589, 161841, 166701],
+        "blocking_gc_delta_ms": 0,
+        "peak_java_kib": 44498
+      },
+      {
+        "cold_total_ms": 1005,
+        "launch_to_row_us": 1785574,
+        "search_us": [686722, 71965, 94144, 136681, 87884, 100068, 115006, 101667, 107014, 103147, 91931, 99260, 43218, 137594, 72384, 100053, 92268, 41133, 76179, 80388, 96227, 80763, 125377, 46768, 89296],
+        "resume_to_row_us": 130890,
+        "frame_p95_us": 127703,
+        "frame_p99_us": 156119,
+        "frames": 460,
+        "missed_metrics": 0,
+        "pss_kib": [143777, 172967, 148880, 153112, 157348, 162004, 166878, 151184, 155488, 159560, 174365, 156077, 159833, 163901, 166189, 169837, 164717, 167496, 172244],
+        "blocking_gc_delta_ms": 0,
+        "peak_java_kib": 43274
+      },
+      {
+        "cold_total_ms": 940,
+        "launch_to_row_us": 2041860,
+        "search_us": [455380, 55719, 90424, 114109, 53165, 98821, 113671, 51468, 79570, 47522, 133768, 77298, 109875, 77498, 51412, 114141, 72360, 49542, 97477, 68379, 103371, 82378, 74334, 79566, 96884],
+        "resume_to_row_us": 131759,
+        "frame_p95_us": 129050,
+        "frame_p99_us": 163971,
+        "frames": 454,
+        "missed_metrics": 0,
+        "pss_kib": [144149, 173673, 149504, 153744, 158548, 163316, 167976, 152192, 156332, 160456, 156225, 157053, 161301, 165217, 170477, 173929, 166265, 169177, 173925],
+        "blocking_gc_delta_ms": 0,
+        "peak_java_kib": 43918
+      }
+    ]
+  },
+  "30k": {
+    "before": [
+      {
+        "cold_total_ms": 906,
+        "launch_to_row_us": 3476438,
+        "search_us": [712616, 137403, 63672, 90350, 79271, 47973, 95633, 77436, 64645, 164564, 221902, 246470, 149884, 74132, 153146, 202178, 83806, 58771, 146178, 179919, 94843, 141426, 72931, 99397, 87644],
+        "resume_to_row_us": 171096,
+        "frame_p95_us": 130196,
+        "frame_p99_us": 189476,
+        "frames": 962,
+        "missed_metrics": 0,
+        "pss_kib": [180833, 173207, 182391, 187973, 192873, 198769, 176386, 181289, 185679, 190505, 189627, 198574, 185181, 199637, 189544, 201744, 203216, 200069, 207253],
+        "blocking_gc_delta_ms": 93,
+        "peak_java_kib": 63942
+      },
+      {
+        "cold_total_ms": 971,
+        "launch_to_row_us": 3933663,
+        "search_us": [154080, 86279, 118092, 76791, 66375, 87488, 147878, 66860, 96047, 202659, 105020, 151216, 107321, 98808, 107426, 113790, 126255, 77544, 67562, 185178, 77643, 141071, 103575, 153156, 105762],
+        "resume_to_row_us": 185002,
+        "frame_p95_us": 131039,
+        "frame_p99_us": 155653,
+        "frames": 991,
+        "missed_metrics": 0,
+        "pss_kib": [183346, 176135, 185245, 174113, 178869, 183445, 188931, 194137, 198785, 204001, 191381, 202133, 189901, 201593, 181777, 199329, 216633, 200389, 212253],
+        "blocking_gc_delta_ms": 310,
+        "peak_java_kib": 70463
+      },
+      {
+        "cold_total_ms": 1102,
+        "launch_to_row_us": 3407075,
+        "search_us": [164797, 67471, 85658, 66771, 97982, 148931, 52310, 87039, 40771, 208575, 122008, 131674, 113848, 136669, 47978, 119107, 74442, 72222, 119699, 218306, 100430, 87103, 123470, 61103, 107130],
+        "resume_to_row_us": 128055,
+        "frame_p95_us": 135420,
+        "frame_p99_us": 173983,
+        "frames": 980,
+        "missed_metrics": 0,
+        "pss_kib": [185168, 178961, 187613, 192793, 197613, 202905, 180245, 184945, 190037, 195013, 192021, 204877, 191769, 202073, 194405, 205005, 216433, 202053, 211333],
+        "blocking_gc_delta_ms": 94,
+        "peak_java_kib": 71127
+      }
+    ],
+    "after": [
+      {
+        "cold_total_ms": 940,
+        "launch_to_row_us": 2093572,
+        "search_us": [714266, 75439, 49472, 103494, 94196, 84920, 105675, 108850, 39930, 118682, 83192, 90095, 114845, 119599, 96112, 68490, 52948, 107944, 91217, 55811, 64930, 89836, 74224, 61463, 93932],
+        "resume_to_row_us": 173091,
+        "frame_p95_us": 120042,
+        "frame_p99_us": 170890,
+        "frames": 463,
+        "missed_metrics": 0,
+        "pss_kib": [162978, 187501, 172425, 176597, 181709, 186661, 191851, 196693, 201753, 174158, 193537, 185712, 179343, 201191, 193119, 187695, 199475, 211076, 222228],
+        "blocking_gc_delta_ms": 0,
+        "peak_java_kib": 73679
+      },
+      {
+        "cold_total_ms": 939,
+        "launch_to_row_us": 2210766,
+        "search_us": [189726, 39448, 120072, 100568, 94310, 84566, 100229, 98666, 91844, 130399, 96347, 79090, 83960, 58398, 104490, 138655, 64683, 93466, 92901, 72417, 76106, 48377, 120905, 54878, 87630],
+        "resume_to_row_us": 169988,
+        "frame_p95_us": 126607,
+        "frame_p99_us": 162443,
+        "frames": 468,
+        "missed_metrics": 0,
+        "pss_kib": [159317, 161290, 169348, 173476, 178248, 183396, 188600, 194060, 168176, 172136, 196552, 184184, 175332, 197116, 191216, 184556, 193056, 209632, 218716],
+        "blocking_gc_delta_ms": 0,
+        "peak_java_kib": 69939
+      },
+      {
+        "cold_total_ms": 943,
+        "launch_to_row_us": 2183863,
+        "search_us": [105852, 108995, 112840, 60464, 118502, 58097, 112485, 108571, 85818, 100866, 111400, 117341, 74643, 69560, 71617, 103329, 20460, 86449, 102394, 38000, 128301, 58912, 47099, 143384, 45865],
+        "resume_to_row_us": 101599,
+        "frame_p95_us": 127268,
+        "frame_p99_us": 168581,
+        "frames": 445,
+        "missed_metrics": 0,
+        "pss_kib": [161692, 184639, 169135, 172429, 177047, 182159, 187083, 192391, 197043, 201863, 187247, 182483, 203675, 196147, 189979, 182695, 188871, 209783, 214775],
+        "blocking_gc_delta_ms": 0,
+        "peak_java_kib": 67271
+      }
+    ]
+  },
+  "50k": {
+    "before": [
+      {
+        "cold_total_ms": 987,
+        "launch_to_row_us": 5978347,
+        "search_us": [792688, 655640, 708315, 824942, 691673, 639971, 768581, 754192, 673049, 647720, 675185, 779744, 706611, 660314, 665055, 804253, 690304, 601534, 715370, 825550, 595173, 673627, 722093, 795876, 693439],
+        "resume_to_row_us": 147655,
+        "frame_p95_us": 160941,
+        "frame_p99_us": 230739,
+        "frames": 1555,
+        "missed_metrics": 0,
+        "pss_kib": [193135, 181710, 191457, 196381, 201633, 206525, 211900, 188908, 194148, 199364, 206637, 201328, 196591, 188747, 225419, 219159, 222975, 228499, 238611],
+        "blocking_gc_delta_ms": 106,
+        "peak_java_kib": 92800
+      },
+      {
+        "cold_total_ms": 982,
+        "launch_to_row_us": 5098665,
+        "search_us": [890936, 598944, 652360, 859033, 743118, 579903, 784265, 847910, 668416, 712418, 853962, 835071, 741507, 710647, 660182, 761462, 715667, 752492, 859065, 893942, 802092, 741834, 832101, 775481, 778264],
+        "resume_to_row_us": 141037,
+        "frame_p95_us": 173958,
+        "frame_p99_us": 258382,
+        "frames": 1582,
+        "missed_metrics": 0,
+        "pss_kib": [201911, 182240, 191199, 196247, 201459, 206259, 211067, 188255, 193040, 187014, 190360, 203848, 200932, 208624, 211656, 213256, 229812, 220628, 229136],
+        "blocking_gc_delta_ms": 224,
+        "peak_java_kib": 89731
+      },
+      {
+        "cold_total_ms": 1065,
+        "launch_to_row_us": 4844857,
+        "search_us": [1028341, 650172, 660368, 720425, 702546, 664339, 750903, 794487, 684531, 715005, 678972, 843111, 728620, 638915, 795027, 834830, 803808, 690235, 707160, 773052, 772259, 725268, 807013, 786789, 736580],
+        "resume_to_row_us": 161013,
+        "frame_p95_us": 158748,
+        "frame_p99_us": 195179,
+        "frames": 1607,
+        "missed_metrics": 0,
+        "pss_kib": [204015, 193434, 203245, 208293, 214453, 191633, 196013, 200929, 206389, 211749, 219406, 220794, 205710, 207790, 229630, 221158, 238658, 226350, 235610],
+        "blocking_gc_delta_ms": 98,
+        "peak_java_kib": 92671
+      }
+    ],
+    "after": [
+      {
+        "cold_total_ms": 904,
+        "launch_to_row_us": 2651786,
+        "search_us": [773938, 44145, 57739, 76908, 53187, 119278, 47808, 100189, 105023, 78597, 82555, 91816, 87713, 68897, 63910, 52075, 97915, 90494, 80681, 95423, 73860, 67623, 62473, 72625, 80435],
+        "resume_to_row_us": 122403,
+        "frame_p95_us": 129391,
+        "frame_p99_us": 267365,
+        "frames": 487,
+        "missed_metrics": 0,
+        "pss_kib": [157816, 191601, 175274, 179814, 184158, 189053, 194083, 199276, 204712, 209356, 216203, 197791, 190932, 214172, 207620, 201960, 206052, 214925, 222031],
+        "blocking_gc_delta_ms": 0,
+        "peak_java_kib": 71587
+      },
+      {
+        "cold_total_ms": 1001,
+        "launch_to_row_us": 3269192,
+        "search_us": [129770, 68879, 51705, 95752, 78380, 60675, 121231, 31009, 132274, 49972, 85498, 82899, 92862, 75454, 92275, 78595, 43688, 58865, 100644, 76490, 85597, 85875, 78114, 89295, 78734],
+        "resume_to_row_us": 103451,
+        "frame_p95_us": 129276,
+        "frame_p99_us": 173596,
+        "frames": 491,
+        "missed_metrics": 0,
+        "pss_kib": [159932, 192483, 201179, 179898, 182722, 187174, 191598, 196462, 201834, 206938, 201126, 193754, 216042, 208534, 202450, 195534, 228538, 215978, 221958],
+        "blocking_gc_delta_ms": 0,
+        "peak_java_kib": 80787
+      },
+      {
+        "cold_total_ms": 1049,
+        "launch_to_row_us": 2741421,
+        "search_us": [123695, 113594, 113383, 111843, 90474, 69612, 57721, 115107, 110783, 117144, 66779, 58626, 120828, 63290, 93836, 76310, 62687, 43704, 115026, 42208, 109301, 78079, 90894, 74019, 34991],
+        "resume_to_row_us": 131850,
+        "frame_p95_us": 133381,
+        "frame_p99_us": 168949,
+        "frames": 474,
+        "missed_metrics": 0,
+        "pss_kib": [159983, 198066, 180990, 185546, 190877, 195429, 200397, 205557, 210629, 184285, 215833, 206377, 199157, 193809, 216457, 208413, 217397, 215085, 222313],
+        "blocking_gc_delta_ms": 0,
+        "peak_java_kib": 72243
+      }
+    ]
+  },
+  "host": {
+    "pass": 31,
+    "fail": 0,
+    "blocked": 0,
+    "total": 31
+  },
+  "lint": {
+    "Fatal": 0,
+    "Error": 0,
+    "Warning": 86,
+    "Hint": 3
+  },
+  "search": [
+    "PASS search-equivalence rows=512 queries=133",
+    "PASS search-latest-clear-albums"
+  ],
+  "extra": [
+    "PASS scale-index 32768 32769 50000 65536 65537 ICU parity",
+    "PASS queue-lookup corrections, DSD exclusion, missing, duplicate and resume"
+  ],
+  "simulated_detach": 4,
+  "worker_pass": 33,
+  "worker": [
+    "PASS cold restore unknown catalog duration",
+    "PASS LOST_AT_DRAIN",
+    "PASS LOST_ON_WRITE",
+    "PASS LOST_ON_CLOSE",
+    "PASS close error cannot become EOF",
+    "PASS same PCM WAV FLAC ALAC WV",
+    "PASS PCM 44.1-96-48-192-44.1",
+    "PASS permission denied before focus or session",
+    "PASS DSD AUTO: unverified clock cannot fall back to DoP",
+    "PASS reject changed rate before first write",
+    "PASS reject bad.flac",
+    "PASS reject bad-unknown.flac",
+    "PASS pause, stale focus grant, repeated seek",
+    "PASS seek again after paused decoder is ready",
+    "PASS driver lost during pause",
+    "PASS remove next track during prefetch",
+    "PASS manual skips 30ms",
+    "PASS manual skips 60ms",
+    "PASS manual skips 100ms",
+    "PASS manual skips 200ms",
+    "PASS NATIVE DSD64 odd DSF/DFF/DSF",
+    "PASS NATIVE DSD128 odd DSF/DFF/DSF",
+    "PASS NATIVE DSD256 odd DSF/DFF/DSF",
+    "PASS NATIVE DSD512 odd DSF/DFF/DSF",
+    "PASS accelerated Native: separate drain/reopen accounting",
+    "PASS NATIVE DSD64-128-64",
+    "PASS Native clocked DSD64-128-64",
+    "PASS DOP DSD64 odd DSF/DFF/DSF",
+    "PASS DOP DSD128 odd DSF/DFF/DSF",
+    "PASS DOP DSD256 odd DSF/DFF/DSF",
+    "PASS DOP DSD512 odd DSF/DFF/DSF",
+    "PASS DOP DSD64-128-64",
+    "PASS WV+WVC pair, offsets, missing, mismatched, truncated and corrupt blocks"
+  ],
+  "saf": [
+    "PASS single-file-grant refused before decoding",
+    "PASS before-replacement goodFrames=44100",
+    "PASS before-move goodFrames=44100",
+    "PASS grant",
+    "PASS grant-after-restart goodFrames=44100",
+    "PASS nested-uppercase goodFrames=44100",
+    "PASS replaced-correction goodFrames=0",
+    "PASS moved-correction refused before decoding",
+    "PASS correction-only-in-neighbor refused before decoding",
+    "PASS different-recording goodFrames=0",
+    "PASS damaged-first-block refused before decoding",
+    "PASS truncated-next-block goodFrames=4096",
+    "PASS damaged-next-block goodFrames=4096",
+    "PASS >4GiB base offset and unknown length refusal (descriptor only)",
+    "PASS media-store-with-tree goodFrames=44100",
+    "PASS media-store-after-release refused before decoding",
+    "PASS saf",
+    "PASS revoked-tree-after-restart",
+    "PASS released"
+  ],
+  "deep_10k": [
+    {
+      "cold_total_ms": 906,
+      "launch_to_row_us": 1970761,
+      "search_us": [601954, 65451, 77370, 81399, 72244, 116119, 75797, 46974, 153050, 80551, 51062, 54579, 111349, 77467, 103192, 90658, 47834, 79885, 63479, 98681, 48893, 102525, 90896, 103086, 87838],
+      "resume_to_row_us": 135372,
+      "frame_p95_us": 123052,
+      "frame_p99_us": 238970,
+      "frames": 464,
+      "missed_metrics": 0,
+      "pss_kib": [145392, 174302, 150452, 155024, 159368, 164311, 169075, 153167, 157427, 162071, 157458, 160882, 163694, 169657, 171767, 157947, 169099, 171817, 176621],
+      "blocking_gc_delta_ms": 0,
+      "peak_java_kib": 43698
+    },
+    {
+      "cold_total_ms": 1061,
+      "launch_to_row_us": 1728802,
+      "search_us": [111840, 72852, 107291, 106651, 94034, 86805, 119398, 108653, 104102, 95523, 71905, 104606, 107932, 77377, 103646, 53762, 66534, 106369, 93398, 78820, 45077, 124648, 100771, 90437, 101349],
+      "resume_to_row_us": 101529,
+      "frame_p95_us": 123922,
+      "frame_p99_us": 160005,
+      "frames": 461,
+      "missed_metrics": 0,
+      "pss_kib": [143439, 173726, 150048, 154064, 158231, 163071, 167659, 152299, 156555, 161027, 155872, 159232, 161464, 165016, 169424, 170524, 166068, 168786, 174422],
+      "blocking_gc_delta_ms": 0,
+      "peak_java_kib": 44622
+    },
+    {
+      "cold_total_ms": 1071,
+      "launch_to_row_us": 1731710,
+      "search_us": [127297, 109898, 72306, 102273, 39050, 83682, 52851, 111499, 94362, 111872, 110255, 111033, 45496, 78545, 62900, 94346, 48768, 113683, 66548, 94617, 98817, 110643, 97604, 80255, 75038],
+      "resume_to_row_us": 242527,
+      "frame_p95_us": 131381,
+      "frame_p99_us": 159913,
+      "frames": 445,
+      "missed_metrics": 0,
+      "pss_kib": [145081, 175396, 151582, 155822, 160245, 165273, 170029, 153677, 158093, 162205, 157158, 161122, 165590, 169454, 171610, 176794, 167462, 168714, 173698],
+      "blocking_gc_delta_ms": 0,
+      "peak_java_kib": 44658
+    }
+  ],
+  "deep_performance": "WITHIN_TARGET",
+  "stress": {
+    "stats": {
+      "source": "a4b5d15c40622bc5c05b41ac8dbb29bcdf26a408",
+      "rounds": 20,
+      "continuous_tracks": 20480,
+      "controls": 61440,
+      "losses": 40,
+      "focus_stale": 980,
+      "verified_tracks": 20868,
+      "sessions_open": 10717,
+      "sessions_closed": 10717,
+      "streams_open": 11683,
+      "streams_closed": 11683,
+      "invalid_closes": 0,
+      "bytes_written": 239551904
+    },
+    "stages_total_ms": 144405,
+    "warm": {
+      "round": 0,
+      "stage": "warm",
+      "fd": 84,
+      "fixture_fd": 0,
+      "threads": 25,
+      "java_bytes": 5297632,
+      "native_bytes": 5689120,
+      "pss_kib": 96901
+    },
+    "settled": {
+      "round": 20,
+      "stage": "settled",
+      "fd": 85,
+      "fixture_fd": 0,
+      "threads": 19,
+      "java_bytes": 4706064,
+      "native_bytes": 5758864,
+      "pss_kib": 99280
+    },
+    "max_pss_kib": 109108
+  },
+  "audio_search": {
+    "stats": {
+      "source": "a4b5d15c40622bc5c05b41ac8dbb29bcdf26a408",
+      "rounds": 1,
+      "continuous_tracks": 1024,
+      "controls": 3072,
+      "losses": 2,
+      "focus_stale": 49,
+      "verified_tracks": 1051,
+      "sessions_open": 569,
+      "sessions_closed": 569,
+      "streams_open": 607,
+      "streams_closed": 607,
+      "invalid_closes": 0,
+      "bytes_written": 12039900
+    },
+    "stages_total_ms": 22804,
+    "warm": {
+      "round": 0,
+      "stage": "warm",
+      "fd": 92,
+      "fixture_fd": 0,
+      "threads": 27,
+      "java_bytes": 14028320,
+      "native_bytes": 11391760,
+      "pss_kib": 113934
+    },
+    "settled": {
+      "round": 1,
+      "stage": "settled",
+      "fd": 91,
+      "fixture_fd": 0,
+      "threads": 22,
+      "java_bytes": 14284576,
+      "native_bytes": 11421504,
+      "pss_kib": 115786
+    },
+    "max_pss_kib": 118471,
+    "SEARCH_LOAD": {
+      "rows": 10000,
+      "queries": 1170,
+      "active": 341
+    }
+  },
+  "joint": {
+    "stats": {
+      "source": "a4b5d15c40622bc5c05b41ac8dbb29bcdf26a408",
+      "rounds": 20,
+      "continuous_tracks": 20480,
+      "controls": 61440,
+      "losses": 40,
+      "focus_stale": 980,
+      "verified_tracks": 20868,
+      "sessions_open": 10599,
+      "sessions_closed": 10599,
+      "streams_open": 11663,
+      "streams_closed": 11663,
+      "invalid_closes": 0,
+      "bytes_written": 239568288
+    },
+    "stages_total_ms": 763418,
+    "warm": {
+      "round": 0,
+      "stage": "warm",
+      "fd": 154,
+      "fixture_fd": 0,
+      "threads": 56,
+      "java_bytes": 31078656,
+      "native_bytes": 33342768,
+      "pss_kib": 166653
+    },
+    "settled": {
+      "round": 20,
+      "stage": "settled",
+      "fd": 156,
+      "fixture_fd": 0,
+      "threads": 60,
+      "java_bytes": 28651792,
+      "native_bytes": 41102368,
+      "pss_kib": 184677
+    },
+    "max_pss_kib": 205242,
+    "SEARCH_LOAD": {
+      "rows": 10000,
+      "queries": 39614,
+      "active": 10085
+    },
+    "JOINT_UI": {
+      "rows": 10000,
+      "queries": 395,
+      "active": 101,
+      "covers": 395,
+      "returns": 79,
+      "active_returns": 11
+    }
+  },
+  "audio50": {
+    "stats": {
+      "source": "a4b5d15c40622bc5c05b41ac8dbb29bcdf26a408",
+      "rounds": 5,
+      "continuous_tracks": 5120,
+      "controls": 15360,
+      "losses": 10,
+      "focus_stale": 245,
+      "verified_tracks": 5223,
+      "sessions_open": 2729,
+      "sessions_closed": 2729,
+      "streams_open": 2946,
+      "streams_closed": 2946,
+      "invalid_closes": 0,
+      "bytes_written": 59937164
+    },
+    "stages_total_ms": 48386,
+    "warm": {
+      "round": 0,
+      "stage": "warm",
+      "fd": 92,
+      "fixture_fd": 0,
+      "threads": 27,
+      "java_bytes": 41569824,
+      "native_bytes": 11881280,
+      "pss_kib": 141551
+    },
+    "settled": {
+      "round": 5,
+      "stage": "settled",
+      "fd": 91,
+      "fixture_fd": 0,
+      "threads": 22,
+      "java_bytes": 33710768,
+      "native_bytes": 12014992,
+      "pss_kib": 136487
+    },
+    "max_pss_kib": 152379,
+    "SEARCH_LOAD": {
+      "rows": 50000,
+      "queries": 2573,
+      "active": 1634
+    }
+  },
+  "intermediate": {
+    "candidate": "77a72129e0965f040242fc53841f279be4358e1e",
+    "candidate_apks": {
+      "app-debug.apk": "cfe58a5a97d33706839153645909c21dca241e409a0ecbdf40de00f63790e1d9",
+      "app-debug-androidTest.apk": "89240b7a5300fb0ce076a88495165f7c52f86d5de6f6b39bfd1540813472effe"
+    },
+    "deep_performance": "WITHIN_TARGET",
+    "10k": [
+      {
+        "launch_to_row_us": 1964657,
+        "search_us": [683139, 224019, 77191, 62686, 97875, 133746, 47328, 117672, 74669, 87551, 96351, 78677, 54390, 100730, 96738, 105668, 108057, 90797, 108508, 82864, 54980, 100114, 77992, 107957, 115879]
+      },
+      {
+        "launch_to_row_us": 1772274,
+        "search_us": [130688, 106752, 78072, 59224, 112502, 71326, 84112, 57598, 90909, 96570, 61294, 93208, 98032, 71077, 98238, 93398, 41825, 81279, 82996, 97912, 115584, 97957, 98332, 56978, 69764]
+      },
+      {
+        "launch_to_row_us": 1851259,
+        "search_us": [156975, 58005, 127670, 98337, 107624, 99240, 137120, 82497, 102080, 113161, 111883, 141140, 94827, 81479, 88649, 82918, 28693, 70058, 102050, 93136, 79556, 69541, 86364, 81433, 68407]
+      }
+    ],
+    "30k": [
+      {
+        "launch_to_row_us": 2143864,
+        "search_us": [739533, 46619, 67632, 79822, 67666, 81432, 135519, 103589, 112468, 100731, 68088, 118110, 93889, 76717, 73770, 98069, 84899, 92145, 91330, 84921, 62814, 109871, 86414, 77566, 38804]
+      },
+      {
+        "launch_to_row_us": 2469944,
+        "search_us": [135659, 80021, 105190, 44547, 70589, 84039, 44607, 118072, 102268, 136141, 98421, 105226, 80700, 54672, 98854, 75696, 60280, 62333, 50884, 56242, 83462, 119394, 114485, 76175, 46087]
+      },
+      {
+        "launch_to_row_us": 2179637,
+        "search_us": [109945, 105271, 72159, 62766, 98414, 131491, 60018, 107644, 70615, 141168, 65352, 68246, 126223, 41242, 125237, 32566, 135051, 63957, 99642, 87069, 103776, 91668, 58411, 117947, 83215]
+      }
+    ],
+    "50k": [
+      {
+        "launch_to_row_us": 2276147,
+        "search_us": [1082310, 64396, 123724, 113546, 103502, 120262, 112095, 85483, 98692, 104450, 91925, 100015, 96611, 142955, 51032, 105319, 65689, 90441, 70233, 68331, 53721, 95026, 73305, 37822, 148332]
+      },
+      {
+        "launch_to_row_us": 2742862,
+        "search_us": [809605, 75259, 73965, 94933, 93763, 51837, 115032, 42049, 143499, 99064, 52376, 87854, 89249, 78335, 72117, 74392, 95027, 70515, 43516, 105672, 85966, 106185, 85036, 78240, 89680]
+      },
+      {
+        "launch_to_row_us": 2684708,
+        "search_us": [1220123, 66515, 43589, 136212, 101837, 91567, 106376, 106071, 92303, 82107, 59647, 69528, 105731, 113604, 69167, 91706, 83826, 92225, 33792, 130933, 83874, 103334, 111512, 56396, 48059]
+      }
+    ],
+    "deep_10k": [
+      {
+        "launch_to_row_us": 1735142,
+        "search_us": [623129, 46162, 80525, 156489, 94029, 41880, 122587, 77437, 122809, 118306, 50568, 60803, 94143, 71608, 149504, 91617, 80182, 98313, 84684, 67150, 62299, 69203, 66456, 50408, 87904]
+      },
+      {
+        "launch_to_row_us": 1751023,
+        "search_us": [58133, 74563, 107544, 53743, 91471, 71249, 104591, 123993, 106041, 103085, 116695, 98511, 112391, 71375, 120833, 55322, 49971, 42613, 172977, 104904, 85555, 92661, 87494, 75310, 97238]
+      },
+      {
+        "launch_to_row_us": 1874241,
+        "search_us": [133679, 69543, 99079, 102426, 91710, 110266, 92664, 106342, 54237, 109020, 53337, 154509, 63285, 98713, 52439, 101087, 77975, 112183, 100842, 53582, 69990, 54632, 54233, 77983, 78153]
+      }
+    ],
+    "max_50k_pss_kib": 309911,
+    "joint": {
+      "stats": {
+        "source": "77a72129e0965f040242fc53841f279be4358e1e",
+        "rounds": 20,
+        "continuous_tracks": 20480,
+        "controls": 61440,
+        "losses": 40,
+        "focus_stale": 980,
+        "verified_tracks": 20868,
+        "sessions_open": 10604,
+        "sessions_closed": 10604,
+        "streams_open": 11672,
+        "streams_closed": 11672,
+        "invalid_closes": 0,
+        "bytes_written": 239551904
+      },
+      "SEARCH_LOAD": {
+        "rows": 10000,
+        "queries": 45451,
+        "active": 10442
+      },
+      "JOINT_UI": {
+        "rows": 10000,
+        "queries": 384,
+        "active": 90,
+        "covers": 384,
+        "returns": 76,
+        "active_returns": 12
+      }
+    }
+  }
+}

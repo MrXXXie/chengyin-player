@@ -402,6 +402,37 @@ class OnlineMetadataService(private val context: Context) {
     // LRCLIB (open lyrics API; requires an identifying User-Agent)
     // ---------------------------------------------------------------------------------------
 
+    internal data class LyricChoice(val title:String,val artist:String,val album:String,val ms:Long,
+        val synced:String,val plain:String,val matched:Boolean)
+
+    /** User initiated. Query just the editable fields, rank against the original local identity. */
+    internal suspend fun lyricChoices(queryTitle:String,queryArtist:String,title:String,artist:String,
+        album:String,ms:Long):List<LyricChoice> = withContext(Dispatchers.IO) {
+        val name=queryTitle.trim()
+        val who=queryArtist.trim()
+        require(name.isNotBlank() && MatchRules.safe(name) && MatchRules.safe(who))
+        val terms=if(who.isBlank()) "q=${enc(name)}" else "track_name=${enc(name)}&artist_name=${enc(who)}"
+        val response=httpGet("https://lrclib.net/api/search?$terms",
+            mapOf("User-Agent" to USER_AGENT,"Accept" to "application/json"),6500,9500,
+            deadlineNanos=System.nanoTime()+TOTAL_BUDGET_MS*1_000_000L) ?: throw java.io.IOException()
+        val rows=JSONArray(response)
+        buildList {
+            for(i in 0 until minOf(24,rows.length())) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                val r=rows.optJSONObject(i) ?: continue
+                val t=MatchRules.cleanMetadataField(r.str("trackName")) ?: continue
+                val ar=MatchRules.cleanOptionalField(r.str("artistName")) ?: continue
+                val al=MatchRules.cleanOptionalField(r.str("albumName")) ?: continue
+                val duration=(r.optDouble("duration",0.0)*1000).toLong().takeIf { it in 1..86400000L } ?: 0L
+                val result=parseLrclibRecord(r) ?: continue
+                if(result.instrumental) continue
+                add(LyricChoice(t,ar,al,duration,result.synced,result.plain,
+                    MatchRules.confident(title,artist,album,ms,t,ar,al,duration)))
+            }
+        }.sortedWith(compareByDescending<LyricChoice>{it.matched}.thenByDescending{it.synced.isNotEmpty()}
+            .thenBy{ kotlin.math.abs(it.ms-ms) })
+    }
+
     private suspend fun fetchLrclib(title: String, artist: String, album: String, durationMs: Long): LyricsResult? {
         kotlinx.coroutines.currentCoroutineContext().ensureActive()
         val durSec = if (durationMs > 0) (durationMs / 1000).toInt() else 0

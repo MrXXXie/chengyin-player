@@ -19,8 +19,8 @@ class OboeRenderersFactory(
         enableFloatOutput: Boolean,
         enableAudioTrackPlaybackParams: Boolean
     ): AudioSink {
-        return DefaultAudioSink.Builder(context)
+        return AnalysisSink(DefaultAudioSink.Builder(context)
             .setAudioOutputProvider(outputProvider)
-            .build()
+            .build())
     }
 }

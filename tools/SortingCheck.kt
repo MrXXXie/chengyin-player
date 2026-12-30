@@ -34,6 +34,18 @@ fun main() {
         }
     }
     check(ids(SortField.FILE,items=emptyList()).isEmpty())
+    val natural = NaturalText(Locale.CHINA)
+    check(natural.compare("  Ｔｒａｃｋ　０２  ", "Track 2") == 0)
+    check(natural.compare("曲目000.０９", "曲目0.10") < 0)
+    check(natural.compare("000", "0") == 0 && natural.compare("0", "A") < 0)
+    check(natural.compare("cd 99 track 1", "cd 100 track 0") < 0)
+    check(natural.compare("A" + "9".repeat(80), "A1" + "0".repeat(80)) < 0)
+    check(natural.compare("x-12-004", "x-12-4") == 0)
+    check(natural.compare("第９辑 Track 099", "第９辑 Track 100") < 0)
+    check(natural.compare("曲 ０001", "曲 ０1") == 0)
+    check(natural.compare("title9", "title1z") > 0)
+    check(natural.compare("title9", "title9z") < 0)
+    check(natural.compare("", "1") < 0)
     val mixed=List(10000) { song(it,listOf("曲目","東京","Song","夜")[it%4]+" "+it) }.shuffled()
     val ms=measureTimeMillis {
         val sorted=ids(SortField.TITLE,items=mixed)

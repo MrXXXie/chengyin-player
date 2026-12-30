@@ -210,14 +210,7 @@ class PlaybackService : MediaSessionService() {
     private fun allowsMediaItems(
         controller: MediaSession.ControllerInfo,
         items: List<MediaItem>
-    ): Boolean = isOwnUiController(controller) && items.all(::isOwnPlayableItem)
-
-    private fun isOwnPlayableItem(item: MediaItem): Boolean {
-        val uri = item.localConfiguration?.uri ?: return false
-        if (!"content".equals(uri.scheme, ignoreCase = true)) return false
-        val authority = uri.authority?.lowercase() ?: return false
-        return authority in ALLOWED_MEDIA_AUTHORITIES
-    }
+    ): Boolean = isOwnUiController(controller) && items.all { acceptsLocalItem(it) }
 
     private fun audioAttributes(): AudioAttributes = AudioAttributes.Builder()
         .setUsage(C.USAGE_MEDIA)
@@ -228,7 +221,7 @@ class PlaybackService : MediaSessionService() {
         val renderers = if (mode == OutputMode.EXCLUSIVE) {
             OboeRenderersFactory(this, OboeAudioOutputProvider(deviceId))
         } else {
-            DefaultRenderersFactory(this)
+            dev.localaudio.player.audio.MeteredRenderers(this)
         }
         val p = ExoPlayer.Builder(this, renderers)
             .setAudioAttributes(audioAttributes(), true)
@@ -394,6 +387,13 @@ class PlaybackService : MediaSessionService() {
     }
 
     companion object {
+        internal fun acceptsLocalItem(item: MediaItem): Boolean {
+            val uri = item.localConfiguration?.uri ?: return false
+            if (!"content".equals(uri.scheme, ignoreCase = true)) return false
+            val authority = uri.authority?.lowercase() ?: return false
+            return authority in ALLOWED_MEDIA_AUTHORITIES
+        }
+
         const val PREFS = "output_prefs"
         const val KEY_MODE = "mode"
         const val KEY_DEVICE_ID = "device_id"

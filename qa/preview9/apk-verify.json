@@ -1,0 +1,148 @@
+{
+  "arm64": {
+    "apk": "chengyin-1.6.0-preview.9-qa-arm64.apk",
+    "bytes": 86806792,
+    "sha256": "cd38f29392bdd70e2109c9a77642896ab0d966acb482a17df5d0368bef465e9d",
+    "libs": {
+      "lib/arm64-v8a/libandroidx.graphics.path.so": {
+        "bytes": 10096,
+        "sha256": "41e9a793c43a0f4fddb19e33f346bace464f30f888ba7b9eaf96294ea115bfb6",
+        "compress_type": 0,
+        "offset": 76255388
+      },
+      "lib/arm64-v8a/libc++_shared.so": {
+        "bytes": 1253544,
+        "sha256": "cd61762848882a16c8244c964a6f396c0caa0b440588a210ce9cc4ab0e6d9f0c",
+        "compress_type": 0,
+        "offset": 76277616
+      },
+      "lib/arm64-v8a/libcylossless.so": {
+        "bytes": 1017112,
+        "sha256": "5b974be7d45f5a9098c39b40188555001de2271b19032df896d1890efbb99442",
+        "compress_type": 0,
+        "offset": 77537448
+      },
+      "lib/arm64-v8a/libcyreadings.so": {
+        "bytes": 5456,
+        "sha256": "7dea77f74c65d23c23f45e8af10c323f63d262af0cb007afec625dcb39247e66",
+        "compress_type": 0,
+        "offset": 78562584
+      },
+      "lib/arm64-v8a/libcywv.so": {
+        "bytes": 88760,
+        "sha256": "2e15ede290fe8abd2d24256fbd06411385a63d877cdcc0eb108712b78075944a",
+        "compress_type": 0,
+        "offset": 78583120
+      },
+      "lib/arm64-v8a/libflacdirect.so": {
+        "bytes": 242832,
+        "sha256": "4f4d5a54fccc2c418bb75c24b8e4549ce4c7e726e006d3213c2aa82a666a153b",
+        "compress_type": 0,
+        "offset": 78682808
+      },
+      "lib/arm64-v8a/liboboe.so": {
+        "bytes": 344784,
+        "sha256": "1734846f571fa2b9573462894195b79ccefe27813f4587717115cea33ea8fc87",
+        "compress_type": 0,
+        "offset": 78935184
+      },
+      "lib/arm64-v8a/liboboeengine.so": {
+        "bytes": 935784,
+        "sha256": "d06f1ac405fc94e37524d0508b6749359ee437ca5386db8be04de53fecb6b3d9",
+        "compress_type": 0,
+        "offset": 79282896
+      },
+      "lib/arm64-v8a/libusbdac.so": {
+        "bytes": 5616608,
+        "sha256": "b858030a68569fa9e2910ec18e85310b3fbb91130b29da2f2671804bf8b9d7ee",
+        "compress_type": 0,
+        "offset": 80234344
+      }
+    },
+    "package": [
+      "dev.localaudio.player.qa.integration",
+      "41",
+      "1.6.0-preview.9"
+    ],
+    "native_code": "'arm64-v8a'",
+    "min_sdk": "34",
+    "target_sdk": "36",
+    "source_sha": "5efbabb55adb9c8329b8623ae32ca26f5f4df5a6",
+    "signer_sha256": "a714ef2d488b739b7e1906db28432f5d25d862f12e1c90feb2f0325a32e450f7",
+    "v2": true,
+    "zipalign_16k": true
+  },
+  "x86_64": {
+    "apk": "chengyin-1.6.0-preview.9-qa-x86_64.apk",
+    "bytes": 87541869,
+    "sha256": "84c51d84517c7a06558c814b90fea93eab14156b5e66b074fa139b9afb09b0e9",
+    "libs": {
+      "lib/x86_64/libandroidx.graphics.path.so": {
+        "bytes": 10760,
+        "sha256": "4e56c996f13670e70082658de7880c4020eabf4f25e43387f88ed78a713fc9f0",
+        "compress_type": 0,
+        "offset": 76255388
+      },
+      "lib/x86_64/libc++_shared.so": {
+        "bytes": 1229808,
+        "sha256": "2e855857f80819737d25a663109fedf816a5e996a85423166806014a06593256",
+        "compress_type": 0,
+        "offset": 76278280
+      },
+      "lib/x86_64/libcylossless.so": {
+        "bytes": 1067032,
+        "sha256": "3a0e68483f8b1000878fa984beca9c552b9258faaf1705624c59840887c48ff2",
+        "compress_type": 0,
+        "offset": 77513712
+      },
+      "lib/x86_64/libcyreadings.so": {
+        "bytes": 5576,
+        "sha256": "2bfcf63c17e465e4d751389d8eec0af5778dd0dcf4264a726a7209da7748f4cb",
+        "compress_type": 0,
+        "offset": 78596120
+      },
+      "lib/x86_64/libcywv.so": {
+        "bytes": 92432,
+        "sha256": "ebb716e021eebffc4bf7170a8171f149d90be70cc2d3e91f9d1be0fb17f4fc63",
+        "compress_type": 0,
+        "offset": 78616008
+      },
+      "lib/x86_64/libflacdirect.so": {
+        "bytes": 301680,
+        "sha256": "f4ff95dedcc37343645fcb984ea17c39979f28bde2f2a0712ba33a5520360a65",
+        "compress_type": 0,
+        "offset": 78719248
+      },
+      "lib/x86_64/liboboe.so": {
+        "bytes": 343792,
+        "sha256": "4af92689abdaa962bd58ac278a30d5efe7b47febf7e6ffa91b8d382a839fc320",
+        "compress_type": 0,
+        "offset": 79026800
+      },
+      "lib/x86_64/liboboeengine.so": {
+        "bytes": 914504,
+        "sha256": "de6e91d501a37563192d084b02a0575a323fd813916df92e9a8d8fedb9afb054",
+        "compress_type": 0,
+        "offset": 79380208
+      },
+      "lib/x86_64/libusbdac.so": {
+        "bytes": 6302560,
+        "sha256": "24146394254f3c86c953610d4465da6d5e5fc0f6ef89fb8a69db116b5786c478",
+        "compress_type": 0,
+        "offset": 80294984
+      }
+    },
+    "package": [
+      "dev.localaudio.player.qa.integration",
+      "41",
+      "1.6.0-preview.9"
+    ],
+    "native_code": "'x86_64'",
+    "min_sdk": "34",
+    "target_sdk": "36",
+    "source_sha": "5efbabb55adb9c8329b8623ae32ca26f5f4df5a6",
+    "signer_sha256": "a714ef2d488b739b7e1906db28432f5d25d862f12e1c90feb2f0325a32e450f7",
+    "v2": true,
+    "zipalign_16k": true
+  }
+}

@@ -11,8 +11,11 @@ import java.io.File
 
 /** QA-only. Synthetic files in app cache, no USB session, media scan or audio playback. */
 class OfflineTraceProbe : Instrumentation() {
+    private var options = Bundle()
+
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
+        if (arguments != null) options = arguments
         start()
     }
 
@@ -21,6 +24,52 @@ class OfflineTraceProbe : Instrumentation() {
         val result = runCatching {
             val ctx = targetContext
             check(ctx.packageName == "dev.localaudio.player.qa.integration" && BuildConfig.DEBUG)
+            options.getString("reliability")?.let { test ->
+                check(android.os.Build.HARDWARE in setOf("ranchu", "goldfish"))
+                val token = options.getString("token").orEmpty()
+                check(token.matches(Regex("cy-qa-[0-9a-f]{16}")))
+                val dir = File(ctx.cacheDir, token)
+                check(File(dir, "isolated").isFile)
+                report.appendLine("source=${BuildConfig.SOURCE_SHA} emulator only")
+                when (test) {
+                    "grant", "saf", "release", "released" -> SafProbe(this, dir, report).run(test)
+                    "seed", "library" -> LibraryBenchmark(this, report,
+                        options.getString("rows", "10000").toInt()).run(test)
+                    "search" -> LibrarySearchProbe(this, report).run()
+                    else -> error("Unknown suite")
+                }
+                report.appendLine("PASS $test")
+                return@runCatching
+            }
+            options.getString("direct")?.let { token ->
+                check(android.os.Build.HARDWARE in setOf("ranchu", "goldfish"))
+                check(token.matches(Regex("cy-direct-[0-9a-f]{16}")))
+                val dir = File(ctx.cacheDir, token)
+                val worker = DirectWorkerProbe(this, dir, report)
+                val stress = options.getString("stress")
+                val capture = options.getString("trace") == "yes"
+                check(!capture || stress == null)
+                if (capture) AudioTrace.start()
+                try {
+                    if (options.getString("searchLoad") == "yes") {
+                        check(stress != null)
+                        val rows = options.getString("rows", "10000").toInt()
+                        LibrarySearchProbe(this, report).withSearchLoad(rows) {
+                            if (options.getString("jointUi") == "yes") {
+                                JointLibraryProbe(this, rows, report).run { stopUi ->
+                                    worker.runStress(stress.toInt(), stopUi)
+                                }
+                            } else worker.runStress(stress.toInt())
+                        }
+                    } else if (stress == null) worker.run() else worker.runStress(stress.toInt())
+                } finally {
+                    if (capture) {
+                        AudioTrace.stop()
+                        AudioTrace.export(File(dir, "trace.csv").outputStream())
+                    }
+                }
+                return@runCatching
+            }
             val dir = File(ctx.cacheDir, "SIMULATED23")
             @Suppress("UNCHECKED_CAST")
             val locations = LibraryRepository::class.java.getDeclaredField("locations")
@@ -60,7 +109,10 @@ class OfflineTraceProbe : Instrumentation() {
             AudioTrace.export(File(dir,"SIMULATED-trace.csv").outputStream())
             check(failures == 0) { "failed=$failures" }
         }
-        result.exceptionOrNull()?.let { report.appendLine(it.toString()) }
+        result.exceptionOrNull()?.let { error ->
+            report.appendLine(error.toString())
+            error.stackTrace.take(5).forEach { report.appendLine("  at $it") }
+        }
         finish(if (result.isSuccess) -1 else 0, Bundle().apply { putString("stream", report.toString()) })
     }
 }

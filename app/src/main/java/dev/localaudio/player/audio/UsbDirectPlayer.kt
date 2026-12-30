@@ -24,14 +24,14 @@ import dev.localaudio.player.data.LibraryRepository
 import dev.localaudio.player.data.TrackEntity
 import dev.localaudio.player.data.looksLikeDsd
 import dev.usbdac.DacDeviceInfo
+import dev.usbdac.DacErrorCode
 import dev.usbdac.DacException
-import dev.usbdac.DacSession
+import dev.usbdac.DacStream
 import dev.usbdac.DsdDopOutput
 import dev.usbdac.PcmOutput
 import dev.usbdac.StreamEncoding
 import dev.usbdac.StreamFormat
 import dev.usbdac.StreamRequest
-import dev.usbdac.UsbDac
 import java.io.BufferedInputStream
 import java.io.Closeable
 import java.io.EOFException
@@ -80,6 +80,7 @@ object UsbDirectPlayer {
     @Volatile
     private var dacIdentity: String = ""
 
+    private var host: DirectHost = AndroidDirectHost
     private val control = DirectControl()
     private var watching = false
     private val detach = object : BroadcastReceiver() {
@@ -87,7 +88,8 @@ object UsbDirectPlayer {
             if (intent.action != UsbManager.ACTION_USB_DEVICE_DETACHED) return
             val removed = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java) ?: return
             queueGate.withLock {
-                if (!DirectControl.detached(deviceName, removed.deviceName)) return
+                if (!DirectControl.detached(deviceName, removed.deviceName, dacIdentity,
+                        "${removed.vendorId}_${removed.productId}")) return
                 AudioTrace.record(AudioTrace.Event.DETACH)
                 setDevice(context, null)
             }
@@ -155,14 +157,18 @@ object UsbDirectPlayer {
         UsbDirectStore.update { it.copy(dsdMode = mode.key) }
     }
 
-    fun setDevice(context: Context, dac: DacDeviceInfo?): Unit = queueGate.withLock {
+    fun setDevice(context: Context, dac: DacDeviceInfo?) =
+        selectDevice(context, dac, "USB DAC 已断开，请重新选择并授权后手动继续")
+
+    private fun selectDevice(context: Context, dac: DacDeviceInfo?, reason: String): Unit = queueGate.withLock {
         val app = context.applicationContext
-        val changed = deviceName != dac?.deviceName.orEmpty()
+        val identity = dac?.let { "${it.vendorId}_${it.productId}" }.orEmpty()
+        val changed = deviceName != dac?.deviceName.orEmpty() || dacIdentity != identity
         if (changed && enabled && (current != null || dac == null)) {
-            interrupt(if (dac == null) "USB DAC 已断开，请重新选择并授权后手动继续" else "输出设备已切换，请手动继续")
+            interrupt(if (dac == null) reason else "输出设备已切换，请手动继续")
         }
         deviceName = dac?.deviceName.orEmpty()
-        dacIdentity = dac?.let { "${it.vendorId}_${it.productId}" }.orEmpty()
+        dacIdentity = identity
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_DEVICE, deviceName)
@@ -284,21 +290,22 @@ object UsbDirectPlayer {
     fun mode(value: PlayMode): Unit = queueGate.withLock { playlist.value = playlist.value.changeMode(value) }
 
     /** Rehydrate UI state only. Never attach, authorize, start a worker or request audio focus. */
-    internal fun restorePaused(items: List<TrackEntity>, index: Int, position: Long,
+    internal fun restorePaused(items: List<TrackEntity>, index: Int, position: Long, savedDuration: Long,
                                past: List<Long>, future: List<Long>): Boolean = queueGate.withLock {
         if (!enabled || current != null || queue.value.items.isNotEmpty() || UsbDirectStore.snapshot().active) return@withLock false
         val track = items.getOrNull(index) ?: return@withLock false
         val lookup = items.associateBy { it.id }
         val mode = queue.value.mode
         val shuffle = mode == PlayMode.SHUFFLE
-        val at = position.coerceIn(0L, track.durationMs.coerceAtLeast(0))
+        val duration = track.durationMs.takeIf { it > 0 } ?: savedDuration.coerceAtLeast(0)
+        val at = position.takeIf { it > 0 && it < duration } ?: 0L
         playlist.value = TrackQueue(items.toList(), track, mode,
             if (shuffle) past.mapNotNull(lookup::get) else emptyList(),
             if (shuffle) future.mapNotNull(lookup::get) else emptyList())
         UsbDirectStore.update {
             UsbDirectState(enabled=true, dsdMode=UsbDirectStore.snapshot().dsdMode, active=false, paused=true, trackId=track.id,
                 title=track.title, artist=track.artist, mimeType=track.mimeType, dsd=track.looksLikeDsd(),
-                durationMs=track.durationMs, positionMs=at, retryPositionMs=at,
+                durationMs=duration, positionMs=at, retryPositionMs=at,
                 message="已恢复 USB 队列，确认设备后按播放继续")
         }
         return@withLock true
@@ -369,7 +376,9 @@ object UsbDirectPlayer {
         val track = next.selected ?: return@withLock
         control.cancel()
         val previous = UsbDirectStore.snapshot()
-        val offset = if (retry) DirectControl.resumePosition(previous.trackId, track.id, previous.retryPositionMs, track.durationMs) else 0L
+        val duration = track.durationMs.takeIf { it > 0 }
+            ?: previous.durationMs.takeIf { retry && previous.trackId == track.id } ?: 0L
+        val offset = if (retry) DirectControl.resumePosition(previous.trackId, track.id, previous.retryPositionMs, duration) else 0L
         val app = context.applicationContext
         val old = current
         current = null
@@ -377,12 +386,11 @@ object UsbDirectPlayer {
         playlist.value = next
         UsbDirectStore.update {
             UsbDirectState(enabled = true, dsdMode = it.dsdMode, trackId = track.id, title = track.title, positionMs = offset, retryPositionMs = offset,
-                artist = track.artist, mimeType = track.mimeType, durationMs = track.durationMs,
+                artist = track.artist, mimeType = track.mimeType, durationMs = duration,
                 dsd = track.looksLikeDsd())
         }
-        val dacs = UsbDacManager.listDacs(app)
-        val dac = dacs.firstOrNull { it.deviceName == deviceName && deviceName.isNotBlank() }
-        if (dac == null || dacIdentity != "${dac.vendorId}_${dac.productId}") {
+        val dac = if (deviceName.isBlank()) null else host.find(app, deviceName)
+        if (dac == null || dac.deviceName != deviceName || dac.identity != dacIdentity) {
             UsbDirectStore.update {
                 it.copy(
                     active = false, paused = false, reselect = true, message = "未检测到所选 USB DAC，请在输出页重新选择设备",
@@ -391,7 +399,7 @@ object UsbDirectPlayer {
             }
             return@withLock
         }
-        if (!runCatching { UsbDac.hasPermission(app, dac) }.getOrDefault(false)) {
+        if (!runCatching { dac.hasPermission() }.getOrDefault(false)) {
             UsbDirectStore.update {
                 it.copy(
                     active = false, paused = false,
@@ -418,7 +426,7 @@ object UsbDirectPlayer {
             )
         }
         try {
-            dev.localaudio.player.playback.DirectService.start(app)
+            host.startService(app)
         } catch (e: Exception) {
             interrupt("无法启动后台播放，请回到应用重试")
         }
@@ -508,7 +516,7 @@ object UsbDirectPlayer {
 
     private class Playback(
         private val context: Context,
-        private val dac: DacDeviceInfo,
+        private val dac: DirectDevice,
         @Volatile private var track: TrackEntity,
         private val initialMs: Long,
         private val openAfterMs: Long
@@ -528,7 +536,8 @@ object UsbDirectPlayer {
         private var worker: java.util.concurrent.Future<*>? = null
 
         @Volatile
-        private var session: DacSession? = null
+        private var session: DirectSession? = null
+        private var sessionMode: DsdOutputMode? = null
 
         @Volatile
         private var output: PcmOutput? = null
@@ -537,7 +546,7 @@ object UsbDirectPlayer {
         private var wire: StreamFormat? = null
 
         private var lastUiUpdate = 0L
-        private var driver: dev.usbdac.DacStream? = null
+        private var driver: DacStream? = null
 
         // Worker-owned. A new segment (including Seek) starts with no prior evidence.
         private var acceptedBytes = 0L
@@ -761,7 +770,7 @@ object UsbDirectPlayer {
 
         fun requestSeek(positionMs: Long) {
             if (!running) return
-            val dur = track.durationMs.coerceAtLeast(0L)
+            val dur = UsbDirectStore.snapshot().durationMs
             val clamped = if (dur > 0) positionMs.coerceIn(0L, dur) else positionMs.coerceAtLeast(0L)
             if (AudioTrace.enabled) AudioTrace.record(AudioTrace.Event.SEEK, segmentStarted, clamped)
             if (!seeks.offer(clamped)) return
@@ -769,6 +778,7 @@ object UsbDirectPlayer {
             update {
                 it.copy(
                     positionMs = clamped,
+                    seekRevision = it.seekRevision + 1,
                     pcmCrc32 = "",
                     bitPerfect = "",
                     health = null,
@@ -839,7 +849,7 @@ object UsbDirectPlayer {
                     // A dying driver may reset its counter before DETACHED. Explicit seeks and
                     // queue handoffs set their own position before this clock may publish again.
                     positionMs = if (fmt != null && out != null) {
-                        maxOf(st.positionMs, posMs).coerceAtMost(track.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE)
+                        maxOf(st.positionMs, posMs).coerceAtMost(st.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE)
                     } else st.positionMs,
                     wireInfo = wireInfo.ifBlank { st.wireInfo },
                     outputRate = fmt?.sampleRate ?: 0,
@@ -862,7 +872,7 @@ object UsbDirectPlayer {
          * (the carrier bit depth follows the DAC's advertised alternate). Returns true after
          * EOF + drain, false when interrupted by seek/stop.
          */
-        private fun playDsdSegment(requested: Long, s: DacSession, mode: DsdOutputMode): Boolean {
+        private fun playDsdSegment(requested: Long, s: DirectSession, mode: DsdOutputMode): Boolean {
             var dsd: DsdSource? = null
             var upcoming: Upcoming<DsdSource>? = null
             val t0 = android.os.SystemClock.elapsedRealtime()
@@ -873,7 +883,6 @@ object UsbDirectPlayer {
                 val src = warm?.first ?: openDsdSource(context, track)
                 dsd = src
                 stagedDsd = null
-                stagedMode = null
                 val dsdRate = src.dsdRate
                 val ch = src.channels
                 if (ch != 2 && ch != 1) {
@@ -919,7 +928,7 @@ object UsbDirectPlayer {
                 } else {
                     DsdDopOutput(stream, ch, fmt.subslotBytes, true)
                 }
-                driver = stream
+                driver = stream as? DacStream
                 output = dsdOutput
                 wire = fmt
                 dsdChain = true
@@ -1001,7 +1010,6 @@ object UsbDirectPlayer {
                                 if (!commitNext(plan, next.description, mode,
                                         next.totalByteFrames * 8000L / next.dsdRate, switching = true)) return true
                                 stagedDsd = ready
-                                stagedMode = mode
                                 adopted = true
                                 return false
                             }
@@ -1097,7 +1105,6 @@ object UsbDirectPlayer {
                     if (running && !seeks.pending) {
                         crcHex = "%08X".format(crc.value)
                         Log.i(TAG, "DSD done ($transportLabel) at t=${android.os.SystemClock.elapsedRealtime() - t0}ms drained=${dsdOutput.isDrained} bp=${dsdOutput.bitPerfect.value}" + feedback(stream))
-                        update { it.copy(message = "播放完成", isError = false) }
                         return true
                     }
                 }
@@ -1109,7 +1116,7 @@ object UsbDirectPlayer {
             }
         }
 
-        private fun negotiateDop(s: DacSession, dsdRate: Int, ch: Int): StreamFormat {
+        private fun negotiateDop(s: DirectSession, dsdRate: Int, ch: Int): StreamFormat {
             check(dsdRate % 16 == 0) { "DSD 速率 ${dsdRate}Hz 不能形成 DoP 载波" }
             val carrier = dsdRate / 16
             val caps = s.capabilities
@@ -1159,7 +1166,7 @@ object UsbDirectPlayer {
          * 32-bit slot (zero low bits), which preserves every source sample losslessly.
          * Any other mismatch is refused instead of truncating or resampling.
          */
-        private fun negotiatePcm(s: DacSession, src: PcmSource): StreamFormat {
+        private fun negotiatePcm(s: DirectSession, src: PcmSource): StreamFormat {
             val failures = ArrayList<String>()
             var rateFailure: String? = null
             for (depth in PcmWirePlan.requestDepths(src.bits)) {
@@ -1196,10 +1203,10 @@ object UsbDirectPlayer {
             )
         }
 
-        private fun chooseDsdFormat(s: DacSession, dsdRate: Int, ch: Int, mode: DsdOutputMode): StreamFormat {
+        private fun chooseDsdFormat(s: DirectSession, dsdRate: Int, ch: Int, mode: DsdOutputMode): StreamFormat {
             return when (mode) {
-                DsdOutputMode.K17_RAW -> UsbDacManager.negotiateK17(s, dsdRate, ch)
-                DsdOutputMode.SOURCE_NATIVE, DsdOutputMode.NATIVE -> UsbDacManager.negotiateNative(s, dsdRate, ch)
+                DsdOutputMode.K17_RAW -> s.nativeDsd(dsdRate, ch, k17 = true)
+                DsdOutputMode.SOURCE_NATIVE, DsdOutputMode.NATIVE -> s.nativeDsd(dsdRate, ch, k17 = false)
                 DsdOutputMode.DOP -> negotiateDop(s, dsdRate, ch)
                 DsdOutputMode.AUTO -> {
                     val caps = s.capabilities
@@ -1208,7 +1215,7 @@ object UsbDirectPlayer {
                         caps.nativeDsdBitRates.isNotEmpty() && dsdRate !in caps.nativeDsdBitRates ->
                             "Native DSD 不支持 ${dsdRate}Hz"
                         else -> try {
-                            return UsbDacManager.negotiateNative(s, dsdRate, ch)
+                            return s.nativeDsd(dsdRate, ch, k17 = false)
                         } catch (t: DacException) {
                             // Only a capability rejection allows AUTO to try another
                             // transport. Clock, disconnect and descriptor errors are fatal.
@@ -1222,8 +1229,8 @@ object UsbDirectPlayer {
             }
         }
 
-        private fun feedback(stream: dev.usbdac.DacStream): String = runCatching {
-            with(stream.stats()) {
+        private fun feedback(stream: PcmOutput): String = runCatching {
+            with((stream as? DacStream ?: return " stats=unavailable").stats()) {
                 " locked=$feedbackLocked active=$feedbackActive stale=$feedbackStale reports=$feedbackReports" +
                     " ageMs=$feedbackAgeMs rateHz=$feedbackRateHz rejected=$feedbackRejected empty=$feedbackEmpty" +
                     " timeouts=$feedbackTimeouts errors=$feedbackErrors bufferMs=$bufferMs underruns=$underruns lost=$lostFrames" +
@@ -1249,8 +1256,10 @@ object UsbDirectPlayer {
                 }
                 val played = stream.playedFrames
                 meter?.advance(played)
+                checkConnected()
                 if (stream.isDrained) {
                     if (!running || seeks.pending) return false
+                    checkConnected()
                     drainedOutput = true
                     AudioTrace.record(AudioTrace.Event.DRAIN, segmentStarted)
                     Log.i(TAG, "USB drained segment=$segmentStarted elapsedMs=${android.os.SystemClock.elapsedRealtime() - segmentStarted} played=${stream.playedFrames}")
@@ -1276,7 +1285,6 @@ object UsbDirectPlayer {
         // block. Keep source and block together until the new wire format is open.
         private var stagedPcm: Pair<PcmSource, ByteBuffer>? = null
         private var stagedDsd: Pair<DsdSource, ByteBuffer>? = null
-        private var stagedMode: DsdOutputMode? = null
         private val switching get() = stagedPcm != null || stagedDsd != null
 
         private fun discardStaged() {
@@ -1284,7 +1292,35 @@ object UsbDirectPlayer {
             runCatching { stagedDsd?.first?.close() }
             stagedPcm = null
             stagedDsd = null
-            stagedMode = null
+        }
+
+        // A LOST emission can be conflated with CLOSED before the main-thread observer runs.
+        // Check it at the actual commit points too, including the SDK's USB hand-back.
+        private var deviceLost = false
+        private var closeFailure: Throwable? = null
+
+        private fun checkConnected() {
+            if (session?.detached == true) throw DacException(DacErrorCode.DEVICE_LOST, "USB DAC 已断开")
+        }
+
+        private fun releaseSession() {
+            val old = session ?: return
+            deviceLost = deviceLost || old.detached
+            closeFailure = runCatching { old.close() }.exceptionOrNull()
+            deviceLost = deviceLost || old.detached || (closeFailure as? DacException)?.code == DacErrorCode.DEVICE_LOST
+            session = null
+            sessionMode = null
+        }
+
+        // Called under queueGate on the main thread. A stale worker cannot clear a new selection.
+        private fun disconnect() {
+            if (current !== this) return
+            if (deviceName != dac.deviceName || dacIdentity != dac.identity) {
+                interrupt("输出设备已切换，请手动继续")
+                return
+            }
+            AudioTrace.record(AudioTrace.Event.DETACH)
+            selectDevice(context, null, "USB DAC 已断开 · DEVICE_LOST，请重新选择并授权后手动继续")
         }
 
         private fun run() {
@@ -1298,6 +1334,8 @@ object UsbDirectPlayer {
                 while (running) {
                     ended = playSegment(requestedMs)
                     if (!running) break
+                    closeFailure?.let { throw it }
+                    if (deviceLost) break
                     if (switching && !seeks.pending) {
                         requestedMs = 0L
                         ended = false
@@ -1309,6 +1347,7 @@ object UsbDirectPlayer {
                 }
             } catch (t: Throwable) {
                 ended = false
+                if (t is DacException && t.code == DacErrorCode.DEVICE_LOST) deviceLost = true
                 if (!stopRequested) {
                     AudioTrace.record(AudioTrace.Event.ERROR, segmentStarted)
                     val msg = if (t is DacException) {
@@ -1322,7 +1361,7 @@ object UsbDirectPlayer {
                     } else {
                         "${t.javaClass.simpleName}: ${t.message}"
                     }
-                    update {
+                    if (!deviceLost) update {
                         it.copy(
                             active = false,
                             paused = false,
@@ -1333,26 +1372,36 @@ object UsbDirectPlayer {
                 }
             } finally {
                 discardStaged()
-                runCatching { session?.close() }
-                session = null
+                releaseSession()
+                if (deviceLost) ended = false
                 output = null
                 wire = null
                 running = false
                 if (crc.value != 0L) crcHex = "%08X".format(crc.value)
                 SpectrumStore.reset()
-                update {
+                // Let the detach handler release focus and keep the retry position under queueGate.
+                // Do not publish a transient successful EOF before it runs.
+                if (!deviceLost) update {
                     it.copy(
                         active = false,
                         paused = false, focusHeld = false, focusRequest = 0,
                         positionMs = if (ended && !stopRequested) 0L else it.positionMs,
                         retryPositionMs = if (it.isError) it.positionMs else 0,
                         pcmCrc32 = crcHex.ifBlank { it.pcmCrc32 },
-                        message = if (stopRequested && !it.isError) "已停止 UAC 播放" else it.message
+                        message = when {
+                            stopRequested && !it.isError -> "已停止 UAC 播放"
+                            ended -> "播放完成"
+                            else -> it.message
+                        }
                     )
                 }
                 main.post {
                     queueGate.withLock {
                         if (current === this@Playback) {
+                            if (deviceLost) {
+                                disconnect()
+                                return@withLock
+                            }
                             current = null
                             checkpointLocked()
                             if (ended && !stopRequested && enabled) {
@@ -1375,6 +1424,9 @@ object UsbDirectPlayer {
             if (item.id == track.id || item.looksLikeDsd() != dsd) return null
             return Upcoming(before, next)
         }
+
+        private fun PcmSource.durationMs(): Long =
+            if (frameLimit in 1..Long.MAX_VALUE / 1000 && sampleRate > 0) frameLimit * 1000 / sampleRate else 0L
 
         // Keep the capped decode queue close to its 80 ms target at high PCM rates.
         // Only integer, non-DSP streams participate in same-format handoffs.
@@ -1487,6 +1539,7 @@ object UsbDirectPlayer {
                     if (DspStore.state.value.enabled) return false
                 } else if (UsbDirectStore.snapshot().dsdMode != mode.key) return false
                 val item = plan.next.selected ?: return false
+                checkConnected()
                 AudioTrace.record(if (switching) AudioTrace.Event.SWITCH else AudioTrace.Event.GAPLESS, segmentStarted)
                 boundaryNs = System.nanoTime()
                 track = item
@@ -1547,21 +1600,22 @@ object UsbDirectPlayer {
                 longestReadNs = 0L
                 slowReads = 0L
                 // A reused Android USB device path must not inherit another DAC's RAW policy.
-                val identity = "${dac.vendorId}_${dac.productId}"
-                check(dacIdentity.isBlank() || dacIdentity == identity) { "USB 设备身份已变更，请重新选择 DAC" }
+                val identity = dac.identity
+                check(dacIdentity == identity && deviceName == dac.deviceName) { "USB 设备身份已变更，请重新选择 DAC" }
                 val mode = if (track.looksLikeDsd()) readDsdMode(context, identity) else DsdOutputMode.AUTO
-                check(stagedMode == null || stagedMode == mode) { "DSD 输出配置已变，请重新播放" }
-                val s = session ?: UsbDac.open(context, dac, UsbDacManager.config(dac, mode))
+                // A retained claim must not carry an experimental RAW policy into a different mode.
+                check(sessionMode == null || sessionMode == mode) { "DSD 输出配置已变，请重新播放" }
+                val retained = session != null
+                val s = session ?: dac.connect(mode)
                 session = s
-                Log.i(TAG, "DAC opened in ${android.os.SystemClock.elapsedRealtime() - t0}ms: ${dac.productName} requestedMs=$requested")
+                sessionMode = mode
+                checkConnected()
+                Log.i(TAG, "DAC ${if (retained) "retained" else "opened"} in ${android.os.SystemClock.elapsedRealtime() - t0}ms: ${dac.productName} requestedMs=$requested")
                 // A DAC can disappear from the driver before Android delivers USB_DETACHED.
                 deviceWatch = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
                     s.state.first { it == dev.usbdac.DacState.LOST }
                     queueGate.withLock {
-                        if (current === this@Playback && session === s && deviceName == dac.deviceName) {
-                            AudioTrace.record(AudioTrace.Event.DETACH)
-                            setDevice(context, null)
-                        }
+                        if (session === s) disconnect()
                     }
                 }
                 // Keep the existing hardware cap but never raise a lower setting on seek/reconnect.
@@ -1671,7 +1725,7 @@ object UsbDirectPlayer {
                 val stream = s.openStream(fmt)
                 AudioTrace.record(AudioTrace.Event.OPEN, segmentStarted, fmt.sampleRate.toLong())
                 Log.i(TAG, "USB stream opened segment=$segmentStarted enc=${fmt.encoding} if=${fmt.interfaceNumber}/alt=${fmt.altSetting}")
-                driver = stream
+                driver = stream as? DacStream
                 output = stream
                 wire = fmt
                 reads.reset()
@@ -1682,6 +1736,7 @@ object UsbDirectPlayer {
                     (if (dspSnapshot != null) " · DSP:${dspSnapshot.label}（非源码位精确）" else "")
                 update {
                     if (seeks.pending) it else it.copy(sourceInfo = desc,
+                        durationMs = track.durationMs.takeIf { ms -> ms > 0 } ?: src.durationMs().takeIf { ms -> ms > 0 } ?: it.durationMs,
                         decoded = DirectSourceFormat(src.sampleRate, src.channels, src.bits, src.rawIsFloat),
                         dsp = dspSnapshot != null, dspLabel = dspSnapshot?.label.orEmpty())
                 }
@@ -1743,14 +1798,14 @@ object UsbDirectPlayer {
                                 stream.drain()
                                 if (!awaitDrain(stream, 3000L, meter, totalBytesWritten / wireFrameBytes, src.sampleRate)) return false
                                 publish(force = true)
-                                if (!commitNext(plan, nextSource.description, switching = true)) return true
+                                if (!commitNext(plan, nextSource.description, duration = nextSource.durationMs(), switching = true)) return true
                                 stagedPcm = prepared
                                 adopted = true
                                 return false
                             }
                             nextQueue = pcmQueue(nextSource, rawFrames)
                             if (!nearBoundary(plan, stream, totalBytesWritten / wireFrameBytes, src.sampleRate, meter)) break
-                            if (!commitNext(plan, nextSource.description)) break
+                            if (!commitNext(plan, nextSource.description, duration = nextSource.durationMs())) break
                             releaseQueue()
                             decodedQueue = nextQueue
                             adopted = true
@@ -1879,7 +1934,6 @@ object UsbDirectPlayer {
                     if (running && !seeks.pending) {
                         crcHex = "%08X".format(crc.value)
                         Log.i(TAG, "done at t=${android.os.SystemClock.elapsedRealtime() - t0}ms drained=${stream.isDrained} bp=${stream.bitPerfect.value}" + feedback(stream))
-                        update { it.copy(message = "播放完成", isError = false) }
                         return true
                     }
                 }
@@ -1902,18 +1956,20 @@ object UsbDirectPlayer {
                     checkNotNull(previous).close()
                     SpectrumStore.reset()
                     Log.i(TAG, "USB rate transition drained; retained session, fresh negotiation required")
-                } else if (running && seeks.pending && previous != null && session != null) {
-                    // A seek discards old samples, unlike a natural boundary. Retain the device
-                    // claim and hardware volume, but never reuse the previous USB stream.
+                } else if (running && seeks.pending && session != null) {
+                    // A second seek may supersede the decoder before a stream exists (e.g. paused).
+                    // Keep the claim in both cases, but never reuse a stream or its queued samples.
                     discardStaged()
                     runCatching { source?.close() }
-                    try {
-                        previous.pause()
-                        previous.flush()
-                    } finally {
-                        previous.close()
+                    if (previous != null) {
+                        try {
+                            previous.pause()
+                            previous.flush()
+                        } finally {
+                            previous.close()
+                        }
+                        Log.i(TAG, "USB seek flushed; retained session")
                     }
-                    Log.i(TAG, "USB seek flushed; retained session")
                 } else {
                     // Failed or aborted playback must not release a live endpoint with queued
                     // stale frames. Never drain or pad a failed segment as though it reached EOF.
@@ -1923,8 +1979,7 @@ object UsbDirectPlayer {
                     }
                     discardStaged()
                     runCatching { source?.close() }
-                    runCatching { session?.close() }
-                    session = null
+                    releaseSession()
                 }
             }
         }

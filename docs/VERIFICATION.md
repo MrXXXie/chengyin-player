@@ -1,4 +1,4 @@
-> 历史记录，状态仅对应文内版本。最新验收范围见 [整合矩阵](ACCEPTANCE_155.md)。
+> 历史记录，状态仅对应文内版本。最新验收范围见 [整合矩阵](history/ACCEPTANCE_155.md)。
 
 # 验证记录与边界（v1.1.0）
 
@@ -201,6 +201,6 @@ APK SHA-256  6c50aa386b1aaa330ec6bd3338fcf41544eadb5ce837bb8b9b14f1b448348c45
   - **遗留实现**：S4 孤儿数据清理、S5 429/5xx 退避与取消后封面清理、旧 `verified_albums` 指纹键清理、F7 归一化统一、自建 `/v1/candidates` 端点接入统一白名单校验均未完成。
   - **测试工具**：独立测试目录的 `src-copy` 冻结在 v1.2.4，`sqlite_order_evidence.py` 写死旧 SQL/结论；新门禁（F3/F4/专辑分组/S1/S2/S3/F6）尚未加入 harness，需在独立测试目录更新后重跑。
   - **音频链路**：本版未改动解码/USB DAC/DoP/Seek/DSP；上一版 LINK20 硬件结果**未重跑**，仅作历史引用（见 §1–§3、§7），且仍不构成端到端 bit-perfect 证明。
-  - **签名**：v1.3.0 尚未决定 A1（v3 lineage 覆盖升级）或 A2（新密钥、旧版需卸载重装且数据丢失）；旧 debug keystore 指纹核对与 U1 实测未完成（见 [RELEASE_CHECKLIST_130.md](RELEASE_CHECKLIST_130.md) §9）。
-- **后续执行清单**：[docs/v1.3.0-TEST-PLAN.md](v1.3.0-TEST-PLAN.md) 列出构建/U5 负向测试/门禁/回归/签名升级/真机用例与命令；结果回填 [CHENGYIN_PROGRESS.md](../CHENGYIN_PROGRESS.md) 与 [RELEASE_CHECKLIST_130.md](RELEASE_CHECKLIST_130.md) 后再判定 GO/NO-GO。
-- **关联文档**：[ADR-001](adr/ADR-001-album-local-order.md) · [METADATA_MATCHING.md](METADATA_MATCHING.md) · [DESIGN-v1.3.0.md](DESIGN-v1.3.0.md) · [RELEASE_CHECKLIST_130.md](RELEASE_CHECKLIST_130.md) · [CHENGYIN_PROGRESS.md](../CHENGYIN_PROGRESS.md)
+  - **签名**：v1.3.0 尚未决定 A1（v3 lineage 覆盖升级）或 A2（新密钥、旧版需卸载重装且数据丢失）；旧 debug keystore 指纹核对与 U1 实测未完成（见 [RELEASE_CHECKLIST_130.md](history/RELEASE_CHECKLIST_130.md) §9）。
+- **后续执行清单**：[docs/history/v1.3.0-TEST-PLAN.md](history/v1.3.0-TEST-PLAN.md) 列出构建/U5 负向测试/门禁/回归/签名升级/真机用例与命令；结果回填 [CHENGYIN_PROGRESS.md](../CHENGYIN_PROGRESS.md) 与 [RELEASE_CHECKLIST_130.md](history/RELEASE_CHECKLIST_130.md) 后再判定 GO/NO-GO。
+- **关联文档**：[ADR-001](adr/ADR-001-album-local-order.md) · [METADATA_MATCHING.md](METADATA_MATCHING.md) · [DESIGN-v1.3.0.md](history/DESIGN-v1.3.0.md) · [RELEASE_CHECKLIST_130.md](history/RELEASE_CHECKLIST_130.md) · [CHENGYIN_PROGRESS.md](../CHENGYIN_PROGRESS.md)

@@ -495,7 +495,8 @@ internal fun LibraryTopBar(
     title: String,
     collapsed: Boolean,
     onBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null
 ) {
     val background by animateColorAsState(
         targetValue = if (collapsed) Surface1.copy(alpha = 0.96f) else Color.Transparent,
@@ -528,7 +529,10 @@ internal fun LibraryTopBar(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        } else if (trailing != null) {
+            androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
         }
+        trailing?.invoke()
     }
 }
 

@@ -66,6 +66,25 @@ private fun PlaybackQueueItem.toMediaItem(): MediaItem? {
         .build()
 }
 
+// UI thread, scoped to one immutable Room + correction snapshot. Only resolve
+// metadata for IDs actually requested by a saved or active system queue.
+internal class SystemQueueLookup(
+    private val library: Map<Long, TrackEntity>,
+    private val corrections: Map<Long, TrackEnrichment>,
+) {
+    private val resolved = HashMap<Long, PlaybackQueueItem>()
+
+    operator fun get(id: Long): PlaybackQueueItem? {
+        resolved[id]?.let { return it }
+        val t = library[id]?.takeUnless { it.looksLikeDsd() } ?: return null
+        val info = t.resolved(corrections[id])
+        return PlaybackQueueItem(id, LibraryRepository.trackUri(id).toString(), info.title,
+            info.artist, info.album, t.durationMs.coerceAtLeast(0L)).also { resolved[id] = it }
+    }
+
+    fun forRestore(memo: PlaybackMemo) = memo.queue.mapNotNull { get(it.id) }.associateBy { it.id }
+}
+
 /**
  * 挂在 PlayerApp 的 [rememberTransport] 之后。首次进入时如果系统播放服务队列为空且存在
  * 系统混音记忆，则把队列与进度恢复到暂停态（setMediaItems + prepare + seekTo，不调用 play）；
@@ -75,6 +94,7 @@ private fun PlaybackQueueItem.toMediaItem(): MediaItem? {
 internal fun PlaybackSessionHost(
     controller: MediaController?,
     tracks: List<TrackEntity>,
+    byId: Map<Long, TrackEntity>,
     enrichments: Map<Long, TrackEnrichment>,
     transport: Transport,
     positionMs: Long,
@@ -91,19 +111,7 @@ internal fun PlaybackSessionHost(
     }
 
     // 可播放项只包含非 DSD（DSD 只允许 USB 直连），避免恢复路径把 DSD 塞进系统混音。
-    val available = remember(tracks, enrichments) {
-        tracks.filterNot { it.looksLikeDsd() }.associate { t ->
-            val info = t.resolved(enrichments[t.id])
-            t.id to PlaybackQueueItem(
-                id = t.id,
-                uri = LibraryRepository.trackUri(t.id).toString(),
-                title = info.title,
-                artist = info.artist,
-                album = info.album,
-                durationMs = t.durationMs.coerceAtLeast(0L),
-            )
-        }
-    }
+    val available = remember(byId, enrichments) { SystemQueueLookup(byId, enrichments) }
     val latestAvailable by rememberUpdatedState(available)
     val latestHistory by rememberUpdatedState(history)
     val rows by rememberUpdatedState(transport.rows)
@@ -125,14 +133,13 @@ internal fun PlaybackSessionHost(
             val memo = withContext(Dispatchers.IO) { store.load() }
             restoreChecked = true
             if (memo?.source != PlaybackSource.USB || sourceState != PlaybackSource.USB) return@LaunchedEffect
-            val byId = tracks.associateBy { it.id }
             val availableUsb = tracks.associate { t ->
                 t.id to PlaybackQueueItem(t.id, LibraryRepository.trackUri(t.id).toString(),
                     t.title, t.artist, t.album, t.durationMs)
             }
             val plan = PlaybackRestorePlanner.plan(memo, availableUsb) ?: return@LaunchedEffect
             if (UsbDirectPlayer.restorePaused(plan.items.map { byId.getValue(it.id) }, plan.index,
-                    plan.positionMs, plan.memo.shuffleHistory, plan.memo.shuffleUpcoming)) {
+                    plan.positionMs, plan.memo.durationMs, plan.memo.shuffleHistory, plan.memo.shuffleUpcoming)) {
                 onMessage("已恢复 USB 队列 · 暂停中" +
                     if (plan.missingIds.isEmpty()) "" else " · 跳过 ${plan.missingIds.size} 首不可用曲目")
             }
@@ -144,7 +151,7 @@ internal fun PlaybackSessionHost(
         restoreChecked = true
         if (memo == null) return@LaunchedEffect
         if (memo.source != PlaybackSource.SYSTEM || sourceState == PlaybackSource.USB) return@LaunchedEffect
-        val plan = PlaybackRestorePlanner.plan(memo, latestAvailable) ?: return@LaunchedEffect
+        val plan = PlaybackRestorePlanner.plan(memo, latestAvailable.forRestore(memo)) ?: return@LaunchedEffect
         val items = plan.items.mapNotNull { it.toMediaItem() }
         if (items.isEmpty() || !c.isConnected || c.mediaItemCount != 0 || c.playWhenReady ||
             sourceState != PlaybackSource.SYSTEM) return@LaunchedEffect

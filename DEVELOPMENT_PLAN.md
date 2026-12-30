@@ -1,14 +1,22 @@
 # 澄音 CHENGYIN 长期开发计划与接手指南
 
+> **1.6.0-preview.9 / 41** · 冻结源码 `5efbabb` · [独立验收](qa/preview9/README.md) · [历史交接](docs/preview/README.md)。软件和模拟器覆盖范围内通过，真机与发布门禁未完成。
+
 **开发者和 AI 接手时先读本文件。** 这里维护下一项任务、阶段顺序和进入下一阶段的条件。每次交接更新本页顶部。具体断言在[路线图](ROADMAP.md)，完成证据在[进度台账](CHENGYIN_PROGRESS.md)，发布条件在[发布清单](docs/RELEASE_CHECKLIST.md)。
 
 ## 当前交接点
 
+开发从 `origin/main` 新建独立分支。Preview 9 的应用基线是 `5efbabb`，交接与来源见 [PR #4](https://github.com/MrXXXie/chengyin-player/pull/4) 和[分支索引](CONTRIBUTING.md)。先读 [Preview 9 验收摘要](qa/preview9/README.md)和[遗留清单](qa/preview9/TODO.md)。P8 仅有升级样本与 P9 交互回归，未认定 P8 独立验收完成。后续优先关闭 U1–U4、A05 缺口，M2 补同条件多轮数据。未经维护者批准不合并或发布。
+
+### 1.5 协作来源与历史门禁
+
 | 项目 | 接手信息 |
 |---|---|
 | 已公开版本 | [稳定版 v1.2.4](https://github.com/MrXXXie/chengyin-player/releases/tag/v1.2.4) · [独立 QA 预发布版 v1.5.0-rc.5 / 31](https://github.com/MrXXXie/chengyin-player/releases/tag/v1.5.0-rc.5) |
-| 可复现起点 | RC5 公开标签指向 `51c43a0`，对应[验收摘要](docs/RC5.md)。开发前检查最新 main、目标分支和未提交修改，不强行退回旧标签 |
-| 下一项 | **UI-F1，修复歌手详情返回偏移**。随后处理 UI-F2、UI-F3，再进入 U1–U4。尚未开始这一轮改造 |
+| 可复现起点 | RC5 公开标签指向 `51c43a0`，对应[验收摘要](docs/rc5/RC5.md)。开发前检查最新 main、目标分支和未提交修改，不强行退回旧标签 |
+| 送审候选 | [PR #3](https://github.com/MrXXXie/chengyin-player/pull/3) · `fix/rc5-audio-reliability` · 交接 `1d5c47f`，应用源码 `9ec403f`。含[导航修复](docs/rc5/RC5_NAVIGATION.md)与[音频可靠性修复](docs/rc5/RC5_AUDIO_RELIABILITY.md)，复核不切换候选 |
+| RC5 独立优化 | `perf/rc5-library-scale-soak` · 从[上轮](docs/rc5/RC5_LIBRARY_PERF.md)交接 `463dc8d` 分出，受测 `a4b5d15`。按用户要求优先 U2 / M1 / M3 / M4，音频回归为推送前置条件。[三档实测](docs/rc5/RC5_LIBRARY_SCALE.md)：万首热搜 P95 中位数 188.49 → 133.82 ms，启动至首条可见 2564.57 → 1785.57 ms，尚未稳定逐轮达标；三档压力已测，模拟音频联合通过。未发布 |
+| RC5 延续项 | 查万首个别轮次超标和首搜长尾，继续优化大库启动，用同一台真机补键盘和播放中检索。实物仍优先 **A05：10 秒样本约 8.5 秒实拔 DAC**，按[真机清单](docs/rc5/RC5_AUDIO_DEVICE.md)补换流、Native 连播与回录 |
 | 并行保留 | 1.5 正式签名、旧正式包保数据升级、实物音频验收。设备不可用时继续独立软件项 |
 | 产品顺序 | 先让用户快速找到音乐并流畅操作，再优化 Android 内存，随后扩展解码兼容性，最后整合到 2.0 |
 
@@ -29,7 +37,7 @@
 
 源码目录见 [ui](app/src/main/java/dev/localaudio/player/ui)。上述是排查入口，根因以复现为准。涉及数据丢失、误播或静默改变音频路径的问题优先于体验开发。
 
-1.5 正式发布还需完整签名升级演练、实际播放中 USB 拔插、Native 连播、外部同步回录及对应构建复核。详见 [RC5 未关闭场景](docs/RC5.md)。新功能分支与候选修复分开，不能用后续版本进度代替这些证据。
+1.5 正式发布还需完整签名升级演练、实际播放中 USB 拔插、Native 连播、外部同步回录及对应构建复核。详见 [RC5 未关闭场景](docs/rc5/RC5.md)。新功能分支与候选修复分开，不能用后续版本进度代替这些证据。
 
 ## 产品路线 · 版本为规划，不承诺日期
 
