@@ -1,8 +1,8 @@
-# 澄音开发约定
+# 澄音仓库开发指令
 
-- 先确认任务所属平台。Windows 任务默认只改 `windows/`，Android 任务只改 `android/`。跨端变更说明影响范围，保留其他开发者的改动。
-- Windows 用 .NET 10、C#、Avalonia 和 MVVM。在 `windows/` 执行 `.\dev.ps1 build`。界面放在 `Chengyin.App`，媒体控制、设备管理及音频后端放在 `Chengyin.Platform`。
-- Android 用 Kotlin 和 Jetpack Compose。构建、脚本与验收说明见 [android/README.md](android/README.md)。
-- 仅将两端确实共用的算法或规则提取到 `core/`。使用 C++ 和 CMake，平台 API、UI、JNI 和 P/Invoke 留在各端。
-- 播放队列只由一个组件推进。独占输出失败要明确提示，DoP 旁路 DSP。区分软件校验与硬件实测。
-- 修改后运行受影响模块的检查，说明通过项与未验证项。不要提交密钥、私人曲库、构建产物或设备标识。
+1. 接手开发、修复或独立验收前，必须先读根目录 [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md)，从“当前交接点”确认阶段和任务 ID。再读 [ROADMAP.md](ROADMAP.md) 对应断言和 [CHENGYIN_PROGRESS.md](CHENGYIN_PROGRESS.md) 的相关证据。
+2. 遵守[双 Agent 协作约定](CONTRIBUTING.md)，先抓取远端更新并核对认领情况。使用独立分支和 PR 交叉审查，不直接推送 main。核对最新提交、分支与工作区，保护现有修改。历史计划和旧候选不能替代当前源码。若本次用户另有优先事项，记录调整及影响。
+3. 按任务分开记录实现、构建、软件、模拟器、真机及物理证据。只勾选验收通过的断言。交接前同步计划顶部、路线图和进度台账，写明下一步。
+4. 不上传私有测试数据、密钥和原始音乐。不得静默降低音质。发布前检查 [发布清单](docs/RELEASE_CHECKLIST.md)，不得把 QA 包当成正式升级包。
+
+5. 所有 Agent 将本机环境、快照、脚本和临时构建放在项目工作区内。Windows 禁止在 D 盘根目录创建文件、目录和兼容链接。优先读工作区父级 AGENTS.md，按约定使用项目内的 _work/qa 和产出目录，不将本机私有路径提交到 Git。切勿用历史脚本中的占位符直接操作手机。

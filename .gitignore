@@ -1,6 +1,8 @@
 # Gradle / Android build outputs
 .gradle/
 build/
+app/build/
+**/build/
 local.properties
 
 # Visual Studio / .NET / Windows packaging
@@ -73,9 +75,6 @@ __pycache__/
 /outputs/
 /_work/
 /work/
-/android/outputs/
-/android/_work/
-/android/work/
 *.bundle
 *.hprof
 *.apks
@@ -84,3 +83,17 @@ __pycache__/
 *.flac
 *.dsf
 *.dff
+
+/.lossless/
+
+# Local playback fixtures and captures (keep deterministic generators in tools/)
+*.aiff
+*.aifc
+*.m4a
+*.wv
+*.wvc
+*.ape
+*.iso
+*.pcapng
+*.perfetto-trace
+/app/src/main/jniLibs/x86_64/

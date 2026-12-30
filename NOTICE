@@ -1,4 +1,5 @@
 Chengyin (澄音) — Local Hi-Fi Audio Player
+Project author: MrXXXie (https://github.com/MrXXXie)
 Copyright (C) 2026 Chengyin contributors
 
 This program is free software: you can redistribute it and/or modify
@@ -20,7 +21,7 @@ THIRD-PARTY COMPONENTS
    License: GNU General Public License, version 3 only (see LICENSE).
    Homepage / source: https://github.com/johnneerdael/usbdac
    The app links against the unmodified usbdac 0.2.6 Android library:
-     android/local-maven/dev/usbdac/usbdac/0.2.6/usbdac-0.2.6.aar
+     local-maven/dev/usbdac/usbdac/0.2.6/usbdac-0.2.6.aar
      SHA-256: 2bbce2fd2053e10df6a673b798245039d3b5f4285d6eaa58a99a50fe860b8fd5
    Corresponding source (upstream tag v0.2.6, commit f80af2701ef7bf253eddd18a77142ff9aad7d90c):
      third_party/usbdac-0.2.6-source.tar.gz
@@ -31,7 +32,7 @@ THIRD-PARTY COMPONENTS
 
 2. dr_flac (dr_libs v0.13.5) — Public Domain (Unlicense) OR MIT-0 (dual-licensed)
    Copyright: David Reid (mackron) — https://github.com/mackron/dr_libs
-   File: android/app/src/main/cpp/dr_flac.h (unmodified, contains its own license notice)
+   File: app/src/main/cpp/dr_flac.h (unmodified, contains its own license notice)
    Chengyin uses it under MIT-0:
      MIT No Attribution
      Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -51,7 +52,7 @@ THIRD-PARTY COMPONENTS
 3. Oboe 1.11.2 — Apache License 2.0
    Copyright: The Android Open Source Project / Google LLC
    https://github.com/google/oboe
-   Files: android/app/src/main/cpp/oboe/include/** (headers), prebuilt liboboe.so
+   Files: app/src/main/cpp/oboe/include/** (headers), prebuilt liboboe.so
    (from com.google.oboe:oboe:1.11.2 AAR)
    License text: licenses/Apache-2.0.txt
 
@@ -67,7 +68,7 @@ THIRD-PARTY COMPONENTS
    Copyright LLVM Project / The Android Open Source Project.
 
 7. Gradle Wrapper — Apache License 2.0
-   Copyright Gradle, Inc.  android/gradle/wrapper/gradle-wrapper.jar (unmodified).
+   Copyright Gradle, Inc.  gradle/wrapper/gradle-wrapper.jar (unmodified).
 
 8. Android platform APIs — Android SDK
    Copyright The Android Open Source Project.
@@ -76,7 +77,7 @@ THIRD-PARTY COMPONENTS
    Source: https://github.com/jaakkopasanen/AutoEq
    Copyright (c) 2018-2022 Jaakko Pasanen
    License text: licenses/AutoEq-LICENSE.txt
-   File: android/app/src/main/assets/headphones.json
+   File: app/src/main/assets/headphones.json
    Contains 736 parametric-EQ presets computed by AutoEq from oratory1990
    headphone measurements (measurement data belongs to its respective authors).
    Fetched 2026-12-25 from results/oratory1990/{over-ear,in-ear,earbud}
@@ -95,10 +96,7 @@ uploaded. Downloaded covers and lyrics are cached in the app's private storage
 (filesDir/covers, filesDir/enrichments.json) and never modify audio files.
 
   - iTunes Search API (itunes.apple.com) — Apple; artwork subject to Apple terms.
-  - NetEase Cloud Music public web endpoints (music.163.com) — unofficial,
-    unauthenticated endpoints; may change or rate-limit; used for CJK coverage.
-  - LRCLIB (lrclib.net) — open lyrics library; requests identify the app via
-    User-Agent "Chengyin/1.1.0 (Android; dev.localaudio.player)".
+  - LRCLIB (lrclib.net) — optional lyrics lookup.
 
 No telemetry, analytics, advertising or user accounts are built in.
 
@@ -126,3 +124,9 @@ Additional references reviewed in v1.1.0 (no code, assets or data copied):
     target data is fetched from FiiO's cloud APIs. No FiiO frontend assets or
     cloud data are included. The headphone library instead comes from AutoEq
     (MIT, see item 9 above).
+
+Native codec source components (see docs/CODECS.md for build options and archive paths)
+- FFmpeg 9.1, FFmpeg contributors, LGPL-2.1-or-later for the intended limited build.
+  See licenses/ffmpeg-9.1-COPYING.LGPLv2.1.txt and the upstream source notices.
+- WavPack 5.9.0, Copyright (c) 1998 - 2025 David Bryant, BSD-3-Clause.
+  See licenses/wavpack-5.9.0-COPYING.txt for full conditions and disclaimer.

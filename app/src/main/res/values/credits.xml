@@ -1,0 +1,5 @@
+<resources>
+    <string name="project_author" translatable="false">MrXXXie</string>
+    <string name="author_credit">作者：%1$s</string>
+    <string name="project_github_url" translatable="false">https://github.com/MrXXXie/chengyin-player</string>
+</resources>

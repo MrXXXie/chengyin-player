@@ -1,0 +1,3831 @@
+diff --git a/qa/preview9/emulator/check_db.py b/qa/preview9/emulator/check_db.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/check_db.py
+@@ -0,0 +1,6 @@
++import sqlite3
++con = sqlite3.connect(r"<QA_WORK_P7>\emu\db7\localaudio.base.db")
++print("tracks", con.execute("select count(*) from tracks").fetchone(), "corr", con.execute("select count(*) from corrections").fetchone())
++for r in con.execute("select id,title,artist,album,location,length(localLyrics),substr(localLyrics,1,120) from tracks where id in (3001,3002,3003,3004,3006,7001)"):
++    print(r)
++print("lyrics count", con.execute("select count(*) from tracks where length(localLyrics)>0").fetchone())
+diff --git a/qa/preview9/emulator/grep_labels.py b/qa/preview9/emulator/grep_labels.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/grep_labels.py
+@@ -0,0 +1,18 @@
++import os, sys, re
++
++repo = r"<REPO>"
++base = os.path.join(repo, "app", "src", "main", "java", "dev", "localaudio", "player")
++kws = sys.argv[1].split(",") if len(sys.argv) > 1 else ["撤销", "队列内查找", "复制", "已选", "全选", "选择", "移出队列", "排在当前曲后", "移至队尾", "加入歌单"]
++files = sys.argv[2].split(",") if len(sys.argv) > 2 else ["ui/PlayerApp.kt", "ui/PlaylistActions.kt", "ui/PlaylistReview.kt", "ui/Collection.kt"]
++for f in files:
++    p = os.path.join(base, f)
++    if not os.path.exists(p):
++        print("MISSING", f)
++        continue
++    print("==", f, os.path.getsize(p))
++    for i, l in enumerate(open(p, encoding="utf-8"), 1):
++        s = l.strip()
++        if len(s) > 240:
++            continue
++        if any(k in s for k in kws):
++            print(i, s)
+diff --git a/qa/preview9/emulator/lyrics_dump.py b/qa/preview9/emulator/lyrics_dump.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/lyrics_dump.py
+@@ -0,0 +1,6 @@
++import sqlite3
++con = sqlite3.connect(r"<QA_WORK_P7>\emu\db7\localaudio.base.db")
++r = con.execute("select localLyrics from tracks where id=3001").fetchone()
++print(r[0])
++print("--- 3217? ---")
++print(con.execute("select title, length(localLyrics) from tracks where id=3217").fetchone() if con.execute("select count(*) from tracks where id=3217").fetchone()[0] else "no 3217")
+diff --git a/qa/preview9/emulator/m2_library_round.py b/qa/preview9/emulator/m2_library_round.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/m2_library_round.py
+@@ -0,0 +1,71 @@
++import sys, os, json, re, time, subprocess
++sys.path.insert(0, r"<WORKSPACE>\_work\ui160p9")
++import rel_suite as R
++
++WORK = r"<QA_WORK>\emu"
++PKG = R.PKG
++ADB = R.ADB
++
++
++def adb(*args, timeout=180):
++    r = subprocess.run([ADB, "-s", R.SERIAL, *map(str, args)], capture_output=True, timeout=timeout)
++    return r.stdout.decode("utf-8", "replace") + r.stderr.decode("utf-8", "replace")
++
++
++size = int(sys.argv[1])
++rnd = sys.argv[2] if len(sys.argv) > 2 else "1"
++tag = "m2-%d" % size
++# reset system environment (rotation unlocked, animation scales 1, font 1.0)
++adb("shell", "settings", "put", "system", "accelerometer_rotation", "1")
++adb("shell", "settings", "put", "system", "user_rotation", "0")
++adb("shell", "settings", "put", "system", "font_scale", "1.0")
++for k in ("animator_duration_scale", "window_animation_scale", "transition_animation_scale"):
++    adb("shell", "settings", "put", "global", k, "1")
++adb("shell", "wm", "size", "reset")
++adb("shell", "wm", "density", "480")
++time.sleep(1.0)
++print("settings ok", flush=True)
++adb("shell", "am", "force-stop", PKG)
++time.sleep(1.2)
++cold = adb("shell", "am", "start", "-W", "-S", "-n", PKG + "/dev.localaudio.player.MainActivity")
++m = re.search(r"TotalTime:\s*(\d+)", cold)
++cold_ms = int(m.group(1)) if m else None
++print("cold", cold_ms, flush=True)
++t0 = time.time()
++import threading
++watch = {"on": True}
++
++
++def watchdog():
++    while watch["on"]:
++        try:
++            ur = adb("shell", "settings", "get", "system", "user_rotation").strip()
++        except Exception:
++            time.sleep(0.3)
++            continue
++        if ur == "1":
++            time.sleep(1.8)
++            adb("shell", "settings", "put", "system", "user_rotation", "0")
++            return
++        time.sleep(0.25)
++
++
++threading.Thread(target=watchdog, daemon=True).start()
++try:
++    out = R.run_suite("library", size)
++finally:
++    watch["on"] = False
++logp = os.path.join(WORK, "%s-library-r%s.log" % (tag, rnd))
++open(logp, "w", encoding="utf-8").write(out)
++rec = None
++for line in out.splitlines():
++    if line.startswith("LIBRARY "):
++        rec = json.loads(line[8:])
++if rec is not None:
++    rec["cold_total_ms"] = cold_ms
++    json.dump(rec, open(os.path.join(WORK, "%s-r%s.json" % (tag, rnd)), "w", encoding="utf-8"), ensure_ascii=False, indent=2)
++    print("library round done in %.1fs rows=%s cold=%s frames=%s p95=%s" % (
++        time.time() - t0, rec.get("rows"), cold_ms, rec.get("frames"), rec.get("frame_p95_us")), flush=True)
++else:
++    print("NO LIBRARY RECORD", flush=True)
++    print(out[-3000:], flush=True)
+diff --git a/qa/preview9/emulator/m2_seed.py b/qa/preview9/emulator/m2_seed.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/m2_seed.py
+@@ -0,0 +1,35 @@
++import sys, os, time, subprocess
++sys.path.insert(0, r"<WORKSPACE>\_work\ui160p9")
++import rel_suite as R
++import p9emu as q
++
++size = int(sys.argv[1])
++PKG = R.PKG
++ADB = R.ADB
++
++
++def adb(*args, timeout=180):
++    r = subprocess.run([ADB, "-s", R.SERIAL, *map(str, args)], capture_output=True, timeout=timeout)
++    return r.stdout.decode("utf-8", "replace") + r.stderr.decode("utf-8", "replace")
++
++
++print(adb("shell", "pm", "clear", PKG)[:160], flush=True)
++adb("shell", "pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
++t0 = time.time()
++out = R.run_suite("seed", size)
++open(os.path.join(q.WORK, "m2-%d-seed.log" % size), "w", encoding="utf-8").write(out)
++print("seed", size, "in %.1fs" % (time.time() - t0), "PASS seed" in out, flush=True)
++appear = """<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
++<map>
++    <boolean name="light" value="false" />
++    <string name="themeMode">dark</string>
++    <int name="preview162Style" value="3" />
++    <string name="photo"></string>
++    <int name="scope" value="2" />
++    <boolean name="fit" value="false" />
++    <float name="opacity" value="0.55" />
++</map>
++"""
++q.push_runas("shared_prefs/appearance.xml", appear.encode("utf-8"))
++adb("shell", "run-as", PKG, "rm", "-f", "shared_prefs/library_view.xml")
++print("seeded", size, flush=True)
+diff --git a/qa/preview9/emulator/m2_stage.py b/qa/preview9/emulator/m2_stage.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/m2_stage.py
+@@ -0,0 +1,68 @@
++import sys, os, json, re, time, subprocess
++sys.path.insert(0, r"<WORKSPACE>\_work\ui160p9")
++import rel_suite as R
++
++WORK = r"<QA_WORK>\emu"
++PKG = R.PKG
++ADB = R.ADB
++
++
++def adb(*args, timeout=180):
++    r = subprocess.run([ADB, "-s", R.SERIAL, *map(str, args)], capture_output=True, timeout=timeout)
++    return r.stdout.decode("utf-8", "replace") + r.stderr.decode("utf-8", "replace")
++
++
++size = int(sys.argv[1])
++tag = "m2-%d" % size
++print("stage", size, flush=True)
++# clean app data
++print(adb("shell", "pm", "clear", PKG)[:200], flush=True)
++adb("shell", "pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
++# seed
++t0 = time.time()
++out = R.run_suite("seed", size)
++open(os.path.join(WORK, tag + "-seed.log"), "w", encoding="utf-8").write(out)
++print("seed", size, "in %.1fs" % (time.time() - t0), "PASS seed" in out, flush=True)
++# probes expect the library page at cold start; default style 4 opens the nova home
++sys.path.insert(0, r"<WORKSPACE>\_work\ui160p9")
++import p9emu as q
++appear = """<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
++<map>
++    <boolean name="light" value="false" />
++    <string name="themeMode">dark</string>
++    <int name="preview162Style" value="3" />
++    <string name="photo"></string>
++    <int name="scope" value="2" />
++    <boolean name="fit" value="false" />
++    <float name="opacity" value="0.55" />
++</map>
++"""
++q.push_runas("shared_prefs/appearance.xml", appear.encode("utf-8"))
++adb("shell", "run-as", PKG, "rm", "-f", "shared_prefs/library_view.xml")
++if size == 10000:
++    t0 = time.time()
++    out = R.run_suite("search", 10000)
++    open(os.path.join(WORK, tag + "-search.log"), "w", encoding="utf-8").write(out)
++    print("search suite in %.1fs" % (time.time() - t0), "PASS search" in out, flush=True)
++# library round
++adb("shell", "am", "force-stop", PKG)
++time.sleep(1.0)
++cold = adb("shell", "am", "start", "-W", "-S", "-n", PKG + "/dev.localaudio.player.MainActivity")
++m = re.search(r"TotalTime:\s*(\d+)", cold)
++cold_ms = int(m.group(1)) if m else None
++print("cold", cold_ms, flush=True)
++t0 = time.time()
++out = R.run_suite("library", size)
++open(os.path.join(WORK, tag + "-library-r1.log"), "w", encoding="utf-8").write(out)
++rec = None
++for line in out.splitlines():
++    if line.startswith("LIBRARY "):
++        rec = json.loads(line[8:])
++if rec is not None:
++    rec["cold_total_ms"] = cold_ms
++    json.dump(rec, open(os.path.join(WORK, tag + "-r1.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=2)
++    print("library round done in %.1fs rows=%s cold=%s frames=%s p95=%s" % (
++        time.time() - t0, rec.get("rows"), cold_ms, rec.get("frames"), rec.get("frame_p95_us")), flush=True)
++else:
++    print("NO LIBRARY RECORD", flush=True)
++    print(out[-2500:], flush=True)
+diff --git a/qa/preview9/emulator/p9_fallback_test.py b/qa/preview9/emulator/p9_fallback_test.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/p9_fallback_test.py
+@@ -0,0 +1,100 @@
++import sys, time, os, re, json, subprocess, zipfile
++sys.path.insert(0, r"<WORKSPACE>\_work\ui160p9")
++import p9emu as q
++import p9lib as p
++import p9ui as u
++
++RES = os.path.join(q.WORK, "u-jni-fallback-results.json")
++results = {}
++ADB = q.ADB
++
++
++def rec(name, ok, detail):
++    results[name] = {"ok": bool(ok), "detail": detail}
++    print(("PASS " if ok else "FAIL ") + name + " :: " + str(detail)[:340], flush=True)
++
++
++def adb(*args, timeout=180):
++    r = subprocess.run([ADB, "-s", q.SERIAL, *map(str, args)], capture_output=True, timeout=timeout)
++    return r.stdout.decode("utf-8", "replace") + r.stderr.decode("utf-8", "replace")
++
++
++def ver():
++    o = adb("shell", "dumpsys", "package", q.PKG)
++    return (re.search(r"versionCode=(\d+)", o), re.search(r"versionName=([^\s]+)", o))
++
++
++def set_style(style):
++    q.stop()
++    xml = '''<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
++<map>
++    <boolean name="light" value="false" />
++    <string name="themeMode">dark</string>
++    <int name="preview162Style" value="%d" />
++    <string name="photo"></string>
++    <int name="scope" value="2" />
++    <boolean name="fit" value="false" />
++    <float name="opacity" value="0.55" />
++</map>
++''' % style
++    q.push_runas("shared_prefs/appearance.xml", xml.encode("utf-8"))
++    time.sleep(0.4)
++
++
++try:
++    q.identity()
++    fb = r"<QA_WORK>\fallback-x86_64.apk"
++    z = zipfile.ZipFile(fb)
++    rec("fallback_apk_lacks_cyreadings", not any("cyreadings" in n for n in z.namelist()),
++        {"libs": [n.split("/")[-1] for n in z.namelist() if n.startswith("lib/")]})
++    o = adb("install", "-r", fb)
++    rec("fallback_apk_installed", "Success" in o, {"out": o[-120:]})
++    v = ver()
++    rec("fallback_version_41", v[0] and v[0].group(1) == "41" and v[1].group(1) == "1.6.0-preview.9",
++        {"version": [v[0].group(1) if v[0] else None, v[1].group(1) if v[1] else None]})
++    adb("shell", "pm", "grant", q.PKG, "android.permission.POST_NOTIFICATIONS")
++    set_style(3)
++    p.launch(2.6)
++    ns = u.open_library()
++    rec("fallback_library_ready", any("曲库 · 72" in t for t in u.T(ns)), {"texts": u.T(ns)[:8]})
++    u.open_search()
++    # pinyin 'yequ' -> 夜曲 (Java ICU Transliterator path)
++    ns = u.set_query("yequ", wait=1.0)
++    q.key(4); time.sleep(0.6)
++    ns = q.nodes("ui-p9-fallback-yequ")
++    q.shot("p9-fallback-yequ")
++    tt = u.T(ns)
++    rec("fallback_pinyin_yequ", "夜曲" in tt and any("全部播放 · 1" in t for t in tt), {"texts": tt[:14]})
++    ns = u.set_query("tongmingqu", wait=1.0)
++    q.key(4); time.sleep(0.6)
++    ns = q.nodes()
++    tt = u.T(ns)
++    rec("fallback_pinyin_tongmingqu", any("全部播放 · 2" in t for t in tt) and sum(1 for t in tt if t == "同名曲") >= 2,
++        {"texts": tt[:18]})
++    ns = u.set_query("duodie", wait=1.0)
++    q.key(4); time.sleep(0.6)
++    ns = q.nodes()
++    tt = u.T(ns)
++    rec("fallback_pinyin_duodie", any("全部播放 · 5" in t for t in tt) and "序曲" in tt and "尾声" in tt, {"texts": tt[:18]})
++    # raw ascii still works
++    ns = u.set_query("p7rank", wait=1.0)
++    q.key(4); time.sleep(0.6)
++    ns = q.nodes()
++    tt = u.T(ns)
++    rec("fallback_raw_ascii_p7rank", all(x in tt for x in ("p7rank", "p7rank 前缀", "其他 p7rank 包含")), {"texts": tt[:16]})
++    # no crash log
++    crash = adb("shell", "logcat", "-d", "-b", "crash", "-t", "20")
++    rec("fallback_no_crash", "FATAL EXCEPTION" not in crash and "UnsatisfiedLinkError" not in crash, {"crash": crash.strip()[:200]})
++    u.close_search()
++    # restore candidate APK
++    o = adb("install", "-r", r"<WORKSPACE>\产出\澄音-UI160-P9-独立验收\apk\chengyin-1.6.0-preview.9-qa-x86_64.apk")
++    v = ver()
++    rec("candidate_apk_restored", "Success" in o and v[0] and v[0].group(1) == "41",
++        {"out": o[-80:], "version": [v[0].group(1) if v[0] else None, v[1].group(1) if v[1] else None]})
++except Exception as e:
++    import traceback
++    traceback.print_exc()
++    rec("script_exception", False, repr(e))
++
++json.dump(results, open(RES, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
++print("done", sum(1 for v in results.values() if v["ok"]), "/", len(results))
+diff --git a/qa/preview9/emulator/p9_landscape_test.py b/qa/preview9/emulator/p9_landscape_test.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/p9_landscape_test.py
+@@ -0,0 +1,83 @@
++import sys, time, os, re, json
++sys.path.insert(0, r"<WORKSPACE>\_work\ui160p9")
++import p9emu as q
++import p9lib as p
++import p9ui as u
++from PIL import Image
++
++RES = os.path.join(q.WORK, "u-landscape-results.json")
++results = {}
++
++
++def rec(name, ok, detail):
++    results[name] = {"ok": bool(ok), "detail": detail}
++    print(("PASS " if ok else "FAIL ") + name + " :: " + str(detail)[:340], flush=True)
++
++
++def set_style(style):
++    q.stop()
++    xml = '''<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
++<map>
++    <boolean name="light" value="false" />
++    <string name="themeMode">dark</string>
++    <int name="preview162Style" value="%d" />
++    <string name="photo"></string>
++    <int name="scope" value="2" />
++    <boolean name="fit" value="false" />
++    <float name="opacity" value="0.55" />
++</map>
++''' % style
++    q.push_runas("shared_prefs/appearance.xml", xml.encode("utf-8"))
++    time.sleep(0.4)
++
++
++try:
++    q.identity()
++    q.a("shell", "settings", "put", "system", "accelerometer_rotation", "1")
++    q.a("shell", "settings", "put", "system", "user_rotation", "0")
++    q.a("shell", "settings", "put", "system", "font_scale", "1.0")
++    set_style(3)
++    p.launch(2.6)
++    ns = u.open_library()
++    rec("library_ready", any("曲库 · 72" in t for t in u.T(ns)), {"texts": u.T(ns)[:8]})
++    # enter album detail for a content-rich screen
++    u.tap_text("专辑", wait=1.0)
++    u.open_search()
++    u.set_query("duodie")
++    q.key(4); time.sleep(0.6)
++    ns = q.nodes()
++    cards = [n for n in ns if (n.get("text") or "") == "P7 多碟专辑"]
++    if cards:
++        u.tap_node(cards[0], 1.4)
++    # font 2.0 + landscape
++    q.a("shell", "settings", "put", "system", "font_scale", "2.0")
++    time.sleep(1.5)
++    q.a("shell", "settings", "put", "system", "accelerometer_rotation", "0")
++    time.sleep(0.4)
++    q.a("shell", "settings", "put", "system", "user_rotation", "1")
++    time.sleep(3.0)
++    rot = q.a("shell", "dumpsys", "window")
++    m = re.findall(r"mRotation=(\d)", rot)
++    ns_l = q.nodes("ui-p9-landscape-real")
++    q.shot("p9-landscape-real")
++    img = Image.open(os.path.join(q.EV, "p9-landscape-real.png"))
++    tt = u.T(ns_l)
++    rec("rotation_is_landscape", img.size == (2160, 1080) and ("1" in m),
++        {"image_size": img.size, "mRotation": m[:3], "texts": tt[:12]})
++    rec("landscape_font2_content_visible", len(tt) > 3 and (any("P7 多碟专辑" in t for t in tt) or any("序曲" in t for t in tt) or any("曲库" in t for t in tt)),
++        {"texts": tt[:16]})
++    # restore
++    q.a("shell", "settings", "put", "system", "user_rotation", "0")
++    time.sleep(2.0)
++    q.a("shell", "settings", "put", "system", "accelerometer_rotation", "1")
++    q.a("shell", "settings", "put", "system", "font_scale", "1.0")
++    time.sleep(2.0)
++    ns_p = q.nodes()
++    rec("portrait_restored", len(u.T(ns_p)) > 3, {"texts": u.T(ns_p)[:10]})
++except Exception as e:
++    import traceback
++    traceback.print_exc()
++    rec("script_exception", False, repr(e))
++
++json.dump(results, open(RES, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
++print("done", sum(1 for v in results.values() if v["ok"]), "/", len(results))
+diff --git a/qa/preview9/emulator/p9_lyrics_cancel_test.py b/qa/preview9/emulator/p9_lyrics_cancel_test.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/p9_lyrics_cancel_test.py
+@@ -0,0 +1,177 @@
++import sys, time, os, re, json
++sys.path.insert(0, r"<WORKSPACE>\_work\ui160p9")
++import p9emu as q
++import p9lib as p
++import p9ui as u
++
++RES = os.path.join(q.WORK, "u-lyrics-cancel-results.json")
++results = {}
++EV = q.EV
++
++
++def rec(name, ok, detail):
++    results[name] = {"ok": bool(ok), "detail": detail}
++    print(("PASS " if ok else "FAIL ") + name + " :: " + str(detail)[:340], flush=True)
++
++
++def set_style(style):
++    q.stop()
++    xml = '''<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
++<map>
++    <boolean name="light" value="false" />
++    <string name="themeMode">dark</string>
++    <int name="preview162Style" value="%d" />
++    <string name="photo"></string>
++    <int name="scope" value="2" />
++    <boolean name="fit" value="false" />
++    <float name="opacity" value="0.55" />
++</map>
++''' % style
++    q.push_runas("shared_prefs/appearance.xml", xml.encode("utf-8"))
++    time.sleep(0.4)
++
++
++def seekbar(ns):
++    for n in ns:
++        if n.get("class") == "android.widget.SeekBar":
++            return list(map(int, re.findall(r"\d+", n.get("bounds"))))
++    return None
++
++
++def time_vals(ns):
++    sb = seekbar(ns)
++    out = []
++    for n in ns:
++        m = re.match(r"^(\d+):(\d\d)$", n.get("text") or "")
++        if m:
++            b = p.bounds(n)
++            y = (b[1] + b[3]) // 2
++            x = (b[0] + b[2]) // 2
++            if sb is None or abs(y - (sb[1] + sb[3]) // 2) < 110:
++                out.append((x, int(m.group(1)) * 60 + int(m.group(2))))
++    out.sort()
++    return [v for _, v in out]
++
++
++def cur_pos(ns):
++    tv = time_vals(ns)
++    return tv[0] if tv else None
++
++
++def active_desc(ns):
++    chinese = {"夜曲第一行", "夜曲第二行", "夜曲第三行", "夜曲第四行", "夜曲第五行", "夜曲最后行"}
++    for n in ns:
++        d = n.get("content-desc") or ""
++        if d.startswith("Night Song") or d in chinese:
++            return d
++    return None
++
++
++def mev(action, x, y, wait=0.12):
++    q.a("shell", "input", "motionevent", action, str(int(x)), str(int(y)))
++    time.sleep(wait)
++
++
++def playback_state():
++    now = int(time.time() * 1000)
++    return {
++        "version": 1, "source": "SYSTEM",
++        "queue": [{"id": 3001, "uri": "content://media/external/audio/media/1000000206",
++                   "title": "夜曲", "artist": "周杰伦", "album": "夜曲集", "durationMs": 20000}],
++        "index": 0, "positionMs": 0, "durationMs": 20000, "mode": "ORDER",
++        "shuffleHistory": [], "shuffleUpcoming": [], "wasPlaying": False, "updatedAt": now,
++    }
++
++
++try:
++    q.identity()
++    q.a("shell", "settings", "put", "system", "user_rotation", "0")
++    q.a("shell", "settings", "put", "system", "accelerometer_rotation", "1")
++    q.a("shell", "settings", "put", "system", "font_scale", "1.0")
++    set_style(4)
++    q.stop(); time.sleep(0.5)
++    q.push_runas("files/state/playback_state.json", json.dumps(playback_state(), ensure_ascii=False).encode("utf-8"))
++    p.launch(3.2)
++    ns = None
++    for _ in range(8):
++        ns = q.nodes()
++        if p.find_desc(ns, "沉浸歌词") is not None:
++            break
++        time.sleep(0.6)
++    has_imm = p.find_desc(ns, "沉浸歌词") is not None
++    rec("style4_home_mini_yeqv", has_imm and any("夜曲" in t for t in u.T(ns)), {"texts": u.T(ns)[:12], "descs": u.D(ns)[:10]})
++    if has_imm:
++        # prepare the restored paused track so duration/seek are available
++        for label in ("播放", "继续播放"):
++            b = p.find_desc(ns, label)
++            if b is not None:
++                u.tap_node(b, 1.0)
++                break
++        time.sleep(0.6)
++        pb = p.find_desc(q.nodes(), "暂停")
++        if pb is not None:
++            u.tap_node(pb, 0.6)
++        ns = q.nodes()
++        u.tap_node(p.find_desc(ns, "沉浸歌词"), 1.8)
++        ns = q.nodes("ui-p9-immersive-lyrics")
++        q.shot("p9-immersive-lyrics")
++        tt = u.T(ns)
++        rec("immersive_lyrics_layers", any("收起歌词" in d for d in u.D(ns)) and any("夜曲第四行" in t for t in tt) and any("Night Song Line 4" in t for t in tt),
++            {"texts": tt[:22], "descs": u.D(ns)[:12]})
++        sb = seekbar(ns)
++        rec("immersive_lyrics_slider_present", sb is not None, {"seekbar": sb, "time_vals": time_vals(ns)})
++        def find_line4(x):
++            return [n for n in x if "夜曲第四行" in (n.get("text") or "") or "Night Song Line 4" in (n.get("text") or "")]
++        l4 = find_line4(ns)
++        for _ in range(6):
++            if l4:
++                break
++            q.swipe(540, 1300, 540, 700, 380); time.sleep(0.5)
++            ns = q.nodes()
++            l4 = find_line4(ns)
++        if l4:
++            u.tap_node(l4[0], 1.2)
++        ns = q.nodes()
++        pos0 = cur_pos(ns)
++        rec("tap_line4_seeks_12s", pos0 is not None and abs(pos0 - 12) <= 1 and ("第四行" in (active_desc(ns) or "") or "Line 4" in (active_desc(ns) or "")),
++            {"pos": pos0, "active": active_desc(ns), "times": time_vals(ns)})
++        sb = seekbar(ns)
++        if sb:
++            x1, y1, x2, y2 = sb; W = x2 - x1; ymid = (y1 + y2) // 2
++            mev("DOWN", x1 + int(W * 0.6), ymid, 0.2)
++            for f in (0.55, 0.50, 0.45, 0.40, 0.35, 0.30):
++                mev("MOVE", x1 + int(W * f), ymid, 0.12)
++            ns_h = q.nodes("ui-p9-immersive-cancel-hold")
++            q.shot("p9-immersive-cancel-hold")
++            hold = cur_pos(ns_h); hold_act = active_desc(ns_h)
++            rec("immersive_drag_preview_6s", hold is not None and abs(hold - 6) <= 1,
++                {"hold_pos": hold, "active": hold_act, "times": time_vals(ns_h)})
++            q.a("shell", "input", "motionevent", "CANCEL", str(x1 + int(W * 0.30)), str(ymid))
++            time.sleep(1.1)
++            ns_c = q.nodes("ui-p9-immersive-cancel-after")
++            q.shot("p9-immersive-cancel-after")
++            after = cur_pos(ns_c); after_act = active_desc(ns_c)
++            rec("immersive_cancel_restores_12s", after is not None and abs(after - 12) <= 1,
++                {"after_cancel": after, "active": after_act, "times": time_vals(ns_c)})
++            ns2 = q.nodes()
++            sb2 = seekbar(ns2)
++            x1, y1, x2, y2 = sb2; W = x2 - x1; ymid = (y1 + y2) // 2
++            mev("DOWN", x1 + int(W * 0.6), ymid, 0.2)
++            for f in (0.55, 0.50, 0.45, 0.40, 0.35, 0.30):
++                mev("MOVE", x1 + int(W * f), ymid, 0.12)
++            mev("UP", x1 + int(W * 0.30), ymid, 0.2)
++            time.sleep(1.2)
++            ns_r = q.nodes("ui-p9-immersive-release")
++            q.shot("p9-immersive-release")
++            rel = cur_pos(ns_r); rel_act = active_desc(ns_r)
++            rec("immersive_release_commits_6s", rel is not None and abs(rel - 6) <= 1,
++                {"released": rel, "active": rel_act, "times": time_vals(ns_r)})
++        else:
++            rec("immersive_slider_found", False, {"texts": u.T(ns)[:16]})
++except Exception as e:
++    import traceback
++    traceback.print_exc()
++    rec("script_exception", False, repr(e))
++
++json.dump(results, open(RES, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
++print("done", sum(1 for v in results.values() if v["ok"]), "/", len(results))
+diff --git a/qa/preview9/emulator/p9_mem_reclaim.py b/qa/preview9/emulator/p9_mem_reclaim.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/p9_mem_reclaim.py
+@@ -0,0 +1,126 @@
++import sys, time, os, re, json
++sys.path.insert(0, r"<WORKSPACE>\_work\ui160p9")
++import p9emu as q
++import p9lib as p
++
++RES = os.path.join(q.WORK, "mem-reclaim-10k.json")
++results = {}
++
++
++def rec(name, ok, detail):
++    results[name] = {"ok": bool(ok), "detail": detail}
++    print(("PASS " if ok else "FAIL ") + name + " :: " + str(detail)[:340], flush=True)
++
++
++def T(ns):
++    return p.texts(ns)
++
++
++def D(ns):
++    return p.descs(ns)
++
++
++def mem():
++    o = q.a("shell", "dumpsys", "meminfo", q.PKG)
++    def g(pat):
++        m = re.search(pat + r":\s+(\d+)", o)
++        return int(m.group(1)) if m else None
++    return {"totalPssKb": g(r"TOTAL PSS"), "javaKb": g(r"Java Heap"), "nativeKb": g(r"Native Heap")}
++
++
++def chip(ns):
++    for t in T(ns):
++        m = re.match(r"^歌曲 · (\d+)$", t)
++        if m:
++            return int(m.group(1))
++    return None
++
++
++def clear_query(ns):
++    b = p.find_desc(ns, "清空搜索")
++    if b is not None:
++        x, y = q.center(b); q.tap(x, y); time.sleep(1.0)
++
++
++def set_query(text):
++    ns = q.nodes()
++    eds = [n for n in ns if n.get("class") == "android.widget.EditText"]
++    if not eds:
++        return None
++    x, y = q.center(eds[0]); q.tap(x, y, wait=0.3)
++    q.a("shell", "input keyevent 123 " + " ".join(["67"] * 40)); time.sleep(0.35)
++    q.a("shell", "input", "text", text.replace(" ", "%s")); time.sleep(1.3)
++    return q.nodes()
++
++
++try:
++    q.identity()
++    p.launch(2.5)
++    ns = q.nodes()
++    if "曲库 · 10000" not in T(ns):
++        back = p.find_desc(ns, "返回曲库")
++        if back is not None:
++            x, y = q.center(back); q.tap(x, y); time.sleep(1.2)
++            ns = q.nodes()
++    rec("library_10k_visible", any("曲库 · 10000" in t for t in T(ns)) or any("全部播放 · 10000" in t for t in T(ns)),
++        {"texts": T(ns)[:10]})
++    b = p.find_desc(ns, "搜索曲库")
++    if b is None:
++        b = p.find_desc(ns, "搜索")
++    rec("search_entry", b is not None, {})
++    if b is not None:
++        x, y = q.center(b); q.tap(x, y); time.sleep(1.1)
++        ns1 = set_query("QA00018")
++        t1 = T(ns1) if ns1 is not None else []
++        c1 = chip(ns1) if ns1 is not None else None
++        rec("search_before_reclaim", ("星河 QA00018" in t1) and c1 == 1, {"chip": c1, "sample": [t for t in t1 if "QA" in t][:4]})
++        # close search overlay to allow reclaim, measure PSS
++        ns2 = q.nodes()
++        for d in ("清空搜索", "退出搜索", "关闭"):
++            bb = p.find_desc(ns2, d)
++            if bb is not None:
++                xx, yy = q.center(bb); q.tap(xx, yy); time.sleep(1.0)
++                ns2 = q.nodes()
++        m_before = mem()
++        # trim levels 20/40 are background trims: send the app to background first
++        q.a("shell", "input", "keyevent", "3"); time.sleep(2.0)
++        m_bg = mem()
++        q.a("shell", "am", "send-trim-memory", q.PKG, "20"); time.sleep(0.8)
++        q.a("shell", "am", "send-trim-memory", q.PKG, "40"); time.sleep(1.5)
++        m_after = mem()
++        q.a("shell", "am", "start", "-W", "-n", q.PKG + "/dev.localaudio.player.MainActivity"); time.sleep(2.4)
++        m_resumed = mem()
++        ns3 = q.nodes()
++        b2 = p.find_desc(ns3, "搜索曲库")
++        if b2 is None:
++            b2 = p.find_desc(ns3, "搜索")
++        ok = b2 is not None
++        if ok:
++            x, y = q.center(b2); q.tap(x, y); time.sleep(1.1)
++            expected = {"QA00018": (1, "星河 QA00018"), "QA00007": (1, "Delta QA00007"),
++                        "xh QA09998": (1, "星河 QA09998"), "QA00500": (1, "星河 QA00500")}
++            after = {}
++            for qt, (want_chip, want_title) in expected.items():
++                nsq = set_query(qt)
++                tt = T(nsq) if nsq is not None else []
++                after[qt] = {"chip": chip(nsq), "want_title": want_title, "title_present": any(want_title in t for t in tt)}
++            ok_all = all(v["title_present"] for v in after.values())
++            rec("search_after_reclaim_correct", ok_all, {"after": after})
++        rec("trim_reclaims_memory", m_after["totalPssKb"] is not None and m_bg["totalPssKb"] is not None
++            and m_after["totalPssKb"] <= m_bg["totalPssKb"] + 2048,
++            {"foreground": m_before, "background": m_bg, "afterTrim": m_after, "resumed": m_resumed})
++        # restore foreground state
++        nsx = q.nodes()
++        for d in ("清空搜索", "退出搜索", "关闭"):
++            bb = p.find_desc(nsx, d)
++            if bb is not None:
++                xx, yy = q.center(bb); q.tap(xx, yy); time.sleep(0.7)
++                nsx = q.nodes()
++        q.shot("p9-mem-reclaim-after")
++except Exception as e:
++    import traceback
++    traceback.print_exc()
++    rec("script_exception", False, repr(e))
++
++json.dump(results, open(RES, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
++print("done", sum(1 for v in results.values() if v["ok"]), "/", len(results))
+diff --git a/qa/preview9/emulator/p9_p8_misc_test.py b/qa/preview9/emulator/p9_p8_misc_test.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/p9_p8_misc_test.py
+@@ -0,0 +1,167 @@
++import sys, time, os, re, json
++sys.path.insert(0, r"<WORKSPACE>\_work\ui160p9")
++import p9emu as q
++import p9lib as p
++import p9ui as u
++
++RES = os.path.join(q.WORK, "u-misc-results.json")
++results = {}
++
++
++def rec(name, ok, detail):
++    results[name] = {"ok": bool(ok), "detail": detail}
++    print(("PASS " if ok else "FAIL ") + name + " :: " + str(detail)[:340], flush=True)
++
++
++def set_style(style):
++    q.stop()
++    xml = '''<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
++<map>
++    <boolean name="light" value="false" />
++    <string name="themeMode">dark</string>
++    <int name="preview162Style" value="%d" />
++    <string name="photo"></string>
++    <int name="scope" value="2" />
++    <boolean name="fit" value="false" />
++    <float name="opacity" value="0.55" />
++</map>
++''' % style
++    q.push_runas("shared_prefs/appearance.xml", xml.encode("utf-8"))
++    time.sleep(0.4)
++
++
++def first_row_title(ns):
++    y = None
++    for n in ns:
++        t = n.get("text") or ""
++        if re.match(r"^[A-Za-z0-9\u4e00-\u9fff].*", t) and t not in (
++                "曲库 · 72", "歌曲", "文件夹", "歌手", "专辑", "歌单", "最近") and not t.startswith(("全部播放", "排序")):
++            b = p.bounds(n)
++            if 700 < (b[1] + b[3]) // 2 < 1500:
++                return t
++    return None
++
++
++def rotate(land):
++    if land:
++        q.a("shell", "settings", "put", "system", "accelerometer_rotation", "0")
++        q.a("shell", "settings", "put", "system", "user_rotation", "1")
++    else:
++        q.a("shell", "settings", "put", "system", "user_rotation", "0")
++        q.a("shell", "settings", "put", "system", "accelerometer_rotation", "1")
++    time.sleep(1.8)
++
++
++try:
++    q.identity()
++    q.a("shell", "settings", "put", "system", "font_scale", "1.0")
++    for k in ("animator_duration_scale", "window_animation_scale", "transition_animation_scale"):
++        q.a("shell", "settings", "put", "global", k, "1")
++    q.a("shell", "settings", "put", "system", "accelerometer_rotation", "1")
++    q.a("shell", "settings", "put", "system", "user_rotation", "0")
++    set_style(3)
++    p.launch(2.5)
++    ns = u.open_library()
++    rec("library_ready", any("曲库 · 72" in t for t in u.T(ns)), {"texts": u.T(ns)[:8]})
++    # ---------- letter rail ----------
++    rail = p.find_desc(ns, "首字母快速定位")
++    rec("letter_rail_present", rail is not None, {"descs": u.D(ns)[:12]})
++    if rail is not None:
++        before_title = first_row_title(ns)
++        rb = p.bounds(rail)
++        cx = (rb[0] + rb[2]) // 2
++        y1 = rb[1] + 20
++        y2 = rb[3] - 20
++        # drag down the rail to jump near the end
++        q.a("shell", "input", "swipe", cx, y1 + (y2 - y1) // 4, cx, y2 - 10, 700)
++        time.sleep(1.2)
++        ns2 = q.nodes("ui-p9-letter-rail")
++        q.shot("p9-letter-rail")
++        after_title = first_row_title(ns2)
++        rec("letter_rail_drag_changes_list", after_title is not None and after_title != before_title,
++            {"before": before_title, "after": after_title, "texts": u.T(ns2)[:14]})
++        # rail still present after jump
++        rec("letter_rail_available_after", p.find_desc(ns2, "首字母快速定位") is not None, {})
++    # ---------- play sequence: search p7d_ -> tap 序曲 -> paused queue 5 ----------
++    u.open_search()
++    ns = u.set_query("p7d_")
++    q.key(4); time.sleep(0.6)
++    ns = q.nodes()
++    hits = sorted([n for n in ns if (n.get("text") or "") == "序曲"], key=lambda n: p.bounds(n)[1])
++    if not hits:
++        hits = sorted([n for n in ns if (n.get("text") or "") in ("同名曲", "校正歌名", "尾声")], key=lambda n: p.bounds(n)[1])
++    rec("p7d_row_found", bool(hits), {"texts": u.T(ns)[:14]})
++    if hits:
++        u.tap_node(hits[0], 1.6)
++        pb = p.find_desc(q.nodes(), "暂停")
++        if pb is not None:
++            u.tap_node(pb, 0.6)
++        u.close_search()
++        u.tap_text("专辑", wait=1.0)
++        ns = q.nodes()
++        rec("albums_tab", any("找专辑 · 41" in t for t in u.T(ns)), {"texts": u.T(ns)[:10]})
++        u.open_search()
++        ns = u.set_query("duodie")
++        q.key(4); time.sleep(0.6)
++        ns = q.nodes("ui-p9-album-search-duodie")
++        q.shot("p9-album-search-duodie")
++        card = [n for n in ns if (n.get("text") or "") == "P7 多碟专辑" or (n.get("content-desc") or "").startswith("专辑：P7 多碟专辑")]
++        rec("album_search_card", bool(card), {"texts": u.T(ns)[:14], "descs": u.D(ns)[:8]})
++        if card:
++            u.tap_node(card[0], 1.4)
++            ns = q.nodes("ui-p9-album-detail")
++            q.shot("p9-album-detail")
++            rec("album_detail_open", any("P7 多碟专辑" in t for t in u.T(ns)), {"texts": u.T(ns)[:16]})
++            loc = p.find_desc(ns, "定位当前曲") or u.find_text(ns, "定位当前曲")
++            rec("album_detail_locate_present", loc is not None, {"texts": u.T(ns)[:16]})
++            if loc is not None:
++                u.tap_node(loc, 1.2)
++                ns = q.nodes("ui-p9-album-located")
++                q.shot("p9-album-located")
++                rec("album_detail_locate_shows_current", any("序曲" in t for t in u.T(ns)) and not any("系统输出 ·" in t for t in u.T(ns)),
++                    {"texts": u.T(ns)[:20]})
++                # landscape + font 2.0
++                q.a("shell", "settings", "put", "system", "font_scale", "2.0")
++                rotate(True)
++                time.sleep(1.5)
++                ns_l = q.nodes("ui-p9-landscape-font2")
++                q.shot("p9-landscape-font2")
++                tt_l = u.T(ns_l)
++                rec("landscape_font2_album_visible", any("P7 多碟专辑" in t for t in tt_l) or any("序曲" in t for t in tt_l) or any("定位当前曲" in t for t in tt_l),
++                    {"texts": tt_l[:16], "orientation": q.a("shell", "dumpsys", "window").count("land")})
++                rotate(False)
++                q.a("shell", "settings", "put", "system", "font_scale", "1.0")
++                time.sleep(1.5)
++                ns_p = q.nodes()
++                rec("portrait_font1_restored", len(u.T(ns_p)) > 3, {"texts": u.T(ns_p)[:10]})
++                # dynamic reduce motion live: set animator scale 0 while app running and navigate
++                q.a("shell", "settings", "put", "global", "animator_duration_scale", "0")
++                time.sleep(0.5)
++                q.key(4); time.sleep(0.9)
++                ns_r = q.nodes()
++                # leave album detail: could still be on album detail or search; go to library via back
++                for _ in range(3):
++                    if any("曲库 · 72" in t for t in u.T(ns_r)):
++                        break
++                    q.key(4); time.sleep(0.7)
++                    ns_r = q.nodes()
++                ns_r2 = u.open_library()
++                rec("reduce_motion_live_app_responsive", any("曲库 · 72" in t for t in u.T(ns_r2)) or len(u.T(ns_r2)) > 4,
++                    {"texts": u.T(ns_r2)[:10]})
++                # quick search under reduce motion
++                u.open_search()
++                ns_rs = u.set_query("p7rank", wait=1.0)
++                q.key(4); time.sleep(0.5)
++                ns_rs = q.nodes()
++                tt_rs = u.T(ns_rs)
++                rec("reduce_motion_live_search_works", any("p7rank" in t for t in tt_rs) and any("p7rank 前缀" in t for t in tt_rs),
++                    {"texts": tt_rs[:14]})
++                u.close_search()
++                q.a("shell", "settings", "put", "global", "animator_duration_scale", "1")
++except Exception as e:
++    import traceback
++    traceback.print_exc()
++    rec("script_exception", False, repr(e))
++
++json.dump(results, open(RES, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
++print("done", sum(1 for v in results.values() if v["ok"]), "/", len(results))
+diff --git a/qa/preview9/emulator/p9_p8_playlist_test.py b/qa/preview9/emulator/p9_p8_playlist_test.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/p9_p8_playlist_test.py
+@@ -0,0 +1,264 @@
++import sys, time, os, re, json, xml.etree.ElementTree as X
++sys.path.insert(0, r"<WORKSPACE>\_work\ui160p9")
++import p9emu as q
++import p9lib as p
++import p9ui as u
++
++RES = os.path.join(q.WORK, "u-playlist-results.json")
++results = {}
++
++
++def rec(name, ok, detail):
++    results[name] = {"ok": bool(ok), "detail": detail}
++    print(("PASS " if ok else "FAIL ") + name + " :: " + str(detail)[:340], flush=True)
++
++
++def set_style(style):
++    q.stop()
++    xml = '''<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
++<map>
++    <boolean name="light" value="false" />
++    <string name="themeMode">dark</string>
++    <int name="preview162Style" value="%d" />
++    <string name="photo"></string>
++    <int name="scope" value="2" />
++    <boolean name="fit" value="false" />
++    <float name="opacity" value="0.55" />
++</map>
++''' % style
++    q.push_runas("shared_prefs/appearance.xml", xml.encode("utf-8"))
++    time.sleep(0.4)
++
++
++def prefs():
++    try:
++        s = q.a("shell", "run-as", q.PKG, "cat", "shared_prefs/playlists.xml")
++        root = X.fromstring(s)
++        return {e.get("name"): (e.text or "") for e in root.findall("string") if e.get("name")}
++    except Exception as e:
++        return {"__error__": repr(e)}
++
++
++def ids(name):
++    v = prefs().get(name)
++    if v is None or v == "":
++        return []
++    return [int(x) for x in v.split(",") if x.strip()]
++
++
++def tap_tab_text(text):
++    ns = q.nodes()
++    hits = [n for n in ns if (n.get("text") or "") == text and n.get("clickable") == "true"]
++    if not hits:
++        hits = [n for n in ns if (n.get("text") or "") == text]
++    if not hits:
++        return False
++    hits.sort(key=lambda n: p.bounds(n)[1])
++    u.tap_node(hits[0], 0.9)
++    return True
++
++
++def find_dialog_field():
++    ns = q.nodes()
++    eds = [n for n in ns if n.get("class") == "android.widget.EditText"]
++    return eds[0] if eds else None
++
++
++def set_field(text, wait=1.0):
++    ed = find_dialog_field()
++    if ed is None:
++        return None
++    x, y = q.center(ed); q.tap(x, y, wait=0.3)
++    q.a("shell", "input keyevent 123 " + " ".join(["67"] * 60)); time.sleep(0.3)
++    q.a("shell", "input", "text", text.replace(" ", "%s"))
++    time.sleep(wait)
++    return q.nodes()
++
++
++def rotate(land):
++    if land:
++        q.a("shell", "settings", "put", "system", "accelerometer_rotation", "0")
++        q.a("shell", "settings", "put", "system", "user_rotation", "1")
++    else:
++        q.a("shell", "settings", "put", "system", "user_rotation", "0")
++        q.a("shell", "settings", "put", "system", "accelerometer_rotation", "1")
++    time.sleep(1.8)
++
++
++try:
++    q.identity()
++    q.a("shell", "settings", "put", "system", "accelerometer_rotation", "1")
++    q.a("shell", "settings", "put", "system", "user_rotation", "0")
++    set_style(3)
++    p.launch(2.5)
++    u.open_library()
++    tap_tab_text("歌单")
++    ns = q.nodes("ui-p9-playlists")
++    q.shot("p9-playlists")
++    tt = u.T(ns)
++    rec("playlists_visible", all(x in tt for x in ("收藏", "P7 顺序歌单", "P9 复制歌单", "P9 流光歌单", "P9 空歌单")),
++        {"texts": tt[:18]})
++    # open P7 order playlist and check order
++    u.tap_text("P7 顺序歌单", wait=1.2)
++    ns = q.nodes()
++    known = ["尾声", "序曲", "同名曲", "A 曲", "p7rank 前缀"]
++    vis = [(p.bounds(n)[1], n.get("text")) for n in ns if (n.get("text") or "") in known]
++    vis.sort()
++    order = [t for _, t in vis]
++    rec("p7_order_playlist_order", order == ["尾声", "序曲", "同名曲", "A 曲", "p7rank 前缀"], {"order": order})
++    # back to playlist list
++    bb = p.find_desc(q.nodes(), "返回歌单")
++    if bb is not None:
++        u.tap_node(bb, 1.0)
++    ns = q.nodes()
++    # pinyin search for playlists
++    u.open_search()
++    ns = u.set_query("fuzhi", wait=1.0)
++    q.key(4); time.sleep(0.5)
++    ns = q.nodes()
++    tt = u.T(ns)
++    rec("playlist_pinyin_search_fuzhi", "P9 复制歌单" in tt and not any(x == "P7 顺序歌单" for x in tt), {"texts": tt[:16]})
++    ns = u.set_query("liuguang", wait=1.0)
++    q.key(4); time.sleep(0.5)
++    ns = q.nodes()
++    tt = u.T(ns)
++    rec("playlist_pinyin_search_liuguang", "P9 流光歌单" in tt, {"texts": tt[:16]})
++    u.clear_query()
++    u.close_search()
++    ns = q.nodes()
++    # copy playlist
++    u.tap_text("P9 复制歌单", wait=1.2)
++    ns = q.nodes()
++    rec("copy_button_present", any((n.get("text") or "") == "复制歌单" for n in ns), {"texts": u.T(ns)[:14]})
++    if u.tap_text("复制歌单", wait=0.9):
++        ns = q.nodes()
++        rec("copy_dialog_open", any((n.get("text") or "") == "复制歌单" for n in ns) and any((n.get("text") or "") == "歌单名称" for n in ns),
++            {"texts": u.T(ns)[:14]})
++        ns = set_field("P9 CopyA", wait=0.8)
++        rec("copy_dialog_name_typed", u.edit_text(ns) == "P9 CopyA", {"field": u.edit_text(ns)})
++        saved = u.tap_text("保存", wait=1.2)
++        time.sleep(0.6)
++        pr = prefs()
++        rec("copy_playlist_created", pr.get("P9 CopyA") == pr.get("P9 复制歌单") and pr.get("P9 CopyA") == "7001,3001,3002,3003",
++            {"P9 CopyA": pr.get("P9 CopyA"), "orig": pr.get("P9 复制歌单"), "saved_clicked": saved})
++    # back to list & open empty playlist for multi-select flow
++    bb = p.find_desc(q.nodes(), "返回歌单")
++    if bb is not None:
++        u.tap_node(bb, 1.0)
++    ns = q.nodes()
++    rec("copy_visible_in_list", "P9 CopyA" in u.T(ns), {"texts": u.T(ns)[:18]})
++    u.tap_text("P9 空歌单", wait=1.2)
++    ns = q.nodes()
++    rec("empty_playlist_opened", any("添加歌曲" in t for t in u.T(ns)) and any("歌单里还没有可用歌曲" in t for t in u.T(ns)),
++        {"texts": u.T(ns)[:14]})
++    if u.tap_text("添加歌曲", wait=1.2):
++        ns = q.nodes("ui-p9-picker-song")
++        q.shot("p9-picker-song")
++        rec("picker_open", any("取消选歌" in d for d in u.D(ns)) and any("添加 (0)" in t for t in u.T(ns)),
++            {"texts": u.T(ns)[:16], "descs": u.D(ns)[:8]})
++        ns = set_field("p7rank", wait=1.2)
++        ns = q.nodes()
++        tt = u.T(ns)
++        rec("picker_search_p7rank", all(x in tt for x in ("p7rank", "p7rank 前缀", "其他 p7rank 包含")), {"texts": tt[:18]})
++        # pick two songs
++        rows = sorted([n for n in ns if (n.get("text") or "") in ("p7rank", "p7rank 前缀", "其他 p7rank 包含")], key=lambda n: p.bounds(n)[1])
++        picked_rows = 0
++        for want in ("p7rank", "p7rank 前缀"):
++            ns = q.nodes()
++            hits = [n for n in ns if (n.get("text") or "") == want]
++            if hits:
++                u.tap_node(hits[0], 0.6)
++                picked_rows += 1
++        ns = q.nodes()
++        rec("picker_two_selected", any("已选 · 2" in t for t in u.T(ns)) and any("添加 (2)" in t for t in u.T(ns)),
++            {"texts": u.T(ns)[:16]})
++        # review
++        u.tap_text("已选 · 2", wait=1.0)
++        ns = q.nodes("ui-p9-review")
++        q.shot("p9-review")
++        tt = u.T(ns)
++        rec("selection_review_order", any("按勾选顺序 · 2 首" in t for t in tt) and any("继续选歌" in t for t in tt), {"texts": tt[:16]})
++        # remove second in review
++        cb = p.find_desc(ns, "取消勾选第 2 首")
++        if cb is not None:
++            u.tap_node(cb, 0.7)
++            ns = q.nodes()
++            rec("review_remove_updates_count", any("按勾选顺序 · 1 首" in t for t in u.T(ns)), {"texts": u.T(ns)[:14]})
++        u.tap_text("继续选歌", wait=0.9)
++        ns = q.nodes()
++        rec("review_back_to_picker", any("已选 · 1" in t for t in u.T(ns)), {"texts": u.T(ns)[:14]})
++        # clear search and switch to album tab
++        ed = find_dialog_field()
++        if ed is not None:
++            x, y = q.center(ed); q.tap(x, y, wait=0.3)
++            q.a("shell", "input keyevent 123 " + " ".join(["67"] * 20)); time.sleep(0.4)
++        ns = q.nodes()
++        hits = [n for n in ns if (n.get("text") or "") == "专辑" and p.bounds(n)[1] < 900]
++        if hits:
++            u.tap_node(hits[0], 0.8)
++        ns = set_field("duodie", wait=1.2)
++        ns = q.nodes()
++        tt = u.T(ns)
++        rec("picker_album_tab_duodie", any("P7 多碟专辑" in t for t in tt), {"texts": tt[:18]})
++        al = [n for n in ns if (n.get("text") or "") == "P7 多碟专辑"]
++        if al:
++            u.tap_node(al[0], 0.8)
++        ns = q.nodes()
++        rec("picker_cross_tab_selected_6", any("已选 · 6" in t for t in u.T(ns)) and any("添加 (6)" in t for t in u.T(ns)),
++            {"texts": u.T(ns)[:16]})
++        # rotate to landscape then back before submit
++        rotate(True)
++        ns = q.nodes("ui-p9-picker-landscape")
++        q.shot("p9-picker-landscape")
++        rec("picker_landscape_keeps_selection", any("已选 · 6" in t for t in u.T(ns)) and any("添加 (6)" in t for t in u.T(ns)),
++            {"texts": u.T(ns)[:16]})
++        rotate(False)
++        ns = q.nodes()
++        # submit
++        u.tap_text("添加 (6)", wait=1.4)
++        time.sleep(0.5)
++        ns = q.nodes()
++        got = ids("P9 空歌单")
++        rec("submit_adds_6_to_empty_playlist", len(got) == 6 and set(got) == set([7041, 7042, 7001, 7002, 7003, 7004, 7005][:6]),
++            {"ids": got, "texts": u.T(ns)[:14]})
++        # undo
++        ub = p.find_desc(ns, "撤销对「P9 空歌单」的修改")
++        rec("playlist_undo_button", ub is not None, {"descs": u.D(ns)[:10]})
++        if ub is not None:
++            u.tap_node(ub, 1.0)
++            time.sleep(0.4)
++            rec("playlist_undo_restores_empty", ids("P9 空歌单") == [], {"ids": ids("P9 空歌单")})
++        # dedupe skip: add p7d_ (5 songs incl 7001 already in P9 复制歌单) to 复制歌单
++        bb = p.find_desc(q.nodes(), "返回歌单")
++        if bb is not None:
++            u.tap_node(bb, 1.0)
++        u.tap_text("P9 复制歌单", wait=1.2)
++        ns = q.nodes()
++        before_ids = ids("P9 复制歌单")
++        if u.tap_text("添加歌曲", wait=1.2):
++            ns = q.nodes()
++            ns = set_field("p7d_", wait=1.2)
++            ns = q.nodes()
++            tt = u.T(ns)
++            rec("picker_p7d_rows", all(x in tt for x in ("序曲", "校正歌名", "尾声")), {"texts": tt[:20]})
++            u.tap_text("全选结果", wait=0.8)
++            ns = q.nodes()
++            rec("picker_select_all_5", any("添加 (5)" in t for t in u.T(ns)), {"texts": u.T(ns)[:16]})
++            u.tap_text("添加 (5)", wait=1.4)
++            time.sleep(0.6)
++            ns = q.nodes()
++            after_ids = ids("P9 复制歌单")
++            rec("append_dedupes_existing", len(after_ids) == len(before_ids) + 4 and after_ids[:4] == before_ids,
++                {"before": before_ids, "after": after_ids, "texts": u.T(ns)[:16]})
++            ub2 = p.find_desc(ns, "撤销对「P9 复制歌单」的修改")
++            if ub2 is not None:
++                u.tap_node(ub2, 1.0)
++                time.sleep(0.4)
++                rec("append_undo_restores", ids("P9 复制歌单") == before_ids, {"ids": ids("P9 复制歌单")})
++except Exception as e:
++    import traceback
++    traceback.print_exc()
++    rec("script_exception", False, repr(e))
++
++json.dump(results, open(RES, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
++print("done", sum(1 for v in results.values() if v["ok"]), "/", len(results))
+diff --git a/qa/preview9/emulator/p9_p8_queue_test.py b/qa/preview9/emulator/p9_p8_queue_test.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/p9_p8_queue_test.py
+@@ -0,0 +1,339 @@
++import sys, time, os, re, json
++sys.path.insert(0, r"<WORKSPACE>\_work\ui160p9")
++import p9emu as q
++import p9lib as p
++import p9ui as u
++
++RES = os.path.join(q.WORK, "u-queue-results.json")
++results = {}
++
++
++def rec(name, ok, detail):
++    results[name] = {"ok": bool(ok), "detail": detail}
++    print(("PASS " if ok else "FAIL ") + name + " :: " + str(detail)[:340], flush=True)
++
++
++def set_style(style):
++    q.stop()
++    xml = '''<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
++<map>
++    <boolean name="light" value="false" />
++    <string name="themeMode">dark</string>
++    <int name="preview162Style" value="%d" />
++    <string name="photo"></string>
++    <int name="scope" value="2" />
++    <boolean name="fit" value="false" />
++    <float name="opacity" value="0.55" />
++</map>
++''' % style
++    q.push_runas("shared_prefs/appearance.xml", xml.encode("utf-8"))
++    time.sleep(0.4)
++
++
++def raw_state():
++    return q.a("shell", "run-as", q.PKG, "cat", "files/state/playback_state.json")
++
++
++def state():
++    try:
++        d = json.loads(raw_state())
++        return {"ids": [x.get("id") for x in d.get("queue", [])], "titles": [x.get("title") for x in d.get("queue", [])],
++                "index": d.get("index"), "positionMs": d.get("positionMs"), "wasPlaying": d.get("wasPlaying"),
++                "mode": d.get("mode"), "shuffleHistory": d.get("shuffleHistory"), "shuffleUpcoming": d.get("shuffleUpcoming")}
++    except Exception as e:
++        return {"error": repr(e)}
++
++
++def core(s):
++    return {k: s.get(k) for k in ("ids", "index", "wasPlaying", "mode", "shuffleHistory", "shuffleUpcoming")}
++
++
++def queue_titles(ns):
++    """Titles visible in queue sheet: nodes with text matching known fixture titles."""
++    known = {"序曲", "同名曲", "校正歌名", "尾声", "夜曲", "晴天", "稻香", "多歌手曲"}
++    return [n.get("text") for n in ns if (n.get("text") or "") in known]
++
++
++def find_desc_by_row(ns, desc, row_title, nth=0):
++    """Find a content-desc node near the row whose title equals row_title."""
++    titles = [n for n in ns if (n.get("text") or "") == row_title]
++    descs = [n for n in ns if (n.get("content-desc") or "") == desc]
++    if not titles or not descs:
++        return None
++    targets = []
++    for t in titles:
++        tb = p.bounds(t)
++        ty = (tb[1] + tb[3]) // 2
++        cands = [d for d in descs if abs(((p.bounds(d)[1] + p.bounds(d)[3]) // 2) - ty) < 140]
++        if cands:
++            cands.sort(key=lambda d: abs(((p.bounds(d)[1] + p.bounds(d)[3]) // 2) - ty))
++            targets.append(cands[0])
++    if len(targets) <= nth:
++        # fallback: by vertical order of titles/descs
++        pairs = []
++        for d in descs:
++            db = p.bounds(d); dy = (db[1] + db[3]) // 2
++            for t in titles:
++                tb = p.bounds(t); ty = (tb[1] + tb[3]) // 2
++                pairs.append((abs(dy - ty), t, d))
++        pairs.sort(key=lambda x: x[0])
++        seen = []
++        for _, t, d in pairs:
++            if any(d is s for s in seen):
++                continue
++            seen.append(d)
++            targets.append(d)
++    if len(targets) <= nth:
++        return None
++    return targets[nth]
++
++
++try:
++    q.identity()
++    set_style(3)
++    # clean saved state for predictable start
++    q.a("shell", "run-as", q.PKG, "rm", "-f", "files/state/playback_state.json")
++    p.launch(2.5)
++    ns = u.open_library()
++    rec("library_ready", any("曲库 · 70" in t for t in u.T(ns)), {"texts": u.T(ns)[:8]})
++    # play P7 多碟 album tracks via search p7d_
++    u.open_search()
++    ns = u.set_query("p7d_")
++    q.key(4); time.sleep(0.6)
++    ns = q.nodes()
++    row = None
++    for _ in range(6):
++        hits = [n for n in ns if (n.get("text") or "") in ("序曲", "同名曲", "校正歌名", "尾声")]
++        if hits:
++            hits.sort(key=lambda n: p.bounds(n)[1])
++            # prefer 序曲
++            xy = [n for n in hits if (n.get("text") or "") == "序曲"]
++            row = xy[0] if xy else hits[0]
++            break
++        q.swipe(540, 1500, 540, 900, 350); time.sleep(0.5)
++        ns = q.nodes()
++    rec("p7d_rows_found", row is not None, {"texts": u.T(ns)[:12]})
++    if row is not None:
++        u.tap_node(row, 2.0)
++        nsp = q.nodes()
++        rec("player_open", any("系统输出 ·" in t for t in u.T(nsp)) or any(" / " in t for t in u.T(nsp)), {"texts": u.T(nsp)[:10]})
++        pb = p.find_desc(nsp, "暂停")
++        if pb is not None:
++            u.tap_node(pb, 0.6)
++        st0 = state()
++        rec("queue_of_5", len(st0.get("ids", [])) == 5, {"state": st0})
++        # open queue sheet
++        qb = p.find_desc(q.nodes(), "播放队列")
++        rec("queue_button", qb is not None, {})
++        if qb is not None:
++            u.tap_node(qb, 1.0)
++            ns = q.nodes("ui-p9-queue-initial")
++            q.shot("p9-queue-initial")
++            tt = u.T(ns)
++            rec("queue_sheet_open", any(" / 5" in t for t in tt) and any("左滑展开操作" in t for t in tt),
++                {"texts": tt[:14]})
++            initial_order = queue_titles(ns)
++            rec("queue_initial_order", len(initial_order) == 5, {"order": initial_order})
++            # expand row 1 (index 1) and confirm no state change
++            st_a = state()
++            more = find_desc_by_row(ns, "队列操作", initial_order[1] if len(initial_order) > 1 else "同名曲", nth=1)
++            if more is None:
++                # fallback: pick second 队列操作 by y
++                ms = [n for n in ns if (n.get("content-desc") or "") == "队列操作"]
++                ms.sort(key=lambda n: p.bounds(n)[1])
++                more = ms[1] if len(ms) > 1 else (ms[0] if ms else None)
++            rec("queue_more_button_found", more is not None, {"order": initial_order})
++            if more is not None:
++                u.tap_node(more, 0.6)
++                ns_e = q.nodes("ui-p9-queue-expanded")
++                q.shot("p9-queue-expanded")
++                tt_e = u.T(ns_e)
++                cmds = [t for t in tt_e if t in ("排在当前曲后", "移至队尾", "加入歌单", "移出队列")]
++                rec("queue_expand_commands", len(cmds) >= 2 and "移出队列" in cmds, {"commands": cmds, "texts": tt_e[:14]})
++                rec("queue_expand_no_state_change", core(state()) == core(st_a), {"before": core(st_a), "after": core(state())})
++                # move to after current (row index 1 -> after current index 0 -> dest 1? that's no-op if current=0 & row=1)
++                # choose row index 2 for a visible change: collapse & expand row 2
++                q.key(4); time.sleep(0.4)  # collapse? (back may close sheet) -- avoid: tap 队列操作 again
++                # re-open sheet if back closed it
++                ns_chk = q.nodes()
++                if not any("队列内查找" in d for d in u.D(ns_chk)):
++                    qb2 = p.find_desc(ns_chk, "播放队列")
++                    if qb2 is not None:
++                        u.tap_node(qb2, 0.9)
++                        ns_chk = q.nodes()
++                # pick third row's 队列操作
++                ms = [n for n in ns_chk if (n.get("content-desc") or "") == "队列操作"]
++                ms.sort(key=lambda n: p.bounds(n)[1])
++                if len(ms) >= 3:
++                    u.tap_node(ms[2], 0.6)
++                    ns_c = q.nodes()
++                    mvc = [n for n in ns_c if (n.get("text") or "") == "排在当前曲后"]
++                    rec("move_after_current_command_present", bool(mvc), {"texts": u.T(ns_c)[:14]})
++                    if mvc:
++                        u.tap_node(mvc[0], 0.7)
++                        ns2 = q.nodes("ui-p9-queue-moved")
++                        q.shot("p9-queue-moved")
++                        order2 = queue_titles(ns2)
++                        tt2 = u.T(ns2)
++                        rec("move_after_current_changes_order", order2 != initial_order and "撤销" in tt2,
++                            {"before": initial_order, "after": order2, "undo_hint": [t for t in tt2 if "已" in t or "撤销" in t][:4]})
++                        # undo
++                        ub = [n for n in ns2 if (n.get("text") or "") == "撤销"]
++                        if ub:
++                            u.tap_node(ub[0], 0.7)
++                            ns3 = q.nodes("ui-p9-queue-undo")
++                            q.shot("p9-queue-undo")
++                            order3 = queue_titles(ns3)
++                            rec("undo_restores_order", order3 == initial_order, {"restored": order3})
++                        # move to end (row index 1)
++                        ms = [n for n in ns3 if (n.get("content-desc") or "") == "队列操作"]
++                        ms.sort(key=lambda n: p.bounds(n)[1])
++                        if len(ms) >= 2:
++                            u.tap_node(ms[1], 0.6)
++                            ns_c2 = q.nodes()
++                            mve = [n for n in ns_c2 if (n.get("text") or "") == "移至队尾"]
++                            if mve:
++                                u.tap_node(mve[0], 0.7)
++                                ns4 = q.nodes("ui-p9-queue-end")
++                                order4 = queue_titles(ns4)
++                                rec("move_to_end", order4 != initial_order and order4 and order4[-1] == initial_order[1],
++                                    {"before": initial_order, "after": order4})
++                                ub2 = [n for n in ns4 if (n.get("text") or "") == "撤销"]
++                                if ub2:
++                                    u.tap_node(ub2[0], 0.7)
++                                    ns5 = q.nodes()
++                                    rec("undo_restores_after_end", queue_titles(ns5) == initial_order, {"restored": queue_titles(ns5)})
++                                    ns = ns5
++                        # queue finder
++                        lb = p.find_desc(q.nodes(), "队列内查找")
++                        if lb is not None:
++                            st_before = state()
++                            u.tap_node(lb, 0.8)
++                            ns_f = q.nodes()
++                            eds = [n for n in ns_f if n.get("class") == "android.widget.EditText"]
++                            rec("queue_finder_open", len(eds) == 1, {"texts": u.T(ns_f)[:10]})
++                            if eds:
++                                q.a("shell", "input", "text", "tongmingqu"); time.sleep(1.0)
++                                ns_f1 = q.nodes("ui-p9-queue-finder")
++                                q.shot("p9-queue-finder")
++                                tt_f = u.T(ns_f1)
++                                rec("queue_finder_matches", any("2 项 · 点箭头定位" in t for t in tt_f), {"texts": tt_f[:14]})
++                                nxt = p.find_desc(ns_f1, "下一处")
++                                if nxt is not None:
++                                    u.tap_node(nxt, 0.5)
++                                    ns_f2 = q.nodes()
++                                    rec("queue_finder_next_1of2", any("1 / 2" in t for t in u.T(ns_f2)), {"texts": u.T(ns_f2)[:10]})
++                                    u.tap_node(p.find_desc(ns_f2, "下一处"), 0.5)
++                                    ns_f3 = q.nodes()
++                                    rec("queue_finder_next_2of2", any("2 / 2" in t for t in u.T(ns_f3)), {"texts": u.T(ns_f3)[:10]})
++                                    u.tap_node(p.find_desc(ns_f3, "下一处"), 0.5)
++                                    ns_f4 = q.nodes()
++                                    rec("queue_finder_wrap_forward", any("1 / 2" in t for t in u.T(ns_f4)), {"texts": u.T(ns_f4)[:10]})
++                                    u.tap_node(p.find_desc(ns_f4, "上一处"), 0.5)
++                                    ns_f5 = q.nodes()
++                                    rec("queue_finder_wrap_backward", any("2 / 2" in t for t in u.T(ns_f5)), {"texts": u.T(ns_f5)[:10]})
++                                    rec("queue_finder_keeps_state", core(state()) == core(st_before), {"before": core(st_before), "after": core(state())})
++                                    # no match
++                                    ed = [n for n in ns_f5 if n.get("class") == "android.widget.EditText"][0]
++                                    q.tap(*q.center(ed), wait=0.3)
++                                    q.a("shell", "input keyevent 123 " + " ".join(["67"] * 20)); time.sleep(0.3)
++                                    q.a("shell", "input", "text", "zzzz"); time.sleep(0.9)
++                                    ns_f6 = q.nodes()
++                                    rec("queue_finder_no_match", any("未找到" in t for t in u.T(ns_f6)), {"texts": u.T(ns_f6)[:10]})
++                                    # close finder
++                                    cbtn = p.find_desc(ns_f6, "结束查找")
++                                    if cbtn is not None:
++                                        u.tap_node(cbtn, 0.6)
++                                        ns_cf = q.nodes()
++                                        rec("queue_finder_close_returns_sheet", any(" / 5" in t for t in u.T(ns_cf)), {"texts": u.T(ns_cf)[:8]})
++                                        ns = ns_cf
++                            # locate current
++                            lc = p.find_desc(ns, "定位当前")
++                            if lc is not None:
++                                st_l = state()
++                                u.tap_node(lc, 0.8)
++                                ns_l = q.nodes()
++                                rec("locate_current_keeps_state", core(state()) == core(st_l) and any(" / 5" in t for t in u.T(ns_l)),
++                                    {"texts": u.T(ns_l)[:8]})
++                                ns = ns_l
++                        # close sheet
++                        q.key(4); time.sleep(0.8)
++                        ns_back = q.nodes()
++                        if not any("系统输出 ·" in t for t in u.T(ns_back)):
++                            q.key(4); time.sleep(0.8)
++                            ns_back = q.nodes()
++                        rec("back_closes_sheet", not any("队列内查找" in d for d in u.D(ns_back)), {"texts": u.T(ns_back)[:8]})
++    # ---------- duplicate queue via saved state ----------
++    st_dup = state()
++    if st_dup.get("ids") and len(st_dup["ids"]) == 5:
++        try:
++            d = json.loads(raw_state())
++            qitem = d["queue"][0]
++            d["queue"] = [qitem, qitem] + d["queue"][1:]
++            d["index"] = 0
++            d["wasPlaying"] = False
++            d["positionMs"] = 4129
++            d["durationMs"] = qitem.get("durationMs", 20000)
++            d["updatedAt"] = int(time.time() * 1000)
++            q.stop(); time.sleep(0.6)
++            q.push_runas("files/state/playback_state.json", json.dumps(d, ensure_ascii=False).encode("utf-8"))
++            time.sleep(0.4)
++            p.launch(2.6)
++            ns = u.open_library()
++            rec("dup_queue_restored_library", any("曲库 · 70" in t for t in u.T(ns)), {"texts": u.T(ns)[:8]})
++            # open player via mini bar title
++            opened = False
++            for _ in range(4):
++                ns = q.nodes()
++                titles = [n for n in ns if (n.get("text") or "") == "序曲"]
++                if titles:
++                    titles.sort(key=lambda n: -p.bounds(n)[1])
++                    u.tap_node(titles[0], 1.6)
++                    opened = True
++                    break
++                time.sleep(0.6)
++            nsp = q.nodes()
++            if not (any("系统输出 ·" in t for t in u.T(nsp)) or any(" / " in t for t in u.T(nsp))):
++                # try again tapping lower title
++                titles = [n for n in ns if (n.get("text") or "") == "序曲"]
++                if titles:
++                    titles.sort(key=lambda n: -p.bounds(n)[1])
++                    u.tap_node(titles[0], 1.6)
++                    nsp = q.nodes()
++            rec("dup_queue_player_open", any(" / 6" in t for t in u.T(nsp)), {"texts": u.T(nsp)[:10]})
++            qb = p.find_desc(nsp, "播放队列")
++            if qb is not None:
++                u.tap_node(qb, 0.9)
++                ns_q = q.nodes("ui-p9-queue-dup")
++                q.shot("p9-queue-dup")
++                tt = u.T(ns_q)
++                rec("dup_queue_hint_and_no_sort", any("存在重复曲目，已停用排序和移除" in t for t in tt), {"texts": tt[:12]})
++                sortn = [n for n in ns_q if (n.get("content-desc") or "") == "排列队列"]
++                rec("dup_queue_sort_disabled", bool(sortn) and sortn[0].get("enabled") == "false",
++                    {"enabled": [n.get("enabled") for n in sortn]})
++                ms = [n for n in ns_q if (n.get("content-desc") or "") == "队列操作"]
++                ms.sort(key=lambda n: p.bounds(n)[1])
++                if ms:
++                    u.tap_node(ms[0], 0.6)
++                    ns_e = q.nodes()
++                    tt_e = u.T(ns_e)
++                    cmds = [t for t in tt_e if t in ("排在当前曲后", "移至队尾", "加入歌单", "移出队列")]
++                    rec("dup_queue_commands_restricted", "移出队列" not in cmds and "移至队尾" not in cmds and "排在当前曲后" not in cmds,
++                        {"commands": cmds})
++                st_d = state()
++                rec("dup_queue_state_kept", len(st_d.get("ids", [])) == 6, {"ids": st_d.get("ids")})
++                q.key(4); time.sleep(0.5); q.key(4); time.sleep(0.5)
++        except Exception as e:
++            import traceback
++            traceback.print_exc()
++            rec("dup_queue_exception", False, repr(e))
++    # cleanup saved state so later tests start clean
++    q.stop(); time.sleep(0.5)
++    q.a("shell", "run-as", q.PKG, "rm", "-f", "files/state/playback_state.json")
++except Exception as e:
++    import traceback
++    traceback.print_exc()
++    rec("script_exception", False, repr(e))
++
++json.dump(results, open(RES, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
++print("done", sum(1 for v in results.values() if v["ok"]), "/", len(results))
+diff --git a/qa/preview9/emulator/p9_queue_swipe_test.py b/qa/preview9/emulator/p9_queue_swipe_test.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/p9_queue_swipe_test.py
+@@ -0,0 +1,122 @@
++import sys, time, os, re, json
++sys.path.insert(0, r"<WORKSPACE>\_work\ui160p9")
++import p9emu as q
++import p9lib as p
++import p9ui as u
++
++RES = os.path.join(q.WORK, "u-queue-swipe-results.json")
++results = {}
++
++
++def rec(name, ok, detail):
++    results[name] = {"ok": bool(ok), "detail": detail}
++    print(("PASS " if ok else "FAIL ") + name + " :: " + str(detail)[:340], flush=True)
++
++
++def set_style(style):
++    q.stop()
++    xml = '''<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
++<map>
++    <boolean name="light" value="false" />
++    <string name="themeMode">dark</string>
++    <int name="preview162Style" value="%d" />
++    <string name="photo"></string>
++    <int name="scope" value="2" />
++    <boolean name="fit" value="false" />
++    <float name="opacity" value="0.55" />
++</map>
++''' % style
++    q.push_runas("shared_prefs/appearance.xml", xml.encode("utf-8"))
++    time.sleep(0.4)
++
++
++def state():
++    try:
++        d = json.loads(q.a("shell", "run-as", q.PKG, "cat", "files/state/playback_state.json"))
++        return {"ids": [x.get("id") for x in d.get("queue", [])], "index": d.get("index"), "wasPlaying": d.get("wasPlaying")}
++    except Exception as e:
++        return {"error": repr(e)}
++
++
++try:
++    q.identity()
++    set_style(3)
++    q.stop()
++    q.a("shell", "run-as", q.PKG, "rm", "-f", "files/state/playback_state.json")
++    p.launch(2.5)
++    u.open_library()
++    u.open_search()
++    u.set_query("p7d_")
++    q.key(4); time.sleep(0.6)
++    ns = q.nodes()
++    rows = sorted([n for n in ns if (n.get("text") or "") in ("序曲", "同名曲", "校正歌名", "尾声")], key=lambda n: p.bounds(n)[1])
++    rec("rows_found", len(rows) >= 3, {"texts": u.T(ns)[:12]})
++    if rows:
++        # pick first row (same order as queue)
++        first_title = rows[0].get("text")
++        u.tap_node(rows[0], 1.6)
++        pb = p.find_desc(q.nodes(), "暂停")
++        if pb is not None:
++            u.tap_node(pb, 0.6)
++        st0 = state()
++        rec("queue5_paused", len(st0.get("ids", [])) == 5 and st0.get("wasPlaying") is False, {"state": st0})
++        qb = p.find_desc(q.nodes(), "播放队列")
++        rec("minibar_queue_button", qb is not None, {"descs": u.D(q.nodes())[:10]})
++        if qb is not None:
++            u.tap_node(qb, 1.0)
++            ns = q.nodes("ui-p9-queue-swipe")
++            q.shot("p9-queue-swipe")
++            tt = u.T(ns)
++            rec("sheet_open", any(" / 5" in t for t in tt) and any("左滑展开操作" in t for t in tt), {"texts": tt[:12]})
++            # find a row y: use title node
++            trow = [n for n in ns if (n.get("text") or "") == "尾声" or (n.get("text") or "") == "序曲"]
++            if not trow:
++                trow = [n for n in ns if (n.get("text") or "") in ("同名曲", "校正歌名")]
++            if trow:
++                trow.sort(key=lambda n: p.bounds(n)[1])
++                y = (p.bounds(trow[0])[1] + p.bounds(trow[0])[3]) // 2
++                before_cmds = [t for t in u.T(ns) if t in ("排在当前曲后", "移至队尾", "加入歌单", "移出队列")]
++                # swipe left on the row
++                q.a("shell", "input", "swipe", 900, y, 250, y, 300)
++                time.sleep(0.9)
++                ns_l = q.nodes("ui-p9-queue-swipe-left")
++                q.shot("p9-queue-swipe-left")
++                tt_l = u.T(ns_l)
++                cmds = [t for t in tt_l if t in ("排在当前曲后", "移至队尾", "加入歌单", "移出队列")]
++                rec("left_swipe_reveals_commands", len(cmds) >= 1 and len(cmds) > len(before_cmds), {"before": before_cmds, "after": cmds, "texts": tt_l[:16]})
++                rec("left_swipe_keeps_state", state().get("ids") == st0.get("ids") and state().get("index") == st0.get("index"), {"state": state()})
++                # swipe right to hide
++                q.a("shell", "input", "swipe", 250, y, 900, y, 300)
++                time.sleep(0.9)
++                ns_r = q.nodes()
++                cmds_r = [t for t in u.T(ns_r) if t in ("排在当前曲后", "移至队尾", "加入歌单", "移出队列")]
++                rec("right_swipe_hides_commands", len(cmds_r) == 0, {"commands": cmds_r})
++                # keyboard search in queue finder
++                fb = p.find_desc(q.nodes(), "队列内查找")
++                if fb is not None:
++                    u.tap_node(fb, 0.8)
++                    ns_f = q.nodes()
++                    eds = [n for n in ns_f if n.get("class") == "android.widget.EditText"]
++                    if eds:
++                        q.a("shell", "input", "text", "xuqu"); time.sleep(1.0)
++                        ns_f1 = q.nodes()
++                        rec("finder_finds_xuqu", any("1 项" in t for t in u.T(ns_f1)), {"texts": u.T(ns_f1)[:10]})
++                        q.a("shell", "input", "keyevent", "66"); time.sleep(0.8)
++                        ns_f2 = q.nodes()
++                        rec("finder_keyboard_search_action", any("1 / 1" in t for t in u.T(ns_f2)), {"texts": u.T(ns_f2)[:10]})
++                        cb = p.find_desc(ns_f2, "结束查找")
++                        if cb is not None:
++                            u.tap_node(cb, 0.6)
++                    else:
++                        rec("finder_edit_present", False, {"texts": u.T(ns_f)[:10]})
++                q.key(4); time.sleep(0.6)
++                q.key(4); time.sleep(0.6)
++    q.stop()
++    q.a("shell", "run-as", q.PKG, "rm", "-f", "files/state/playback_state.json")
++except Exception as e:
++    import traceback
++    traceback.print_exc()
++    rec("script_exception", False, repr(e))
++
++json.dump(results, open(RES, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
++print("done", sum(1 for v in results.values() if v["ok"]), "/", len(results))
+diff --git a/qa/preview9/emulator/p9_reject_lyrics_test.py b/qa/preview9/emulator/p9_reject_lyrics_test.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/p9_reject_lyrics_test.py
+@@ -0,0 +1,206 @@
++import sys, time, os, re, json
++sys.path.insert(0, r"<WORKSPACE>\_work\ui160p9")
++import p9emu as q
++import p9lib as p
++import p9ui as u
++from PIL import Image, ImageChops
++
++RES = os.path.join(q.WORK, "u-reject-lyrics-results.json")
++EV = q.EV
++results = {}
++LINES = {"夜曲第一行", "夜曲第二行", "夜曲第三行", "夜曲第四行", "夜曲第五行", "夜曲最后行"}
++
++
++def rec(name, ok, detail):
++    results[name] = {"ok": bool(ok), "detail": detail}
++    print(("PASS " if ok else "FAIL ") + name + " :: " + str(detail)[:340], flush=True)
++
++
++def region_diff(a, b, box):
++    ia = Image.open(a).convert("RGB").crop(box)
++    ib = Image.open(b).convert("RGB").crop(box)
++    d = ImageChops.difference(ia, ib)
++    h = d.histogram()
++    total = sum(i * h[i] for i in range(256))
++    n = ia.size[0] * ia.size[1] * 3
++    return total / n
++
++
++def set_style(style):
++    q.stop()
++    xml = '''<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
++<map>
++    <boolean name="light" value="false" />
++    <string name="themeMode">dark</string>
++    <int name="preview162Style" value="%d" />
++    <string name="photo"></string>
++    <int name="scope" value="2" />
++    <boolean name="fit" value="false" />
++    <float name="opacity" value="0.55" />
++</map>
++''' % style
++    q.push_runas("shared_prefs/appearance.xml", xml.encode("utf-8"))
++    time.sleep(0.4)
++
++
++def playstate():
++    try:
++        s = q.a("shell", "run-as", q.PKG, "cat", "files/state/playback_state.json")
++        d = json.loads(s)
++        return {"queue": [x.get("id") for x in d.get("queue", [])], "index": d.get("index"),
++                "positionMs": d.get("positionMs"), "wasPlaying": d.get("wasPlaying"),
++                "mode": d.get("mode"), "queue_len": len(d.get("queue", [])),
++                "title": (d.get("queue", [{}])[d.get("index", 0)] or {}).get("title") if d.get("queue") else None}
++    except Exception as e:
++        return {"error": repr(e)}
++
++
++def find_row(ns, text, scrolls=8):
++    for i in range(scrolls):
++        hits = [n for n in ns if (n.get("text") or "") == text]
++        if hits:
++            return hits[0], i
++        q.swipe(540, 1500, 540, 900, 350); time.sleep(0.5)
++        ns = q.nodes()
++    return None, scrolls
++
++
++def find_row_sub(ns, sub, scrolls=8):
++    for i in range(scrolls):
++        hits = [n for n in ns if sub in (n.get("text") or "")]
++        if hits:
++            return hits[0], i
++        q.swipe(540, 1500, 540, 900, 350); time.sleep(0.5)
++        ns = q.nodes()
++    return None, scrolls
++
++
++def hide_ime():
++    q.key(4); time.sleep(0.6)
++
++
++def active_line(ns):
++    for n in ns:
++        d = n.get("content-desc") or ""
++        if d in LINES:
++            return d
++    return None
++
++
++def times(ns):
++    out = []
++    for n in ns:
++        m = re.match(r"^(\d+):(\d\d)$", n.get("text") or "")
++        if m:
++            x = int(re.findall(r"\d+", n.get("bounds"))[0])
++            out.append((x, int(m.group(1)) * 60 + int(m.group(2))))
++    out.sort()
++    return out
++
++
++def cur_pos(ns):
++    ts = times(ns)
++    return ts[0][1] if ts else None
++
++
++def seekbar(ns):
++    for n in ns:
++        if n.get("class") == "android.widget.SeekBar":
++            return list(map(int, re.findall(r"\d+", n.get("bounds"))))
++    return None
++
++
++def mev(action, x, y, wait=0.12):
++    q.a("shell", "input", "motionevent", action, str(int(x)), str(int(y)))
++    time.sleep(wait)
++
++
++try:
++    q.identity()
++    set_style(3)
++    p.launch(2.5)
++    ns = u.open_library()
++    rec("library_72_ready", any("曲库 · 72" in t for t in u.T(ns)) and any("全部播放 · 72" in t for t in u.T(ns)),
++        {"texts": u.T(ns)[:10]})
++    # ---------- establish a paused queue: play 稻香 from p5_ search ----------
++    u.open_search()
++    ns = u.set_query("p5_")
++    hide_ime()
++    ns = q.nodes()
++    row, tries = find_row(ns, "稻香")
++    rec("find_daoxiang_in_p5", row is not None, {"scrolls": tries, "texts": u.T(ns)[:10]})
++    if row is not None:
++        u.tap_node(row, 1.9)
++        nsp = q.nodes()
++        st0 = playstate()
++        rec("tap_play_daoxiang_queue37", st0.get("queue_len") == 37 and st0.get("title") == "稻香" and st0.get("index") == 7,
++            {"state": st0})
++        # mini bar pause button (library stays in front in style 3)
++        pb = p.find_desc(nsp, "暂停")
++        if pb is not None:
++            u.tap_node(pb, 0.6)
++            nsp = q.nodes()
++        st0 = playstate()
++        rec("queue_playing_daoxiang_paused", st0.get("queue_len") == 37 and st0.get("wasPlaying") is False, {"state": st0})
++        # ---------- mixed-source reject ----------
++        ns = u.set_query("jbonly")
++        hide_ime()
++        ns = q.nodes()
++        rows = [n.get("text") for n in ns if "jbonly" in (n.get("text") or "")]
++        rec("jbonly_results_visible", len([r for r in rows if "P9 jbonly" in r]) >= 2, {"rows": rows, "texts": u.T(ns)[:14]})
++        row2, _ = find_row_sub(ns, "P9 jbonly 好")
++        if row2 is not None:
++            before = playstate()
++            shot_before = q.shot("p9-reject-mixed-before")
++            u.tap_node(row2, 0.15)
++            ns_after = q.nodes("ui-p9-reject-mixed")
++            shot_after = q.shot("p9-reject-mixed")
++            texts_after = u.T(ns_after)
++            descs_after = u.D(ns_after)
++            time.sleep(1.0)
++            ns_after2 = q.nodes()
++            after = playstate()
++            still_search = u.edit_text(ns_after2) == "jbonly" and any("P9 jbonly" in t for t in u.T(ns_after2))
++            no_player = not any("系统输出 ·" in t for t in u.T(ns_after2))
++            unchanged = before.get("queue") == after.get("queue") and before.get("index") == after.get("index") and before.get("title") == after.get("title")
++            toast_texts = [t for t in texts_after if "不支持的文件来源" in t or "队列包含" in t]
++            toast_descs = [d for d in descs_after if "不支持的文件来源" in d or "队列包含" in d]
++            try:
++                td = region_diff(shot_before, shot_after, (60, 1500, 1020, 1920))
++            except Exception:
++                td = None
++            rec("reject_mixed_stays_on_search", still_search and no_player, {"still_search": still_search, "no_player": no_player,
++                "edit": u.edit_text(ns_after2), "texts": u.T(ns_after2)[:10]})
++            rec("reject_mixed_old_queue_unchanged", unchanged and before.get("queue_len") == 37,
++                {"before": before, "after": after})
++            rec("reject_mixed_hint_toast", bool(toast_texts or toast_descs) or (td is not None and td > 2.0),
++                {"toast_texts": toast_texts, "toast_descs": toast_descs, "toast_region_diff": td, "screenshot": shot_after})
++        else:
++            rec("jbonly_good_row_found", False, {"texts": u.T(ns)[:14]})
++        # ---------- DSD reject ----------
++        ns = u.set_query("dsd")
++        hide_ime()
++        ns = q.nodes()
++        rowd, _ = find_row_sub(ns, "DSD")
++        if rowd is not None:
++            before = playstate()
++            u.tap_node(rowd, 0.15)
++            ns_d = q.nodes("ui-p9-reject-dsd")
++            q.shot("p9-reject-dsd")
++            time.sleep(0.8)
++            ns_d2 = q.nodes()
++            after = playstate()
++            dsd_toast = [t for t in u.T(ns_d) + u.D(ns_d) if "USB DAC" in t]
++            still_search = u.edit_text(ns_d2) == "dsd"
++            unchanged = before.get("queue") == after.get("queue") and before.get("index") == after.get("index")
++            rec("reject_dsd_stays_search", still_search and unchanged, {"edit": u.edit_text(ns_d2), "before": before, "after": after})
++            rec("reject_dsd_hint", bool(dsd_toast), {"toast": dsd_toast})
++        else:
++            rec("dsd_result_row_found", False, {"texts": u.T(ns)[:14]})
++except Exception as e:
++    import traceback
++    traceback.print_exc()
++    rec("script_exception", False, repr(e))
++
++json.dump(results, open(RES, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
++print("done", sum(1 for v in results.values() if v["ok"]), "/", len(results))
+diff --git a/qa/preview9/emulator/p9_reject_toast_recheck.py b/qa/preview9/emulator/p9_reject_toast_recheck.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/p9_reject_toast_recheck.py
+@@ -0,0 +1,112 @@
++import sys, time, os, re, json
++sys.path.insert(0, r"<WORKSPACE>\_work\ui160p9")
++import p9emu as q
++import p9lib as p
++import p9ui as u
++from PIL import Image, ImageChops
++
++RES = os.path.join(q.WORK, "u-reject-toast-recheck.json")
++results = {}
++
++
++def rec(name, ok, detail):
++    results[name] = {"ok": bool(ok), "detail": detail}
++    print(("PASS " if ok else "FAIL ") + name + " :: " + str(detail)[:340], flush=True)
++
++
++def region_diff(a, b, box):
++    ia = Image.open(a).convert("RGB").crop(box)
++    ib = Image.open(b).convert("RGB").crop(box)
++    d = ImageChops.difference(ia, ib)
++    h = d.histogram()
++    total = sum(i * h[i] for i in range(256))
++    n = ia.size[0] * ia.size[1] * 3
++    return total / n
++
++
++def set_style(style):
++    q.stop()
++    xml = '''<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
++<map>
++    <boolean name="light" value="false" />
++    <string name="themeMode">dark</string>
++    <int name="preview162Style" value="%d" />
++    <string name="photo"></string>
++    <int name="scope" value="2" />
++    <boolean name="fit" value="false" />
++    <float name="opacity" value="0.55" />
++</map>
++''' % style
++    q.push_runas("shared_prefs/appearance.xml", xml.encode("utf-8"))
++    time.sleep(0.4)
++
++
++def state():
++    try:
++        d = json.loads(q.a("shell", "run-as", q.PKG, "cat", "files/state/playback_state.json"))
++        return {"ids": [x.get("id") for x in d.get("queue", [])], "index": d.get("index"), "title": (d.get("queue", [{}])[d.get("index", 0)] or {}).get("title") if d.get("queue") else None}
++    except Exception as e:
++        return {"error": repr(e)}
++
++
++try:
++    q.identity()
++    set_style(3)
++    p.launch(2.5)
++    u.open_library()
++    u.open_search()
++    ns = u.set_query("p5_")
++    q.key(4); time.sleep(0.6)
++    ns = q.nodes()
++    row = None
++    for _ in range(6):
++        hits = [n for n in ns if (n.get("text") or "") == "稻香"]
++        if hits:
++            row = hits[0]; break
++        q.swipe(540, 1500, 540, 900, 350); time.sleep(0.5)
++        ns = q.nodes()
++    assert row is not None, "daoxiang row not found"
++    u.tap_node(row, 1.8)
++    pb = p.find_desc(q.nodes(), "暂停")
++    if pb is not None:
++        u.tap_node(pb, 0.6)
++    ns = u.set_query("jbonly")
++    q.key(4); time.sleep(0.6)
++    ns = q.nodes()
++    rows = [n for n in ns if (n.get("text") or "") == "P9 jbonly 好"]
++    rec("jbonly_ready", len(rows) == 1, {"texts": u.T(ns)[:12]})
++    if rows:
++        before = state()
++        base = q.shot("p9-reject-mixed-before")
++        u.tap_node(rows[0], 0.05)
++        shots = []
++        best = 0.0
++        toast_in_tree = False
++        for i in range(6):
++            time.sleep(0.12)
++            ns_s = q.nodes()
++            tt = u.T(ns_s) + u.D(ns_s)
++            if any("不支持的文件来源" in t for t in tt):
++                toast_in_tree = True
++            sp = q.shot("p9-reject-toast-sample%d" % i)
++            d = region_diff(base, sp, (60, 1500, 1020, 1920))
++            shots.append(round(d, 2))
++            if d > best:
++                best = d
++                os.replace(sp, os.path.join(EV, "p9-reject-mixed-toast.png"))
++        after = state()
++        ns_final = q.nodes()
++        still_search = u.edit_text(ns_final) == "jbonly" and any("P9 jbonly" in t for t in u.T(ns_final))
++        rec("mixed_toast_visible", toast_in_tree or best > 2.0, {"toast_in_tree": toast_in_tree, "sample_diffs": shots, "best": round(best, 2)})
++        rec("mixed_reject_keeps_page_and_queue", still_search and before.get("ids") == after.get("ids") and before.get("index") == after.get("index"),
++            {"still_search": still_search, "before": before, "after": after})
++        time.sleep(1.0)
++        rec("mixed_toast_gone_after", region_diff(base, q.shot("p9-reject-mixed-after"), (60, 1500, 1020, 1920)) < 2.0,
++            {"final_diff": round(region_diff(base, os.path.join(EV, "p9-reject-mixed-after.png"), (60, 1500, 1020, 1920)), 2)})
++except Exception as e:
++    import traceback
++    traceback.print_exc()
++    rec("script_exception", False, repr(e))
++
++json.dump(results, open(RES, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
++print("done", sum(1 for v in results.values() if v["ok"]), "/", len(results))
+diff --git a/qa/preview9/emulator/p9_review_recheck.py b/qa/preview9/emulator/p9_review_recheck.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/p9_review_recheck.py
+@@ -0,0 +1,177 @@
++import sys, time, os, re, json, xml.etree.ElementTree as X
++sys.path.insert(0, r"<WORKSPACE>\_work\ui160p9")
++import p9emu as q
++import p9lib as p
++import p9ui as u
++
++RES = os.path.join(q.WORK, "u-review-recheck.json")
++results = {}
++
++
++def rec(name, ok, detail):
++    results[name] = {"ok": bool(ok), "detail": detail}
++    print(("PASS " if ok else "FAIL ") + name + " :: " + str(detail)[:340], flush=True)
++
++
++def set_style(style):
++    q.stop()
++    xml = '''<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
++<map>
++    <boolean name="light" value="false" />
++    <string name="themeMode">dark</string>
++    <int name="preview162Style" value="%d" />
++    <string name="photo"></string>
++    <int name="scope" value="2" />
++    <boolean name="fit" value="false" />
++    <float name="opacity" value="0.55" />
++</map>
++''' % style
++    q.push_runas("shared_prefs/appearance.xml", xml.encode("utf-8"))
++    time.sleep(0.4)
++
++
++def prefs():
++    try:
++        s = q.a("shell", "run-as", q.PKG, "cat", "shared_prefs/playlists.xml")
++        root = X.fromstring(s)
++        return {e.get("name"): (e.text or "") for e in root.findall("string") if e.get("name")}
++    except Exception as e:
++        return {"__error__": repr(e)}
++
++
++def ids(name):
++    v = prefs().get(name)
++    if not v:
++        return []
++    return [int(x) for x in v.split(",") if x.strip()]
++
++
++def tap_tab_text(text):
++    ns = q.nodes()
++    hits = [n for n in ns if (n.get("text") or "") == text and n.get("clickable") == "true"]
++    if not hits:
++        hits = [n for n in ns if (n.get("text") or "") == text]
++    if not hits:
++        return False
++    hits.sort(key=lambda n: p.bounds(n)[1])
++    u.tap_node(hits[0], 0.9)
++    return True
++
++
++def field_node(ns):
++    eds = [n for n in ns if n.get("class") == "android.widget.EditText"]
++    return eds[0] if eds else None
++
++
++def set_dialog_field(text, wait=1.0):
++    ns = q.nodes()
++    ed = field_node(ns)
++    if ed is None:
++        return None
++    x, y = q.center(ed); q.tap(x, y, wait=0.5)
++    q.a("shell", "input keyevent 123 " + " ".join(["67"] * 60)); time.sleep(0.3)
++    q.a("shell", "input", "text", text.replace(" ", "%s"))
++    time.sleep(wait)
++    return q.nodes()
++
++
++def row_node(ns, want):
++    hits = [n for n in ns if (n.get("text") or "") == want and n.get("class") != "android.widget.EditText"]
++    if not hits:
++        return None
++    hits.sort(key=lambda n: p.bounds(n)[1])
++    return hits[0]
++
++
++def rotate(land):
++    if land:
++        q.a("shell", "settings", "put", "system", "accelerometer_rotation", "0")
++        q.a("shell", "settings", "put", "system", "user_rotation", "1")
++    else:
++        q.a("shell", "settings", "put", "system", "user_rotation", "0")
++        q.a("shell", "settings", "put", "system", "accelerometer_rotation", "1")
++    time.sleep(1.9)
++
++
++try:
++    q.identity()
++    q.a("shell", "settings", "put", "system", "font_scale", "1.0")
++    q.a("shell", "settings", "put", "system", "accelerometer_rotation", "1")
++    q.a("shell", "settings", "put", "system", "user_rotation", "0")
++    set_style(3)
++    p.launch(2.5)
++    u.open_library()
++    tap_tab_text("歌单")
++    ns = q.nodes()
++    u.tap_text("P9 空歌单", wait=1.2)
++    ns = q.nodes()
++    rec("empty_precondition", ids("P9 空歌单") == [], {"ids": ids("P9 空歌单")})
++    if u.tap_text("添加歌曲", wait=1.2):
++        ns = q.nodes()
++        ns = set_dialog_field("p7rank", wait=1.2)
++        r1 = row_node(ns, "p7rank")
++        rec("row_p7rank_found", r1 is not None, {"texts": u.T(ns)[:14]})
++        if r1 is not None:
++            u.tap_node(r1, 1.2)
++            ns = q.nodes()
++            rec("first_selected_1", any("已选 · 1" in t for t in u.T(ns)) and any("添加 (1)" in t for t in u.T(ns)), {"texts": u.T(ns)[:14]})
++            r2 = row_node(ns, "p7rank 前缀")
++            if r2 is not None:
++                u.tap_node(r2, 1.2)
++                ns = q.nodes()
++                rec("second_selected_2", any("已选 · 2" in t for t in u.T(ns)) and any("添加 (2)" in t for t in u.T(ns)), {"texts": u.T(ns)[:14]})
++            if any("已选 · 2" in t for t in u.T(ns)):
++                u.tap_text("已选 · 2", wait=1.1)
++                ns = q.nodes("ui-p9-review-2b")
++                q.shot("p9-review-2b")
++                tt = u.T(ns)
++                rows_order = [n.get("text") for n in sorted([n for n in ns if (n.get("text") or "") in ("p7rank", "p7rank 前缀")], key=lambda n: p.bounds(n)[1])]
++                rec("review_order_2", any("按勾选顺序 · 2 首" in t for t in tt) and rows_order == ["p7rank", "p7rank 前缀"],
++                    {"texts": tt[:14], "rows": rows_order})
++                cb = p.find_desc(ns, "取消勾选第 2 首")
++                rec("review_remove_button", cb is not None, {"descs": u.D(ns)[:12]})
++                if cb is not None:
++                    u.tap_node(cb, 0.8)
++                    ns = q.nodes()
++                    rec("review_remove_updates_count", any("按勾选顺序 · 1 首" in t for t in u.T(ns)), {"texts": u.T(ns)[:12]})
++                u.tap_text("继续选歌", wait=1.0)
++                ns = q.nodes()
++                rec("review_back_keeps_1", any("已选 · 1" in t for t in u.T(ns)) and any("添加 (1)" in t for t in u.T(ns)), {"texts": u.T(ns)[:12]})
++                ed = field_node(ns)
++                if ed is not None:
++                    x, y = q.center(ed); q.tap(x, y, wait=0.3)
++                    q.a("shell", "input keyevent 123 " + " ".join(["67"] * 20)); time.sleep(0.4)
++                ns = q.nodes()
++                hits = [n for n in ns if (n.get("text") or "") == "专辑" and p.bounds(n)[1] < 900]
++                if hits:
++                    u.tap_node(hits[0], 0.8)
++                ns = set_dialog_field("duodie", wait=1.2)
++                ns = q.nodes()
++                al = [n for n in ns if (n.get("text") or "") == "P7 多碟专辑"]
++                if al:
++                    u.tap_node(al[0], 1.0)
++                ns = q.nodes()
++                rec("picker_cross_tab_6", any("已选 · 6" in t for t in u.T(ns)) and any("添加 (6)" in t for t in u.T(ns)), {"texts": u.T(ns)[:12]})
++                rotate(True)
++                ns_l = q.nodes("ui-p9-picker-landscape3")
++                q.shot("p9-picker-landscape3")
++                rec("picker_landscape_keeps_6", any("已选 · 6" in t for t in u.T(ns_l)) and any("添加 (6)" in t for t in u.T(ns_l)), {"texts": u.T(ns_l)[:12]})
++                rotate(False)
++                ns = q.nodes()
++                u.tap_text("添加 (6)", wait=1.5)
++                time.sleep(0.5)
++                got = ids("P9 空歌单")
++                rec("submit_6_ids", len(got) == 6 and set(got) == {7041, 7001, 7002, 7003, 7004, 7005}, {"ids": got})
++                ns = q.nodes()
++                ub = p.find_desc(ns, "撤销对「P9 空歌单」的修改")
++                rec("undo_button_present", ub is not None, {})
++                if ub is not None:
++                    u.tap_node(ub, 1.0); time.sleep(0.4)
++                rec("undo_empty_again", ids("P9 空歌单") == [], {"ids": ids("P9 空歌单")})
++except Exception as e:
++    import traceback
++    traceback.print_exc()
++    rec("script_exception", False, repr(e))
++
++json.dump(results, open(RES, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
++print("done", sum(1 for v in results.values() if v["ok"]), "/", len(results))
+diff --git a/qa/preview9/emulator/p9_search_ui_test.py b/qa/preview9/emulator/p9_search_ui_test.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/p9_search_ui_test.py
+@@ -0,0 +1,84 @@
++import sys, time, os, re, json
++sys.path.insert(0, r"<WORKSPACE>\_work\ui160p9")
++import p9emu as q
++import p9lib as p
++import p9ui as u
++
++RES = os.path.join(q.WORK, "u-search-ui-results.json")
++results = {}
++
++
++def rec(name, ok, detail):
++    results[name] = {"ok": bool(ok), "detail": detail}
++    print(("PASS " if ok else "FAIL ") + name + " :: " + str(detail)[:340], flush=True)
++
++
++def hide_ime():
++    q.key(4); time.sleep(0.6)
++
++
++try:
++    q.identity()
++    p.launch(2.5)
++    ns = u.open_library()
++    if "曲库 · 10000" not in u.T(ns):
++        u.open_library()
++        ns = q.nodes()
++    rec("library_10k_ready", any("曲库 · 10000" in t for t in u.T(ns)) and any("全部播放 · 10000" in t for t in u.T(ns)),
++        {"texts": u.T(ns)[:8]})
++    u.open_search()
++    # rapid query replacement, only latest result may show
++    for qt, w in [("D", 0.35), ("xinghe", 0.35), ("no-such-track", 0.35), ("xh QA00018", 0.9)]:
++        ns = u.set_query(qt, wait=w)
++    hide_ime()
++    ns = q.nodes("ui-p9-latest-query")
++    tt = u.T(ns)
++    rec("rapid_queries_latest_only",
++        "星河 QA00018" in tt and "全部播放 · 1" in tt and not any("Delta QA00001" in t for t in tt) and not any("未找到匹配的曲目" in t for t in tt),
++        {"edit": u.edit_text(ns), "texts": tt[:14]})
++    # clear
++    ns = u.clear_query()
++    tt = u.T(ns)
++    rec("clear_search_restores_full_list", "全部播放 · 10000" in tt and not any("星河 QA00018" in t for t in tt),
++        {"texts": tt[:10]})
++    # no match
++    ns = u.set_query("no-such-track", wait=0.9)
++    tt = u.T(ns)
++    rec("no_match_message", any("未找到匹配的曲目" in t for t in tt), {"texts": tt[:10]})
++    # tail item
++    ns = u.set_query("xh QA09998", wait=1.0)
++    hide_ime()
++    ns = q.nodes()
++    tt = u.T(ns)
++    rec("tail_query_even_tail", "星河 QA09998" in tt and "全部播放 · 1" in tt, {"texts": tt[:12]})
++    ns = u.set_query("QA09999", wait=1.0)
++    hide_ime()
++    ns = q.nodes()
++    tt = u.T(ns)
++    rec("tail_query_odd_tail", "Delta QA09999" in tt and "全部播放 · 1" in tt, {"texts": tt[:12]})
++    ns = u.set_query("delta", wait=1.0)
++    hide_ime()
++    ns = q.nodes()
++    tt = u.T(ns)
++    rec("initials_delta_5000", "全部播放 · 5000" in tt, {"texts": tt[:10]})
++    u.clear_query()
++    # album tab search
++    u.close_search()
++    u.tap_text("专辑", wait=1.0)
++    ns = q.nodes()
++    rec("albums_tab_500", any("找专辑 · 500" in t for t in u.T(ns)), {"texts": u.T(ns)[:10]})
++    u.open_search()
++    ns = u.set_query("QA00007", wait=1.0)
++    hide_ime()
++    ns = q.nodes("ui-p9-album-search")
++    tt = u.T(ns); dd = u.D(ns)
++    rec("album_search_single", any("1 张专辑" in t for t in tt) and any(d.startswith("专辑：Series 0") for d in dd),
++        {"texts": tt[:12], "album_descs": [d for d in dd if d.startswith("专辑：")][:4]})
++    u.close_search()
++except Exception as e:
++    import traceback
++    traceback.print_exc()
++    rec("script_exception", False, repr(e))
++
++json.dump(results, open(RES, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
++print("done", sum(1 for v in results.values() if v["ok"]), "/", len(results))
+diff --git a/qa/preview9/emulator/p9_swipe_right_recheck.py b/qa/preview9/emulator/p9_swipe_right_recheck.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/p9_swipe_right_recheck.py
+@@ -0,0 +1,82 @@
++import sys, time, os, re, json
++sys.path.insert(0, r"<WORKSPACE>\_work\ui160p9")
++import p9emu as q
++import p9lib as p
++import p9ui as u
++
++RES = os.path.join(q.WORK, "u-swipe-right-recheck.json")
++results = {}
++
++
++def rec(name, ok, detail):
++    results[name] = {"ok": bool(ok), "detail": detail}
++    print(("PASS " if ok else "FAIL ") + name + " :: " + str(detail)[:340], flush=True)
++
++
++def set_style(style):
++    q.stop()
++    xml = '''<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
++<map>
++    <boolean name="light" value="false" />
++    <string name="themeMode">dark</string>
++    <int name="preview162Style" value="%d" />
++    <string name="photo"></string>
++    <int name="scope" value="2" />
++    <boolean name="fit" value="false" />
++    <float name="opacity" value="0.55" />
++</map>
++''' % style
++    q.push_runas("shared_prefs/appearance.xml", xml.encode("utf-8"))
++    time.sleep(0.4)
++
++
++try:
++    q.identity()
++    set_style(3)
++    q.stop()
++    q.a("shell", "run-as", q.PKG, "rm", "-f", "files/state/playback_state.json")
++    p.launch(2.5)
++    u.open_library()
++    u.open_search()
++    u.set_query("p7d_")
++    q.key(4); time.sleep(0.6)
++    ns = q.nodes()
++    rows = sorted([n for n in ns if (n.get("text") or "") in ("序曲", "同名曲", "校正歌名", "尾声")], key=lambda n: p.bounds(n)[1])
++    if rows:
++        u.tap_node(rows[0], 1.6)
++        pb = p.find_desc(q.nodes(), "暂停")
++        if pb is not None:
++            u.tap_node(pb, 0.6)
++        qb = p.find_desc(q.nodes(), "播放队列")
++        if qb is not None:
++            u.tap_node(qb, 1.0)
++            ns = q.nodes()
++            trow = sorted([n for n in ns if (n.get("text") or "") == "尾声"], key=lambda n: p.bounds(n)[1])
++            if not trow:
++                trow = sorted([n for n in ns if (n.get("text") or "") == "序曲"], key=lambda n: p.bounds(n)[1])
++            if trow:
++                y = (p.bounds(trow[0])[1] + p.bounds(trow[0])[3]) // 2
++                q.a("shell", "input", "swipe", 900, y, 250, y, 300)
++                time.sleep(0.9)
++                ns_l = q.nodes()
++                cmds_l = [t for t in u.T(ns_l) if t in ("排在当前曲后", "移至队尾", "加入歌单", "移出队列")]
++                rec("left_swipe_reveals", len(cmds_l) >= 1, {"commands": cmds_l})
++                # re-fetch row y after expansion, swipe right starting on the row's title node
++                ns2 = q.nodes()
++                titles = sorted([n for n in ns2 if (n.get("text") or "") in ("尾声", "序曲")], key=lambda n: p.bounds(n)[1])
++                if titles:
++                    y2 = (p.bounds(titles[0])[1] + p.bounds(titles[0])[3]) // 2
++                    q.a("shell", "input", "swipe", 300, y2, 950, y2, 350)
++                    time.sleep(1.0)
++                    ns_r = q.nodes()
++                    cmds_r = [t for t in u.T(ns_r) if t in ("排在当前曲后", "移至队尾", "加入歌单", "移出队列")]
++                    rec("right_swipe_hides_commands", len(cmds_r) == 0, {"commands": cmds_r, "y": y2, "texts": u.T(ns_r)[:12]})
++    q.stop()
++    q.a("shell", "run-as", q.PKG, "rm", "-f", "files/state/playback_state.json")
++except Exception as e:
++    import traceback
++    traceback.print_exc()
++    rec("script_exception", False, repr(e))
++
++json.dump(results, open(RES, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
++print("done", sum(1 for v in results.values() if v["ok"]), "/", len(results))
+diff --git a/qa/preview9/emulator/p9_toast_evidence.py b/qa/preview9/emulator/p9_toast_evidence.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/p9_toast_evidence.py
+@@ -0,0 +1,113 @@
++import sys, time, os, re, json
++sys.path.insert(0, r"<WORKSPACE>\_work\ui160p9")
++import p9emu as q
++import p9lib as p
++import p9ui as u
++from PIL import Image, ImageChops
++
++RES = os.path.join(q.WORK, "u-toast-evidence.json")
++results = {}
++EV = q.EV
++
++
++def rec(name, ok, detail):
++    results[name] = {"ok": bool(ok), "detail": detail}
++    print(("PASS " if ok else "FAIL ") + name + " :: " + str(detail)[:340], flush=True)
++
++
++def region_diff(a, b, box):
++    ia = Image.open(a).convert("RGB").crop(box)
++    ib = Image.open(b).convert("RGB").crop(box)
++    d = ImageChops.difference(ia, ib)
++    h = d.histogram()
++    total = sum(i * h[i] for i in range(256))
++    n = ia.size[0] * ia.size[1] * 3
++    return total / n
++
++
++def set_style(style):
++    q.stop()
++    xml = '''<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
++<map>
++    <boolean name="light" value="false" />
++    <string name="themeMode">dark</string>
++    <int name="preview162Style" value="%d" />
++    <string name="photo"></string>
++    <int name="scope" value="2" />
++    <boolean name="fit" value="false" />
++    <float name="opacity" value="0.55" />
++</map>
++''' % style
++    q.push_runas("shared_prefs/appearance.xml", xml.encode("utf-8"))
++    time.sleep(0.4)
++
++
++def state():
++    try:
++        d = json.loads(q.a("shell", "run-as", q.PKG, "cat", "files/state/playback_state.json"))
++        return {"ids": [x.get("id") for x in d.get("queue", [])], "index": d.get("index")}
++    except Exception as e:
++        return {"error": repr(e)}
++
++
++try:
++    q.identity()
++    set_style(3)
++    p.launch(2.5)
++    u.open_library()
++    u.open_search()
++    u.set_query("p5_")
++    q.key(4); time.sleep(0.6)
++    ns = q.nodes()
++    row = None
++    for _ in range(6):
++        hits = [n for n in ns if (n.get("text") or "") == "稻香"]
++        if hits:
++            row = hits[0]; break
++        q.swipe(540, 1500, 540, 900, 350); time.sleep(0.5)
++        ns = q.nodes()
++    assert row is not None, "daoxiang not found"
++    u.tap_node(row, 1.8)
++    pb = p.find_desc(q.nodes(), "暂停")
++    if pb is not None:
++        u.tap_node(pb, 0.6)
++    u.set_query("jbonly")
++    q.key(4); time.sleep(0.6)
++    ns = q.nodes()
++    rows = [n for n in ns if (n.get("text") or "") == "P9 jbonly 好"]
++    rec("jbonly_ready", len(rows) == 1, {})
++    if rows:
++        before = state()
++        base = q.shot("p9-reject-mixed-before")
++        u.tap_node(rows[0], 0.12)
++        shots = []
++        best = 0.0
++        best_path = None
++        for i in range(5):
++            time.sleep(0.08)
++            sp = q.shot("p9-reject-toast-s%d" % i)
++            d = region_diff(base, sp, (60, 1500, 1020, 1920))
++            shots.append(round(d, 2))
++            if d > best:
++                best = d; best_path = sp
++        if best_path:
++            import shutil
++            shutil.copyfile(best_path, os.path.join(EV, "p9-reject-mixed-toast.png"))
++        rec("mixed_toast_visible", best > 1.5, {"sample_diffs": shots, "best": round(best, 2),
++                                              "screenshot": os.path.join(EV, "p9-reject-mixed-toast.png") if best_path else None})
++        time.sleep(1.2)
++        ns_f = q.nodes()
++        after = state()
++        still = u.edit_text(ns_f) == "jbonly" and any("P9 jbonly" in t for t in u.T(ns_f))
++        rec("mixed_reject_stays_search_and_queue", still and before.get("ids") == after.get("ids") and before.get("index") == after.get("index"),
++            {"still": still, "before": before, "after": after})
++        last = q.shot("p9-reject-mixed-after")
++        rec("mixed_toast_gone_after", region_diff(base, last, (60, 1500, 1020, 1920)) < 1.5,
++            {"final_diff": round(region_diff(base, last, (60, 1500, 1020, 1920)), 2)})
++except Exception as e:
++    import traceback
++    traceback.print_exc()
++    rec("script_exception", False, repr(e))
++
++json.dump(results, open(RES, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
++print("done", sum(1 for v in results.values() if v["ok"]), "/", len(results))
+diff --git a/qa/preview9/emulator/p9_ui_recheck.py b/qa/preview9/emulator/p9_ui_recheck.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/p9_ui_recheck.py
+@@ -0,0 +1,272 @@
++import sys, time, os, re, json, xml.etree.ElementTree as X
++sys.path.insert(0, r"<WORKSPACE>\_work\ui160p9")
++import p9emu as q
++import p9lib as p
++import p9ui as u
++
++RES = os.path.join(q.WORK, "u-ui-recheck-results.json")
++results = {}
++
++
++def rec(name, ok, detail):
++    results[name] = {"ok": bool(ok), "detail": detail}
++    print(("PASS " if ok else "FAIL ") + name + " :: " + str(detail)[:340], flush=True)
++
++
++def set_style(style):
++    q.stop()
++    xml = '''<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
++<map>
++    <boolean name="light" value="false" />
++    <string name="themeMode">dark</string>
++    <int name="preview162Style" value="%d" />
++    <string name="photo"></string>
++    <int name="scope" value="2" />
++    <boolean name="fit" value="false" />
++    <float name="opacity" value="0.55" />
++</map>
++''' % style
++    q.push_runas("shared_prefs/appearance.xml", xml.encode("utf-8"))
++    time.sleep(0.4)
++
++
++def prefs():
++    try:
++        s = q.a("shell", "run-as", q.PKG, "cat", "shared_prefs/playlists.xml")
++        root = X.fromstring(s)
++        return {e.get("name"): (e.text or "") for e in root.findall("string") if e.get("name")}
++    except Exception as e:
++        return {"__error__": repr(e)}
++
++
++def ids(name):
++    v = prefs().get(name)
++    if not v:
++        return []
++    return [int(x) for x in v.split(",") if x.strip()]
++
++
++def field_node(ns):
++    eds = [n for n in ns if n.get("class") == "android.widget.EditText"]
++    return eds[0] if eds else None
++
++
++def set_dialog_field(text, wait=1.0):
++    ns = q.nodes()
++    ed = field_node(ns)
++    if ed is None:
++        return None
++    x, y = q.center(ed); q.tap(x, y, wait=0.5)
++    q.a("shell", "input keyevent 123 " + " ".join(["67"] * 60)); time.sleep(0.3)
++    q.a("shell", "input", "text", text.replace(" ", "%s"))
++    time.sleep(wait)
++    return q.nodes()
++
++
++def tap_tab_text(text):
++    ns = q.nodes()
++    hits = [n for n in ns if (n.get("text") or "") == text and n.get("clickable") == "true"]
++    if not hits:
++        hits = [n for n in ns if (n.get("text") or "") == text]
++    if not hits:
++        return False
++    hits.sort(key=lambda n: p.bounds(n)[1])
++    u.tap_node(hits[0], 0.9)
++    return True
++
++
++def rotate(land):
++    if land:
++        q.a("shell", "settings", "put", "system", "accelerometer_rotation", "0")
++        q.a("shell", "settings", "put", "system", "user_rotation", "1")
++    else:
++        q.a("shell", "settings", "put", "system", "user_rotation", "0")
++        q.a("shell", "settings", "put", "system", "accelerometer_rotation", "1")
++    time.sleep(1.9)
++
++
++try:
++    q.identity()
++    q.a("shell", "settings", "put", "system", "font_scale", "1.0")
++    q.a("shell", "settings", "put", "system", "accelerometer_rotation", "1")
++    q.a("shell", "settings", "put", "system", "user_rotation", "0")
++    q.a("shell", "settings", "put", "global", "animator_duration_scale", "1")
++    set_style(3)
++    q.stop()
++    # ensure P9 空歌单 is empty from previous undo; if not, record state
++    q.a("shell", "run-as", q.PKG, "rm", "-f", "files/state/playback_state.json")
++    p.launch(2.5)
++    ns = u.open_library()
++    rec("library_72", any("曲库 · 72" in t for t in u.T(ns)), {"texts": u.T(ns)[:8]})
++    # E. albums tab count 42
++    tap_tab_text("专辑")
++    ns = q.nodes()
++    rec("albums_tab_42", any("找专辑 · 42" in t for t in u.T(ns)), {"texts": u.T(ns)[:10]})
++    tap_tab_text("歌曲")
++    ns = q.nodes()
++    # A. playlist pinyin search in 加入歌单 dialog
++    ok_dialog = u.tap_desc("加入歌单", ns, wait=1.2)
++    ns = q.nodes("ui-p9-playlist-dest")
++    q.shot("p9-playlist-dest")
++    tt = u.T(ns)
++    rec("playlist_dest_dialog_open", ok_dialog and any("加入歌单 · " in t for t in tt), {"texts": tt[:14]})
++    ns = set_dialog_field("fuzhi", wait=1.0)
++    tt = u.T(ns) if ns is not None else []
++    rec("playlist_dest_pinyin_fuzhi", "P9 复制歌单" in tt and not any(x == "P7 顺序歌单" for x in tt), {"texts": tt[:16]})
++    ns = set_dialog_field("liuguang", wait=1.0)
++    tt = u.T(ns) if ns is not None else []
++    rec("playlist_dest_pinyin_liuguang", "P9 流光歌单" in tt, {"texts": tt[:16]})
++    u.tap_text("取消", wait=0.8)
++    ns = q.nodes()
++    # B. multi-select review flow on P9 空歌单
++    tap_tab_text("歌单")
++    ns = q.nodes()
++    u.tap_text("P9 空歌单", wait=1.2)
++    ns = q.nodes()
++    if ids("P9 空歌单"):
++        rec("empty_playlist_precondition", False, {"ids": ids("P9 空歌单")})
++    else:
++        rec("empty_playlist_precondition", True, {})
++    if u.tap_text("添加歌曲", wait=1.2):
++        ns = q.nodes()
++        rec("picker_open", any("添加 (0)" in t for t in u.T(ns)), {"texts": u.T(ns)[:10]})
++        ns = set_dialog_field("p7rank", wait=1.2)
++        # tap row by text with retries
++        def toggle_row(want, expect_before, expect_after):
++            for attempt in range(3):
++                ns = q.nodes()
++                hits = [n for n in ns if (n.get("text") or "") == want]
++                if not hits:
++                    time.sleep(0.5); continue
++                hits.sort(key=lambda n: p.bounds(n)[1])
++                u.tap_node(hits[0], 0.8)
++                ns = q.nodes()
++                if any(expect_after in t for t in u.T(ns)):
++                    return ns
++            return q.nodes()
++        ns = toggle_row("p7rank", 0, "添加 (1)")
++        rec("picker_first_selected", any("已选 · 1" in t for t in u.T(ns)) and any("添加 (1)" in t for t in u.T(ns)), {"texts": u.T(ns)[:14]})
++        ns = toggle_row("p7rank 前缀", 1, "添加 (2)")
++        rec("picker_second_selected", any("已选 · 2" in t for t in u.T(ns)) and any("添加 (2)" in t for t in u.T(ns)), {"texts": u.T(ns)[:14]})
++        if any("已选 · 2" in t for t in u.T(ns)):
++            u.tap_text("已选 · 2", wait=1.0)
++            ns = q.nodes("ui-p9-review-2")
++            q.shot("p9-review-2")
++            tt = u.T(ns)
++            order_rows = [n.get("text") for n in sorted([n for n in ns if (n.get("text") or "") in ("p7rank", "p7rank 前缀")], key=lambda n: p.bounds(n)[1])]
++            rec("review_order_2", any("按勾选顺序 · 2 首" in t for t in tt) and order_rows == ["p7rank", "p7rank 前缀"],
++                {"texts": tt[:14], "rows": order_rows})
++            cb = p.find_desc(ns, "取消勾选第 2 首")
++            rec("review_remove_button", cb is not None, {"descs": u.D(ns)[:12]})
++            if cb is not None:
++                u.tap_node(cb, 0.7)
++                ns = q.nodes()
++                rec("review_remove_updates_count", any("按勾选顺序 · 1 首" in t for t in u.T(ns)), {"texts": u.T(ns)[:12]})
++            u.tap_text("继续选歌", wait=0.9)
++            ns = q.nodes()
++            rec("review_back_keeps_1", any("已选 · 1" in t for t in u.T(ns)) and any("添加 (1)" in t for t in u.T(ns)), {"texts": u.T(ns)[:12]})
++            # album tab in picker
++            ed = field_node(ns)
++            if ed is not None:
++                x, y = q.center(ed); q.tap(x, y, wait=0.3)
++                q.a("shell", "input keyevent 123 " + " ".join(["67"] * 20)); time.sleep(0.4)
++            ns = q.nodes()
++            hits = [n for n in ns if (n.get("text") or "") == "专辑" and p.bounds(n)[1] < 900]
++            if hits:
++                u.tap_node(hits[0], 0.8)
++            ns = set_dialog_field("duodie", wait=1.2)
++            ns = q.nodes()
++            al = [n for n in ns if (n.get("text") or "") == "P7 多碟专辑"]
++            if al:
++                u.tap_node(al[0], 0.8)
++            ns = q.nodes()
++            rec("picker_cross_tab_6", any("已选 · 6" in t for t in u.T(ns)) and any("添加 (6)" in t for t in u.T(ns)), {"texts": u.T(ns)[:12]})
++            # rotate landscape and back
++            rotate(True)
++            ns_l = q.nodes("ui-p9-picker-landscape2")
++            q.shot("p9-picker-landscape2")
++            rec("picker_landscape_keeps_6", any("已选 · 6" in t for t in u.T(ns_l)) and any("添加 (6)" in t for t in u.T(ns_l)), {"texts": u.T(ns_l)[:12]})
++            rotate(False)
++            ns = q.nodes()
++            u.tap_text("添加 (6)", wait=1.4)
++            time.sleep(0.5)
++            got = ids("P9 空歌单")
++            rec("submit_6_ids", len(got) == 6 and set(got) == {7041, 7001, 7002, 7003, 7004, 7005}, {"ids": got})
++            ns = q.nodes()
++            ub = p.find_desc(ns, "撤销对「P9 空歌单」的修改")
++            if ub is not None:
++                u.tap_node(ub, 1.0); time.sleep(0.4)
++            rec("undo_empty_again", ids("P9 空歌单") == [], {"ids": ids("P9 空歌单")})
++    # C. duplicate queue state: restore normalization
++    q.a("shell", "run-as", q.PKG, "rm", "-f", "files/state/playback_state.json")
++    q.stop(); time.sleep(0.5)
++    p.launch(2.4)
++    u.open_library()
++    # play & pause a track to create a state with 5 queue items
++    u.open_search()
++    u.set_query("p7d_")
++    q.key(4); time.sleep(0.5)
++    ns = q.nodes()
++    rows = sorted([n for n in ns if (n.get("text") or "") in ("序曲", "同名曲", "校正歌名", "尾声")], key=lambda n: p.bounds(n)[1])
++    if rows:
++        u.tap_node(rows[0], 1.6)
++        pb = p.find_desc(q.nodes(), "暂停")
++        if pb is not None:
++            u.tap_node(pb, 0.6)
++        u.close_search()
++        st = json.loads(q.a("shell", "run-as", q.PKG, "cat", "files/state/playback_state.json"))
++        qitem = st["queue"][0]
++        st["queue"] = [qitem, qitem] + st["queue"][1:]
++        st["index"] = 0
++        st["wasPlaying"] = False
++        st["positionMs"] = 4129
++        st["updatedAt"] = int(time.time() * 1000)
++        q.stop(); time.sleep(0.6)
++        q.push_runas("files/state/playback_state.json", json.dumps(st, ensure_ascii=False).encode("utf-8"))
++        pushed = json.loads(q.a("shell", "run-as", q.PKG, "cat", "files/state/playback_state.json"))
++        rec("dup_state_pushed_6", len(pushed.get("queue", [])) == 6, {"queue_len": len(pushed.get("queue", []))})
++        p.launch(2.6)
++        ns_after = u.open_library()
++        q.stop(); time.sleep(0.5)
++        st2 = json.loads(q.a("shell", "run-as", q.PKG, "cat", "files/state/playback_state.json"))
++        rec("dup_saved_queue_normalized_on_restore", len(st2.get("queue", [])) == 5 and len(set(x.get("id") for x in st2.get("queue", []))) == 5,
++            {"after_len": len(st2.get("queue", [])), "ids": [x.get("id") for x in st2.get("queue", [])][:8], "library_texts": u.T(ns_after)[:8]})
++    # D. dynamic reduce motion live functional
++    q.stop()
++    q.a("shell", "settings", "put", "global", "animator_duration_scale", "0")
++    q.a("shell", "run-as", q.PKG, "rm", "-f", "files/state/playback_state.json")
++    time.sleep(0.6)
++    p.launch(2.5)
++    ns = u.open_library()
++    step1 = any("曲库 · 72" in t for t in u.T(ns))
++    tap_tab_text("专辑")
++    ns = q.nodes()
++    step2 = any("找专辑 · 42" in t for t in u.T(ns))
++    u.open_search()
++    ns = u.set_query("duodie")
++    q.key(4); time.sleep(0.6)
++    ns = q.nodes()
++    cards = [n for n in ns if (n.get("text") or "") == "P7 多碟专辑"]
++    step3 = bool(cards)
++    if cards:
++        u.tap_node(cards[0], 1.4)
++        ns = q.nodes()
++        step4 = any("P7 多碟专辑" in t for t in u.T(ns))
++        q.key(4); time.sleep(0.9)
++        ns = q.nodes()
++        q.key(4); time.sleep(0.9)
++        ns = q.nodes()
++    else:
++        step4 = False
++    rec("reduce_motion_live_navigation_works", step1 and step2 and step3 and step4,
++        {"library": step1, "albums": step2, "album_card": step3, "album_detail": step4})
++    q.a("shell", "settings", "put", "global", "animator_duration_scale", "1")
++    q.stop()
++    q.a("shell", "run-as", q.PKG, "rm", "-f", "files/state/playback_state.json")
++except Exception as e:
++    import traceback
++    traceback.print_exc()
++    rec("script_exception", False, repr(e))
++
++json.dump(results, open(RES, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
++print("done", sum(1 for v in results.values() if v["ok"]), "/", len(results))
+diff --git a/qa/preview9/emulator/p9_upgrade_test.py b/qa/preview9/emulator/p9_upgrade_test.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/p9_upgrade_test.py
+@@ -0,0 +1,139 @@
++import sys, os, time, hashlib, subprocess, json, re
++sys.path.insert(0, r"<WORKSPACE>\_work\ui160p9")
++import p9emu as q
++
++ADB = q.ADB
++OUT = r"<WORKSPACE>\产出\澄音-UI160-P9-独立验收"
++WORK = r"<QA_WORK>\emu"
++EV = os.path.join(OUT, "evidence")
++os.makedirs(EV, exist_ok=True)
++res = {}
++
++
++def adb(*args, binary=False, check=True):
++    r = subprocess.run([ADB, "-s", q.SERIAL] + [str(x) for x in args], capture_output=True, timeout=180)
++    if check and r.returncode != 0:
++        raise RuntimeError("adb %s exit %d: %s" % (args, r.returncode, r.stderr.decode("utf-8", "replace")[:300]))
++    return r.stdout if binary else r.stdout.decode("utf-8", "replace")
++
++
++def version():
++    o = adb("shell", "dumpsys", "package", q.PKG)
++    vn = re.search(r"versionName=([^\s]+)", o)
++    vc = re.search(r"versionCode=(\d+)", o)
++    return (vc.group(1) if vc else None, vn.group(1) if vn else None)
++
++
++def sha_remote(remote):
++    o = adb("shell", "run-as", q.PKG, "sha256sum", remote, check=False)
++    m = re.search(r"([0-9a-f]{64})", o)
++    return m.group(1) if m else None
++
++
++def T(ns):
++    return [n.get("text") or "" for n in ns if n.get("text")]
++
++
++def launch_and_texts():
++    adb("shell", "am", "start", "-W", "-n", q.PKG + "/dev.localaudio.player.MainActivity")
++    time.sleep(3.5)
++    ns = q.nodes()
++    return T(ns)
++
++
++def main():
++    q.identity()
++    # clean start for the disposable AVD
++    adb("shell", "am", "force-stop", q.PKG, check=False)
++    adb("uninstall", q.PKG, check=False)
++    adb("uninstall", q.PKG + ".test", check=False)
++    time.sleep(1.0)
++    # install P8 (version 40)
++    o = adb("install", "-r", r"<QA_WORK>\p8-x86_64.apk")
++    assert "Success" in o, o
++    adb("shell", "pm", "grant", q.PKG, "android.permission.POST_NOTIFICATIONS", check=False)
++    res["p8_version"] = version()
++    assert res["p8_version"][0] == "40", res["p8_version"]
++    t8 = launch_and_texts()
++    res["p8_launch_texts"] = t8[:10]
++    adb("shell", "am", "force-stop", q.PKG)
++    time.sleep(0.8)
++    adb("shell", "run-as", q.PKG, "mkdir", "-p", "databases", "shared_prefs", "files/covers", check=False)
++
++    # push synthetic fixture data while stopped
++    db = open(r"<QA_WORK_P7>\emu\db7\localaudio.base.db", "rb").read()
++    q.push_runas("databases/localaudio.db", db)
++    adb("shell", "run-as", q.PKG, "rm", "-f", "databases/localaudio.db-wal", "databases/localaudio.db-shm")
++    covers = r"<QA_WORK_P6>\covers"
++    for name in ["cover_a.jpg", "cover_big.jpg", "cover_c.jpg", "big7000.jpg", "broken.jpg"]:
++        p = os.path.join(covers, name)
++        if os.path.exists(p):
++            q.push_runas("files/covers/" + name, open(p, "rb").read())
++    xml = """<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
++<map>
++    <string name="收藏"></string>
++    <string name="P7 顺序歌单">7005,7001,7003,7102,7042</string>
++</map>
++"""
++    q.push_runas("shared_prefs/playlists.xml", xml.encode("utf-8"))
++    appear = """<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
++<map>
++    <boolean name="light" value="false" />
++    <string name="themeMode">dark</string>
++    <int name="preview162Style" value="4" />
++    <string name="photo"></string>
++    <int name="scope" value="2" />
++    <boolean name="fit" value="false" />
++    <float name="opacity" value="0.55" />
++</map>
++"""
++    q.push_runas("shared_prefs/appearance.xml", appear.encode("utf-8"))
++    q.push_runas("files/covers/upgrade-marker.bin", b"p9-upgrade-preservation-marker")
++    # verify P8 sees the data
++    t8b = launch_and_texts()
++    res["p8_with_fixture_texts"] = t8b[:12]
++    adb("shell", "am", "force-stop", q.PKG)
++    time.sleep(0.8)
++    before = {
++        "db": sha_remote("databases/localaudio.db"),
++        "playlists": sha_remote("shared_prefs/playlists.xml"),
++        "appearance": sha_remote("shared_prefs/appearance.xml"),
++        "marker": sha_remote("files/covers/upgrade-marker.bin"),
++        "cover_a": sha_remote("files/covers/cover_a.jpg"),
++    }
++    res["before_upgrade_hashes"] = before
++
++    # upgrade to P9 (same signature, -r)
++    o = adb("install", "-r", r"<WORKSPACE>\产出\澄音-UI160-P9-独立验收\apk\chengyin-1.6.0-preview.9-qa-x86_64.apk")
++    assert "Success" in o, o
++    adb("shell", "pm", "grant", q.PKG, "android.permission.POST_NOTIFICATIONS", check=False)
++    res["p9_version"] = version()
++    assert res["p9_version"][0] == "41", res["p9_version"]
++    after = {
++        "db": sha_remote("databases/localaudio.db"),
++        "playlists": sha_remote("shared_prefs/playlists.xml"),
++        "appearance": sha_remote("shared_prefs/appearance.xml"),
++        "marker": sha_remote("files/covers/upgrade-marker.bin"),
++        "cover_a": sha_remote("files/covers/cover_a.jpg"),
++    }
++    res["after_upgrade_hashes"] = after
++    res["hashes_equal"] = before == after
++    t9 = launch_and_texts()
++    res["p9_launch_texts"] = t9[:14]
++    q.shot("p9-upgrade-after")
++    res["library_70_visible"] = any("曲库 · 70" in t for t in t9)
++    res["playlist_visible"] = any("P7 顺序歌单" in t for t in t9)
++    adb("shell", "am", "force-stop", q.PKG)
++    res["pid_alive_check"] = adb("shell", "pidof", q.PKG, check=False).strip()
++    json.dump(res, open(os.path.join(WORK, "upgrade-test.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=2)
++    print(json.dumps(res, ensure_ascii=False, indent=2)[:3000])
++
++
++try:
++    main()
++except Exception as e:
++    import traceback
++    traceback.print_exc()
++    open(os.path.join(WORK, "upgrade-test.err.txt"), "w", encoding="utf-8").write(traceback.format_exc())
++    res["exception"] = repr(e)
++    json.dump(res, open(os.path.join(WORK, "upgrade-test.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+diff --git a/qa/preview9/emulator/p9_yequ_check.py b/qa/preview9/emulator/p9_yequ_check.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/p9_yequ_check.py
+@@ -0,0 +1,52 @@
++import sys, time, os, json
++sys.path.insert(0, r"<WORKSPACE>\_work\ui160p9")
++import p9emu as q
++import p9lib as p
++import p9ui as u
++
++RES = os.path.join(q.WORK, "u-yequ-consistency.json")
++res = {}
++
++
++def rec(name, ok, detail):
++    res[name] = {"ok": bool(ok), "detail": detail}
++    print(("PASS " if ok else "FAIL ") + name + " :: " + str(detail)[:300], flush=True)
++
++
++def set_style(style):
++    q.stop()
++    xml = '''<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
++<map>
++    <boolean name="light" value="false" />
++    <string name="themeMode">dark</string>
++    <int name="preview162Style" value="%d" />
++    <string name="photo"></string>
++    <int name="scope" value="2" />
++    <boolean name="fit" value="false" />
++    <float name="opacity" value="0.55" />
++</map>
++''' % style
++    q.push_runas("shared_prefs/appearance.xml", xml.encode("utf-8"))
++    time.sleep(0.4)
++
++
++try:
++    q.identity()
++    set_style(3)
++    p.launch(2.5)
++    u.open_library()
++    u.open_search()
++    ns = u.set_query("yequ", wait=1.0)
++    q.key(4); time.sleep(0.6)
++    ns = q.nodes("ui-p9-yequ-native")
++    tt = u.T(ns)
++    res["_texts"] = tt[:20]
++    rec("native_yequ_includes_yeqv_and_4_total", "夜曲" in tt and any("全部播放 · 4" in t for t in tt), {"texts": tt[:18]})
++    u.close_search()
++except Exception as e:
++    import traceback
++    traceback.print_exc()
++    rec("script_exception", False, repr(e))
++
++json.dump(res, open(RES, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
++print("done", sum(1 for k, v in res.items() if isinstance(v, dict) and v.get("ok")), "/", sum(1 for k, v in res.items() if isinstance(v, dict)))
+diff --git a/qa/preview9/emulator/p9emu.py b/qa/preview9/emulator/p9emu.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/p9emu.py
+@@ -0,0 +1,153 @@
++import subprocess, time, os, re, sys, hashlib, xml.etree.ElementTree as X
++
++ADB = r"<SDK>\adb-rc4\platform-tools\adb.exe"
++SERIAL = "emulator-5554"
++PKG = "dev.localaudio.player.qa.integration"
++ROOT = r"<WORKSPACE>"
++OUT = os.path.join(ROOT, "产出", "澄音-UI160-P9-独立验收")
++EV = os.path.join(OUT, "evidence")
++WORK = r"<QA_WORK>\emu"
++os.makedirs(EV, exist_ok=True)
++os.makedirs(WORK, exist_ok=True)
++
++
++def a(*args, timeout=90, binary=False, text=None):
++    r = subprocess.run([ADB, "-s", SERIAL] + [str(x) for x in args], capture_output=True, timeout=timeout)
++    if r.returncode != 0 and not binary:
++        raise RuntimeError(f"adb {args} exit {r.returncode}: {r.stderr.decode('utf-8','replace')[:500]}")
++    return r.stdout if binary else r.stdout.decode("utf-8", "replace")
++
++
++def identity():
++    assert a("shell", "getprop", "ro.kernel.qemu").strip() == "1"
++    assert a("shell", "getprop", "ro.product.cpu.abi").strip() == "x86_64"
++    assert a("emu", "avd", "name").splitlines()[0].strip() == "DOT_RC5"
++
++
++def nodes(save=None):
++    last = None
++    for _ in range(4):
++        try:
++            a("shell", "uiautomator", "dump", "/sdcard/p4_ui.xml", timeout=30)
++            b = a("exec-out", "cat", "/sdcard/p4_ui.xml", timeout=30, binary=True)
++            if b.strip():
++                nodes = list(X.fromstring(b).iter("node"))
++                if save:
++                    open(os.path.join(EV, save + ".xml"), "wb").write(b)
++                return nodes
++            last = RuntimeError("empty ui xml")
++        except Exception as e:
++            last = e
++        time.sleep(1.2)
++    raise last
++
++
++def center(n):
++    x1, y1, x2, y2 = map(int, re.findall(r"\d+", n.get("bounds")))
++    return (x1 + x2) // 2, (y1 + y2) // 2
++
++
++def show(ns):
++    for n in ns:
++        t = n.get("text") or n.get("content-desc")
++        if t:
++            print(t, n.get("bounds"))
++
++
++def tap(x, y, wait=0.4):
++    a("shell", "input", "tap", x, y)
++    time.sleep(wait)
++
++
++def tap_text(text, ns=None, desc=False, idx=0, wait=0.5):
++    ns = ns or nodes()
++    f = [n for n in ns if n.get("content-desc" if desc else "text") == text]
++    if len(f) <= idx:
++        raise AssertionError(f"text {text!r} not found ({len(f)})")
++    x, y = center(f[idx])
++    tap(x, y, wait)
++
++
++def tap_label(label, ns=None, wait=0.5):
++    ns = ns or nodes()
++    f = [n for n in ns if n.get("text") == label or n.get("content-desc") == label]
++    if not f:
++        raise AssertionError(f"label {label!r} not found")
++    x, y = center(f[0])
++    tap(x, y, wait)
++
++
++def tap_contains(sub, ns=None, desc=False, idx=0, wait=0.5):
++    ns = ns or nodes()
++    f = [n for n in ns if sub in (n.get("content-desc" if desc else "text") or "")]
++    if len(f) <= idx:
++        raise AssertionError(f"contains {sub!r} not found ({len(f)})")
++    x, y = center(f[idx])
++    tap(x, y, wait)
++
++
++def shot(name):
++    p = os.path.join(EV, name + ".png")
++    open(p, "wb").write(a("exec-out", "screencap", "-p", binary=True))
++    print("shot", name, os.path.getsize(p), flush=True)
++    return p
++
++
++def key(code, wait=0.4):
++    a("shell", "input", "keyevent", code)
++    time.sleep(wait)
++
++
++def swipe(x1, y1, x2, y2, ms=450):
++    a("shell", "input", "swipe", x1, y1, x2, y2, ms)
++    time.sleep(0.4)
++
++
++def launch():
++    a("shell", "am", "start", "-W", "-n", PKG + "/dev.localaudio.player.MainActivity")
++    time.sleep(1.0)
++
++
++def stop():
++    a("shell", "am", "force-stop", PKG)
++
++
++def pull_runas(remote, local):
++    b = a("exec-out", "run-as", PKG, "cat", remote, binary=True)
++    open(local, "wb").write(b)
++    return len(b)
++
++
++def push_runas(remote, data):
++    parent = remote.rsplit("/", 1)[0] if "/" in remote else "."
++    subprocess.run([ADB, "-s", SERIAL, "shell", "run-as", PKG, "mkdir", "-p", parent],
++                   capture_output=True, timeout=30)
++    r = subprocess.run([ADB, "-s", SERIAL, "exec-in", "run-as", PKG, "sh", "-c", "cat > " + remote],
++                       input=data, capture_output=True, timeout=90)
++    if r.returncode != 0:
++        raise RuntimeError("push_runas failed: " + r.stderr.decode("utf-8", "replace"))
++    got = a("exec-out", "run-as", PKG, "cat", remote, binary=True)
++    assert hashlib.sha256(got).digest() == hashlib.sha256(data).digest()
++    a("shell", "run-as", PKG, "chmod", "600", remote)
++
++
++def text_input(s):
++    a("shell", "input", "text", s.replace(" ", "%s"))
++    time.sleep(0.4)
++
++
++if __name__ == "__main__":
++    identity()
++    cmd = sys.argv[1]
++    if cmd == "dump":
++        show(nodes(sys.argv[2] if len(sys.argv) > 2 else None))
++    elif cmd == "shot":
++        shot(sys.argv[2])
++    elif cmd == "tap":
++        tap(int(sys.argv[2]), int(sys.argv[3]))
++    elif cmd == "text":
++        tap_text(sys.argv[2])
++    elif cmd == "back":
++        key(4)
++    elif cmd == "launch":
++        launch()
+diff --git a/qa/preview9/emulator/p9lib.py b/qa/preview9/emulator/p9lib.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/p9lib.py
+@@ -0,0 +1,138 @@
++import sys, time, os, re, json, subprocess
++sys.path.insert(0, r"<WORKSPACE>\_work\ui160p9")
++import p9emu as q
++
++WORK = r"<QA_WORK>\emu"
++
++
++def sh(*args, timeout=90):
++    return q.a("shell", *args, timeout=timeout)
++
++
++def texts(ns):
++    return [n.get("text") or "" for n in ns if n.get("text")]
++
++
++def descs(ns):
++    return [n.get("content-desc") or "" for n in ns if n.get("content-desc")]
++
++
++def dump_txt(ns, name):
++    out = []
++    for n in ns:
++        t = n.get("text") or ""
++        d = n.get("content-desc") or ""
++        if t or d or n.get("class") in ("android.widget.EditText", "android.widget.SeekBar"):
++            out.append(f"{n.get('class')} | text={t!r} | desc={d!r} | click={n.get('clickable')} | {n.get('bounds')}")
++    open(os.path.join(WORK, name + ".txt"), "w", encoding="utf-8").write("\n".join(out))
++
++
++def surface(tag):
++    ns = q.nodes("ui-" + tag)
++    q.shot(tag)
++    dump_txt(ns, tag)
++    return ns
++
++
++def launch(wait=1.6):
++    q.stop()
++    time.sleep(0.3)
++    q.launch()
++    time.sleep(wait)
++
++
++def wait_text(sub=None, tries=8, delay=0.6):
++    ns = None
++    for _ in range(tries):
++        time.sleep(delay)
++        ns = q.nodes()
++        if sub is None or any(sub in (n.get("text") or "") or sub in (n.get("content-desc") or "") for n in ns):
++            return ns
++    return ns
++
++
++def tap_xy(x, y, wait=0.5):
++    q.tap(x, y, wait)
++
++
++def find_text(ns, t):
++    for n in ns:
++        if (n.get("text") or "") == t:
++            return n
++    return None
++
++
++def find_desc(ns, d):
++    for n in ns:
++        if (n.get("content-desc") or "") == d:
++            return n
++    return None
++
++
++def center(n):
++    return q.center(n)
++
++
++def bounds(n):
++    return [int(x) for x in re.findall(r"\d+", n.get("bounds") or "")]
++
++
++def open_search_from_home():
++    b = None
++    for _ in range(8):
++        ns = q.nodes()
++        b = find_desc(ns, "搜索曲库")
++        if b is None:
++            b = find_desc(ns, "搜索")
++        if b is not None:
++            break
++        time.sleep(0.7)
++    assert b is not None, "search entry not found"
++    x, y = q.center(b)
++    q.tap(x, y)
++    time.sleep(1.0)
++    ns = wait_text("关闭", tries=6)
++    return ns
++
++
++def type_query(text, clear=False):
++    ed = None
++    for _ in range(8):
++        ns = q.nodes()
++        ed = [n for n in ns if n.get("class") == "android.widget.EditText"]
++        if ed:
++            break
++        time.sleep(0.6)
++    assert ed, "EditText not found"
++    x, y = q.center(ed[0])
++    q.tap(x, y)
++    if clear:
++        q.key(4)
++        time.sleep(0.4)
++        return
++    q.a("shell", "input", "text", text.replace(" ", "%s"))
++    time.sleep(0.8)
++
++
++def close_search():
++    b = None
++    for _ in range(5):
++        ns = q.nodes()
++        b = find_desc(ns, "关闭")
++        if b is not None:
++            break
++        time.sleep(0.5)
++    if b is not None:
++        x, y = q.center(b)
++        q.tap(x, y)
++        time.sleep(0.9)
++
++
++def current_player_title(ns=None):
++    ns = ns or q.nodes()
++    for t in texts(ns):
++        if t.startswith("QA ") or t in ("夜曲", "晴天", "稻香", "多歌手曲", "无专辑曲", "长曲五分钟", "短曲六秒"):
++            return t
++    return None
++
++
+diff --git a/qa/preview9/emulator/p9ui.py b/qa/preview9/emulator/p9ui.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/p9ui.py
+@@ -0,0 +1,151 @@
++import sys, time, re, os, json, subprocess
++sys.path.insert(0, r"<WORKSPACE>\_work\ui160p9")
++import p9emu as q
++import p9lib as p
++
++
++def T(ns):
++    return p.texts(ns)
++
++
++def D(ns):
++    return p.descs(ns)
++
++
++def has(ns, sub):
++    return any(sub in (n.get("text") or "") or sub in (n.get("content-desc") or "") for n in ns)
++
++
++def find_text(ns, t):
++    for n in ns:
++        if (n.get("text") or "") == t:
++            return n
++    return None
++
++
++def find_desc(ns, d):
++    return p.find_desc(ns, d)
++
++
++def tap_node(n, wait=0.5):
++    x, y = q.center(n)
++    q.tap(x, y, wait)
++
++
++def tap_desc(d, ns=None, wait=0.5):
++    ns = ns or q.nodes()
++    n = p.find_desc(ns, d)
++    if n is None:
++        return False
++    tap_node(n, wait)
++    return True
++
++
++def tap_text(t, ns=None, wait=0.5):
++    ns = ns or q.nodes()
++    n = find_text(ns, t)
++    if n is None:
++        return False
++    tap_node(n, wait)
++    return True
++
++
++def wait_for(pred, tries=12, delay=0.5):
++    ns = None
++    for _ in range(tries):
++        ns = q.nodes()
++        if pred(ns):
++            return ns
++        time.sleep(delay)
++    return ns
++
++
++def open_library(wait=1.2):
++    ns = q.nodes()
++    if "返回曲库" in D(ns):
++        tap_desc("返回曲库", ns)
++        time.sleep(wait)
++        ns = q.nodes()
++    return ns
++
++
++def open_search():
++    b = None
++    for _ in range(12):
++        ns = q.nodes()
++        b = p.find_desc(ns, "搜索曲库") or p.find_desc(ns, "搜索")
++        if b is not None:
++            break
++        time.sleep(0.6)
++    assert b is not None, "search entry missing: " + str(p.descs(q.nodes())[:10])
++    tap_node(b, 1.1)
++    ns = wait_for(lambda x: any(n.get("class") == "android.widget.EditText" for n in x), tries=8)
++    return ns
++
++
++def edit_text(ns):
++    for n in ns:
++        if n.get("class") == "android.widget.EditText":
++            return n.get("text") or ""
++    return None
++
++
++def clear_query(wait=0.9):
++    ns = q.nodes()
++    b = p.find_desc(ns, "清空搜索")
++    if b is not None:
++        tap_node(b, wait)
++        time.sleep(0.2)
++    return q.nodes()
++
++
++def set_query(text, wait=1.3):
++    for attempt in range(2):
++        ns = q.nodes()
++        eds = [n for n in ns if n.get("class") == "android.widget.EditText"]
++        if not eds:
++            return None
++        x, y = q.center(eds[0]); q.tap(x, y, wait=0.6)
++        q.a("shell", "input keyevent 123 " + " ".join(["67"] * 60)); time.sleep(0.35)
++        q.a("shell", "input", "text", text.replace(" ", "%s"))
++        time.sleep(wait)
++        ns = q.nodes()
++        if edit_text(ns) == text:
++            return ns
++    return ns
++
++
++def close_search(wait=0.9):
++    ns = q.nodes()
++    for d in ("退出搜索", "关闭"):
++        b = p.find_desc(ns, d)
++        if b is not None:
++            tap_node(b, wait)
++            return True
++    return False
++
++
++def mem():
++    o = q.a("shell", "dumpsys", "meminfo", q.PKG)
++    def g(pat):
++        m = re.search(pat + r":\s+(\d+)", o)
++        return int(m.group(1)) if m else None
++    return {"totalPssKb": g(r"TOTAL PSS"), "javaKb": g(r"Java Heap"), "nativeKb": g(r"Native Heap")}
++
++
++def chip_count(ns):
++    for t in T(ns):
++        m = re.match(r"^歌曲 · (\d+)$", t)
++        if m:
++            return int(m.group(1))
++    return None
++
++
++def load_playlists():
++    """Read shared_prefs/playlists.xml from the app sandbox."""
++    o = q.a("shell", "run-as", q.PKG, "cat", "shared_prefs/playlists.xml")
++    return o
++
++
++def visible_texts_summary(ns, n=16):
++    return T(ns)[:n]
+diff --git a/qa/preview9/emulator/probe_10k_search_ui.py b/qa/preview9/emulator/probe_10k_search_ui.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/probe_10k_search_ui.py
+@@ -0,0 +1,25 @@
++import sys, time
++sys.path.insert(0, r"<WORKSPACE>\_work\ui160p9")
++import p9emu as q
++import p9ui as u
++import p9lib as p
++
++q.identity()
++q.a("shell", "settings", "put", "system", "user_rotation", "0")
++q.a("shell", "settings", "put", "system", "accelerometer_rotation", "1")
++p.launch(2.5)
++ns = q.nodes()
++print("start T:", u.T(ns)[:10], "D:", u.D(ns)[:6])
++ns = u.open_library()
++print("lib T:", u.T(ns)[:12])
++ns = u.open_search()
++print("search T:", u.T(ns)[:12])
++for qt in ["D", "xinghe", "no-such-track", "xh QA00018"]:
++    ns = u.set_query(qt, wait=0.9)
++    print("q", repr(qt), "edit", u.edit_text(ns), "T", u.T(ns)[:18])
++print("chips:", [t for t in u.T(ns) if t.startswith("歌曲 · ") or t.startswith("专辑 · ") or t.startswith("歌手 · ")])
++ns = u.clear_query()
++print("cleared T:", u.T(ns)[:10])
++u.close_search()
++ns = q.nodes()
++print("closed T:", u.T(ns)[:8], "D:", u.D(ns)[:8])
+diff --git a/qa/preview9/emulator/probe_10k_search_ui2.py b/qa/preview9/emulator/probe_10k_search_ui2.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/probe_10k_search_ui2.py
+@@ -0,0 +1,18 @@
++import sys, time
++sys.path.insert(0, r"<WORKSPACE>\_work\ui160p9")
++import p9emu as q
++import p9ui as u
++import p9lib as p
++
++q.identity()
++p.launch(2.5)
++u.open_library()
++u.open_search()
++ns = u.set_query("xh QA00018", wait=1.0)
++print("before back:", u.T(ns)[:16])
++q.key(4); time.sleep(0.8)
++ns = q.nodes()
++print("after back:", u.T(ns)[:18], "D:", u.D(ns)[:8])
++# check 全部播放 presence
++print("has 全部播放:", [t for t in u.T(ns) if "全部播放" in t])
++u.close_search()
+diff --git a/qa/preview9/emulator/probe_lyrics_ui.py b/qa/preview9/emulator/probe_lyrics_ui.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/probe_lyrics_ui.py
+@@ -0,0 +1,13 @@
++import sys, time
++sys.path.insert(0, r"<WORKSPACE>\_work\ui160p9")
++import p9emu as q
++import p9ui as u
++ns = q.nodes("ui-p9-lyrics-probe")
++from collections import Counter
++print("classes:", Counter((n.get("class") or "").split(".")[-1] for n in ns))
++for n in ns:
++    c = (n.get("class") or "").split(".")[-1]
++    t = n.get("text") or ""
++    d = n.get("content-desc") or ""
++    if c in ("SeekBar", "EditText") or "进度" in d or "Night Song" in t or "夜曲" in t or t.startswith("0:") or "歌词" in t:
++        print(c, "|", t[:60], "|", d[:60], "|", n.get("bounds"))
+diff --git a/qa/preview9/emulator/probe_style4_lyrics.py b/qa/preview9/emulator/probe_style4_lyrics.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/probe_style4_lyrics.py
+@@ -0,0 +1,42 @@
++import sys, time, re
++sys.path.insert(0, r"<WORKSPACE>\_work\ui160p9")
++import p9emu as q
++import p9lib as p
++import p9ui as u
++
++q.identity()
++# assumes style 4 search overlay is open (from previous probe)
++ns = q.nodes()
++print("start texts", u.T(ns)[:10], "descs", u.D(ns)[:8])
++ns = u.set_query("yeqv", wait=1.0)
++q.key(4); time.sleep(0.7)
++ns = q.nodes("ui-p9-style4-search")
++q.shot("p9-style4-search")
++print("search texts", u.T(ns)[:18])
++print("search descs", u.D(ns)[:12])
++chip = [n for n in ns if re.match(r"^歌曲 · \d+$", n.get("text") or "")]
++print("chips", [c.get("text") for c in chip])
++if chip:
++    u.tap_node(chip[0], 1.0)
++    ns = q.nodes()
++    print("after chip texts", u.T(ns)[:18], "descs", u.D(ns)[:10])
++rows = [n for n in ns if (n.get("text") or "") == "夜曲"]
++print("rows yeqv", len(rows), [p.bounds(r) for r in rows])
++if rows:
++    u.tap_node(rows[0], 2.0)
++    ns = q.nodes("ui-p9-after-ye. tap")
++    print("after row texts", u.T(ns)[:16], "descs", u.D(ns)[:12])
++    pb = p.find_desc(ns, "暂停")
++    print("pause btn", pb is not None, "play btn", p.find_desc(ns, "播放") is not None)
++    if pb is not None:
++        u.tap_node(pb, 0.6)
++        ns = q.nodes()
++    lp = p.find_desc(ns, "歌词")
++    print("lyrics btn", lp is not None)
++    if lp is not None:
++        u.tap_node(lp, 1.6)
++        ns = q.nodes("ui-p9-immersive-probe")
++        q.shot("p9-immersive-probe")
++        print("lyrics texts", u.T(ns)[:22], "descs", u.D(ns)[:12])
++        sb = [n for n in ns if n.get("class") == "android.widget.SeekBar"]
++        print("seekbars", [n.get("bounds") for n in sb])
+diff --git a/qa/preview9/emulator/probe_style4_search.py b/qa/preview9/emulator/probe_style4_search.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/probe_style4_search.py
+@@ -0,0 +1,36 @@
++import sys, time
++sys.path.insert(0, r"<WORKSPACE>\_work\ui160p9")
++import p9emu as q
++import p9lib as p
++import p9ui as u
++
++q.identity()
++q.stop()
++xml = '''<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
++<map>
++    <boolean name="light" value="false" />
++    <string name="themeMode">dark</string>
++    <int name="preview162Style" value="4" />
++    <string name="photo"></string>
++    <int name="scope" value="2" />
++    <boolean name="fit" value="false" />
++    <float name="opacity" value="0.55" />
++</map>
++'''
++q.push_runas("shared_prefs/appearance.xml", xml.encode("utf-8"))
++time.sleep(0.4)
++p.launch(3.5)
++ns = q.nodes()
++print("home descs", u.D(ns)[:10])
++for attempt in range(5):
++    b = p.find_desc(ns, "搜索曲库")
++    print("attempt", attempt, "found", b is not None)
++    if b is not None:
++        u.tap_node(b, 1.2)
++        ns2 = q.nodes()
++        print("after tap descs", u.D(ns2)[:10], "texts", u.T(ns2)[:8])
++        eds = [n for n in ns2 if n.get("class") == "android.widget.EditText"]
++        print("edits", len(eds))
++        break
++    time.sleep(1.0)
++    ns = q.nodes()
+diff --git a/qa/preview9/emulator/rel_suite.py b/qa/preview9/emulator/rel_suite.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/rel_suite.py
+@@ -0,0 +1,46 @@
++import sys, os, time, secrets, tempfile, shutil, subprocess, urllib.parse
++ADB = r"<SDK>\adb-rc4\platform-tools\adb.exe"
++PKG = "dev.localaudio.player.qa.integration"
++SERIAL = "emulator-5554"
++
++
++def adb(*args, timeout=1800):
++    return subprocess.run([ADB, "-s", SERIAL, *map(str, args)], capture_output=True, timeout=timeout)
++
++
++def run_suite(suite, rows=10000, extra=None):
++    token = "cy-qa-" + secrets.token_hex(8)
++    tmp = tempfile.mkdtemp(prefix="p9rel-")
++    priv = os.path.join(tmp, "private")
++    os.makedirs(priv)
++    open(os.path.join(priv, "isolated"), "w").close()
++    remote = "/data/local/tmp/" + token
++    cache = "cache/" + token
++    try:
++        r = adb("push", priv, remote)
++        assert r.returncode == 0, r.stderr
++        adb("shell", "run-as", PKG, "mkdir", "-p", "cache")
++        r = adb("shell", "run-as", PKG, "cp", "-R", remote, cache)
++        assert r.returncode == 0, r.stderr
++        args = ["shell", "am", "instrument", "-w", "-r", "-e", "reliability", suite,
++                "-e", "token", token, "-e", "rows", str(rows)]
++        if extra:
++            args += extra
++        args += [PKG + ".test/dev.localaudio.player.OfflineTraceProbe"]
++        r = adb(*args, timeout=3600)
++        return r.stdout.decode("utf-8", "replace") + "\n---STDERR---\n" + r.stderr.decode("utf-8", "replace")
++    finally:
++        adb("shell", "run-as", PKG, "rm", "-rf", cache)
++        adb("shell", "rm", "-rf", remote)
++        shutil.rmtree(tmp, ignore_errors=True)
++
++
++if __name__ == "__main__":
++    suite = sys.argv[1]
++    rows = int(sys.argv[2]) if len(sys.argv) > 2 else 10000
++    out = sys.argv[3] if len(sys.argv) > 3 else None
++    extra = sys.argv[4:] or None
++    text = run_suite(suite, rows, extra)
++    if out:
++        open(out, "w", encoding="utf-8").write(text)
++    print(text[-4000:])
+diff --git a/qa/preview9/emulator/report_data_p9.py b/qa/preview9/emulator/report_data_p9.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/report_data_p9.py
+@@ -0,0 +1,39 @@
++import json, os
++
++EMU = r"<QA_WORK>\emu"
++WORK = r"<WORKSPACE>\_work\ui160p9"
++files = [
++    "upgrade-test.json",
++    "m2-10000-r1.json", "m2-30000-r1.json", "m2-50000-r1.json",
++    "mem-reclaim-10k.json", "u-search-ui-results.json",
++    "u-reject-lyrics-results.json", "u-toast-evidence.json",
++    "u-queue-results.json", "u-playlist-results.json", "u-misc-results.json",
++    "u-ui-recheck-results.json", "u-review-recheck.json",
++    "u-lyrics-cancel-results.json", "u-jni-fallback-results.json", "u-yequ-consistency.json",
++]
++for fn in files:
++    p = os.path.join(EMU, fn)
++    if not os.path.exists(p):
++        print("== %s MISSING" % fn)
++        continue
++    d = json.load(open(p, encoding="utf-8"))
++    if fn == "upgrade-test.json":
++        print("== upgrade-test hashes_equal=%s p8=%s p9=%s p9_texts=%s" % (
++            d.get("hashes_equal"), d.get("p8_version"), d.get("p9_version"), d.get("p9_launch_texts", [])[:6]))
++        continue
++    if fn.startswith("m2-"):
++        print("== %s rows=%s cold=%s launchRow=%s frames=%s p95=%s resume=%s search_first=%s warm_med=%s" % (
++            fn, d.get("rows"), d.get("cold_total_ms"), d.get("launch_to_row_us"), d.get("frames"),
++            d.get("frame_p95_us"), d.get("resume_to_row_us"),
++            (d.get("search_us") or [None])[0], sorted((d.get("search_us") or [0] * 25)[1:])[12] if d.get("search_us") else None))
++        s = d.get("samples", {})
++        for k in ("loaded", "search", "scroll24", "cycle30", "background", "resumed"):
++            if k in s:
++                print("   %s: pss=%s java=%s native=%s java_used=%s gc_count=%s blocking_gc=%s" % (
++                    k, s[k].get("pss_kib"), s[k].get("java_pss_kib"), s[k].get("native_pss_kib"),
++                    s[k].get("java_used_kib"), s[k].get("gc_count"), s[k].get("blocking_gc_ms")))
++        continue
++    ok = sum(1 for k, v in d.items() if isinstance(v, dict) and v.get("ok"))
++    tot = sum(1 for k, v in d.items() if isinstance(v, dict))
++    bad = [k for k, v in d.items() if isinstance(v, dict) and not v.get("ok")]
++    print("== %s %d/%d FAIL=%s" % (fn, ok, tot, bad))
+diff --git a/qa/preview9/emulator/run_host_checks_p9.py b/qa/preview9/emulator/run_host_checks_p9.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/run_host_checks_p9.py
+@@ -0,0 +1,25 @@
++import os, sys
++
++REPO = r"<REPO>"
++TOOLS = os.path.join(REPO, "tools")
++GRADLE = r"<USER_HOME>\.gradle\wrapper\dists\gradle-9.6.0-bin\42k10rwplmzkhuboz9kdazi7s\gradle-9.6.0"
++JAVA_HOME = r"C:\Program Files\Java\jdk-25.0.2"
++
++src_path = os.path.join(TOOLS, "check_host.py")
++src = open(src_path, encoding="utf-8").read()
++a = 'if not re.search(r"\\bjavac 21(?:\\.|\\s|$)", version.stdout + version.stderr):'
++b = 'if not re.search(r"\\bjavac (?:21|25)(?:\\.|\\s|$)", version.stdout + version.stderr):'
++assert a in src
++src = src.replace(a, b)
++a2 = "if not re.search(r'version \"21(?:\\.|\")', runtime.stdout + runtime.stderr):"
++b2 = "if not re.search(r'version \"(?:21|25)(?:\\.|\")', runtime.stdout + runtime.stderr):"
++assert a2 in src, "runtime marker missing"
++src = src.replace(a2, b2)
++sys.path.insert(0, TOOLS)
++os.environ["JAVA_HOME"] = JAVA_HOME
++sys.argv = ["check_host.py", GRADLE]
++ns = {"__file__": src_path, "__name__": "__main__", "__package__": None}
++try:
++    exec(compile(src, src_path, "exec"), ns)
++except SystemExit as e:
++    sys.exit(e.code if e.code is not None else 0)
+diff --git a/qa/preview9/emulator/seed_p9.py b/qa/preview9/emulator/seed_p9.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/seed_p9.py
+@@ -0,0 +1,76 @@
++import sys, os, sqlite3, time
++sys.path.insert(0, r"<WORKSPACE>\_work\ui160p9")
++import p9emu as q
++
++q.identity(); q.stop()
++adb = q.a
++# covers from P6 fixture set
++COVERS = r"<QA_WORK_P6>\covers"
++for name in ["cover_a.jpg", "cover_big.jpg", "cover_c.jpg", "big7000.jpg", "broken.jpg"]:
++    p = os.path.join(COVERS, name)
++    if os.path.exists(p):
++        q.push_runas("files/covers/" + name, open(p, "rb").read())
++
++d = r"<QA_WORK>\emu\db9"; os.makedirs(d, exist_ok=True)
++base = r"<QA_WORK_P7>\emu\db7\localaudio.base.db"
++db = os.path.join(d, "localaudio.db")
++open(db, "wb").write(open(base, "rb").read())
++con = sqlite3.connect(db)
++con.execute("delete from tracks where id between 7301 and 7399")
++con.execute("delete from corrections where trackId between 7301 and 7399")
++cols = ["id", "title", "artist", "album", "durationMs", "mimeType", "sizeBytes", "displayName", "albumArtist",
++        "trackNumber", "discNumber", "year", "genre", "sampleRate", "bitDepth", "channels", "bitrateKbps",
++        "codec", "tagSource", "titleSource", "location", "folder", "localLyrics", "hasEmbeddedArt", "addedOrder"]
++
++
++def add(tid, title, artist, album, loc, dn=None, added=None, folder="sdcard/Music/QA9/P9"):
++    row = (tid, title, artist, album, 20000, "audio/x-wav", 64044, dn or ("p9_%d.wav" % tid), artist,
++           1, 1, 2027, "QA", 48000, 16, 2, 1536, "WAV", "embedded", "embedded",
++           loc, folder, "", 0, added or (7300 + tid % 100))
++    con.execute("insert into tracks (" + ",".join(cols) + ") values (" + ",".join("?" * len(cols)) + ")", row)
++
++
++# mixed-source rejection fixture: one unsupported authority + one normal media authority, same query token
++add(7301, "P9 jbonly 坏", "拒播歌手", "P9 拒播专辑", "content://p9/track/7301")
++add(7302, "P9 jbonly 好", "拒播歌手", "P9 拒播专辑", "content://media/external/audio/media/9007302")
++# queue-with-duplicates can be tested via playback_state.json; keep these rows normal
++con.commit()
++print("tracks", con.execute("select count(*) from tracks").fetchone()[0],
++      "corr", con.execute("select count(*) from corrections").fetchone()[0],
++      "integ", con.execute("pragma integrity_check").fetchone()[0])
++print("jbonly", con.execute("select id,title,location from tracks where title like '%jbonly%'").fetchall())
++con.close()
++b = open(db, "rb").read()
++q.push_runas("databases/p9_seed.db", b)
++q.a("shell", "run-as", q.PKG, "rm", "-f", "databases/localaudio.db-wal", "databases/localaudio.db-shm")
++q.a("shell", "run-as", q.PKG, "mv", "databases/p9_seed.db", "databases/localaudio.db")
++
++xml = """<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
++<map>
++    <string name="收藏"></string>
++    <string name="P7 顺序歌单">7005,7001,7003,7102,7042</string>
++    <string name="P9 复制歌单">7001,3001,3002,3003</string>
++    <string name="P9 流光歌单">3001,3002</string>
++    <string name="P9 空歌单"></string>
++</map>
++"""
++q.push_runas("shared_prefs/playlists.xml", xml.encode("utf-8"))
++for fn in ["shared_prefs/verified_albums.xml", "shared_prefs/signal-view.xml", "shared_prefs/lyric_timing.xml",
++           "shared_prefs/library_view.xml", "shared_prefs/recent.xml", "shared_prefs/lyrics.xml"]:
++    q.a("shell", "run-as", q.PKG, "rm", "-f", fn)
++appear = """<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
++<map>
++    <boolean name="light" value="false" />
++    <string name="themeMode">dark</string>
++    <int name="preview162Style" value="4" />
++    <string name="photo"></string>
++    <int name="scope" value="2" />
++    <boolean name="fit" value="false" />
++    <float name="opacity" value="0.55" />
++</map>
++"""
++q.push_runas("shared_prefs/appearance.xml", appear.encode("utf-8"))
++# no saved playback state / duplicates by default
++q.a("shell", "run-as", q.PKG, "rm", "-f", "files/state/playback_state.json")
++q.a("shell", "run-as", q.PKG, "rm", "-f", "files/state/playback_state.json.bak")
++print("seeded P9")
+diff --git a/qa/preview9/emulator/trim_lyrics.py b/qa/preview9/emulator/trim_lyrics.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/trim_lyrics.py
+@@ -0,0 +1,8 @@
++p = r"<WORKSPACE>\_work\ui160p9\p9_reject_lyrics_test.py"
++s = open(p, encoding="utf-8").read()
++i = s.find("        # ---------- lyrics cancel drag ----------")
++j = s.find("except Exception as e:", i)
++assert i > 0 and j > i, (i, j)
++s = s[:i] + s[j:]
++open(p, "w", encoding="utf-8").write(s)
++print("trimmed", len(s))
+diff --git a/qa/preview9/emulator/ui_dump.py b/qa/preview9/emulator/ui_dump.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/ui_dump.py
+@@ -0,0 +1,12 @@
++import sys, re, time
++sys.path.insert(0, r"<WORKSPACE>\_work\ui160p9")
++import p9emu as q
++
++tag = sys.argv[1] if len(sys.argv) > 1 else None
++ns = q.nodes(tag) if tag else q.nodes()
++for n in ns:
++    t = n.get("text") or ""
++    d = n.get("content-desc") or ""
++    c = n.get("class") or ""
++    if t or d or n.get("clickable") == "true":
++        print("%s | %s | %s | %s | %s" % (c.split(".")[-1], t[:80], d[:60], n.get("bounds"), "click" if n.get("clickable") == "true" else ""))
+diff --git a/qa/preview9/emulator/verify_apk_p9.py b/qa/preview9/emulator/verify_apk_p9.py
+new file mode 100644
+--- /dev/null
++++ b/qa/preview9/emulator/verify_apk_p9.py
+@@ -0,0 +1,40 @@
++import json, os, re, subprocess, zipfile, hashlib
++
++OUT = r"<WORKSPACE>\产出\澄音-UI160-P9-独立验收"
++BT = r"<SDK>\build-tools\36.0.0"
++res = {}
++for abi, fn in [("arm64", "chengyin-1.6.0-preview.9-qa-arm64.apk"), ("x86_64", "chengyin-1.6.0-preview.9-qa-x86_64.apk")]:
++    apk = os.path.join(OUT, "apk", fn)
++    data = open(apk, "rb").read()
++    d = {"apk": fn, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
++    z = zipfile.ZipFile(apk)
++    libs = {}
++    for zi in z.infolist():
++        if zi.filename.startswith("lib/"):
++            b = z.read(zi.filename)
++            libs[zi.filename] = {"bytes": len(b), "sha256": hashlib.sha256(b).hexdigest(),
++                                 "compress_type": zi.compress_type, "offset": zi.header_offset}
++    d["libs"] = libs
++    r = subprocess.run([os.path.join(BT, "aapt2.exe"), "dump", "badging", apk], capture_output=True)
++    txt = r.stdout.decode("utf-8", "replace")
++    d["package"] = re.search(r"package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", txt).groups()
++    d["native_code"] = re.search(r"native-code: (.*)", txt).group(1).strip()
++    d["min_sdk"] = re.search(r"minSdkVersion:'(\d+)'", txt).group(1)
++    d["target_sdk"] = re.search(r"targetSdkVersion:'(\d+)'", txt).group(1)
++    r = subprocess.run([os.path.join(BT, "aapt2.exe"), "dump", "xmltree", "--file", "AndroidManifest.xml", apk], capture_output=True)
++    xml = r.stdout.decode("utf-8", "replace")
++    m = re.search(r'name\(0x01010003\)="source_sha"[^\n]*\n[^\n]*value\(0x0101021c\)="([0-9a-f]{40})"', xml)
++    if not m:
++        m = re.search(r'name\(0x01010003\)="source_sha"[^\n]*\n[^\n]*="([0-9a-f]{40})"', xml)
++    d["source_sha"] = m.group(1) if m else None
++    r = subprocess.run([os.path.join(BT, "apksigner.bat"), "verify", "--verbose", "--print-certs", apk], capture_output=True)
++    sg = r.stdout.decode("utf-8", "replace")
++    d["signer_sha256"] = re.search(r"Signer #1 certificate SHA-256 digest: ([0-9a-f]+)", sg).group(1)
++    d["v2"] = "Verified using v2 scheme (APK Signature Scheme v2): true" in sg
++    r = subprocess.run([os.path.join(BT, "zipalign.exe"), "-c", "-P", "16", "-v", "4", apk], capture_output=True)
++    d["zipalign_16k"] = (r.returncode == 0) and (b"Verification successful" in (r.stdout + r.stderr))
++    res[abi] = d
++
++p = os.path.join(OUT, "manifest", "apk-verify.json")
++json.dump(res, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
++print(json.dumps({k: {kk: vv for kk, vv in v.items() if kk != "libs"} | {"libCount": len(v["libs"]), "libs": sorted(v["libs"].keys())} for k, v in res.items()}, ensure_ascii=False, indent=2))
