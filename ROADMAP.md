@@ -1,5 +1,7 @@
 # 澄音开发路线图 · 1.5 RC5 → 2.0
 
+> [Preview 9 集成交接](docs/UI160P9.md) · integration/160-preview9 · 41 · 5efbabb55adb9c8329b8623ae32ca26f5f4df5a6。U1–U4、M1–M4、A05。基于 Preview 8 整合协作者分支及 DeepSeek 修复。下一步由 DeepSeek Harness 独立验收，构建和测试均 NOT RUN。
+
 > [Preview 8 序光](docs/UI160P8.md) · ae3b8c8 / 40 · feature/160-queue。U1–U3、M2 队列查找与手势、歌单复制与复核、列表内存。仅源码实现，构建及全部验收待 DeepSeek Harness。
 
 > [Preview 7 循光](docs/UI160P7.md) · e98a19e / 39 · feature/160-orbit。U1–U4、M2 专辑过渡、定位、迷你条和内存管理。仅源码实现，构建及全部验收待 DeepSeek Harness。
