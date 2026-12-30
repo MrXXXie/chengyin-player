@@ -160,6 +160,15 @@ internal class LibrarySearchProbe(private val runner: Instrumentation, private v
         check("FB".hashCode() == "Ea".hashCode())
         check(lookup.reading("FB").spelling == "FB")
         check(lookup.reading("Ea").spelling == "EA")
+        check(lookup.prefixReading("FB 01", 2).spelling == "FB")
+        check(lookup.prefixReading("Ea 02", 2).spelling == "EA")
+        for (name in listOf("a.b c-3", "Artist 01", "A...B", "a_b/c", "word", "1".repeat(511) + "-ab")) {
+            val expected = lookup.reading(name)
+            for (term in listOf("abc", "bc", "a3", "ab", "art01", "a0", "01x", "word", "c3")) {
+                check(lookup.matches(name, term) == (name.contains(term, true) ||
+                    expected.spelling.contains(term, true) || expected.initials.startsWith(term, true)))
+            }
+        }
         check(lookup.reading("FB").spelling == "FB")
         check(LibraryIcu.nativeAvailable)
         val expanded = "音乐".repeat(2100)
@@ -227,6 +236,7 @@ internal class LibrarySearchProbe(private val runner: Instrumentation, private v
             check(index.filter(listOf("marker")) == listOf(a, tail))
             check(index.filter(listOf("marker", "token")).isEmpty())
             check(index.filter(listOf("token")) == listOf(b))
+            check(index.filter(listOf("marker", "Ω")).isEmpty())
         }
         // In a four-row slot the same value can move between several fields.
         // Include folder pinyin, MIME and album artist, then cross the slot boundary.

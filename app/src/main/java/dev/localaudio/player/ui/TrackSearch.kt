@@ -19,7 +19,7 @@ internal class TrackSearch(
     private val data: List<TrackEntity>,
     private val lookup: LibraryLookup,
 ) {
-    @Volatile private var index: Array<BitSet>? = null
+    @Volatile private var index: Array<BitSet?>? = null
     private val builder = Mutex()
     @Volatile private var generation = 0L
 
@@ -66,13 +66,19 @@ internal class TrackSearch(
         // At most 2.5 MiB of bit storage. No copy of the library or query history.
         if (index != null || data.size !in 256..65536) return
         val ctx = coroutineContext
-        val result = Array(1280) { BitSet(slots) }
+        // Never allocate a library-sized bitset for an unused symbol. Null
+        // means "not present" only after the entire table has been published.
+        val result = arrayOfNulls<BitSet>(1280)
+        fun mark(bucket: Int, row: Int) {
+            val bits = result[bucket] ?: BitSet(slots).also { result[bucket] = it }
+            bits.set(row)
+        }
         fun add(row: Int, value: String) {
             var previous = -1
             for (c in value) {
                 val code = fold(c)
-                result[code and 255].set(row)
-                if (previous >= 0) result[pair(previous, code)].set(row)
+                mark(code and 255, row)
+                if (previous >= 0) mark(pair(previous, code), row)
                 previous = code
             }
         }
@@ -96,7 +102,7 @@ internal class TrackSearch(
                     name[suffix - 1] == ' ' && (0..lastNonAscii).all {
                         name[it] in '一'..'鿿' && name[it].isLetter()
                     }
-                val reading = lookup.reading(if (shared) name.substring(0, suffix) else name)
+                val reading = if (shared) lookup.prefixReading(name, suffix) else lookup.reading(name)
                 add(row, reading.spelling)
                 add(row, reading.initials)
                 if (!shared) return
@@ -112,8 +118,8 @@ internal class TrackSearch(
                     continue
                 }
                 if (start) {
-                    if (previous >= 0) result[pair(previous, code)].set(row)
-                    if (initial >= 0) result[pair(initial, code)].set(row)
+                    if (previous >= 0) mark(pair(previous, code), row)
+                    if (initial >= 0) mark(pair(initial, code), row)
                     initial = code
                     start = false
                 }
@@ -155,7 +161,7 @@ internal class TrackSearch(
     suspend fun filter(terms: List<String>, browser: Boolean = false): List<TrackEntity> {
         if (terms.isEmpty()) return data
         val ctx = coroutineContext
-        fun candidates(bits: Array<BitSet>) = BitSet(slots).apply {
+        fun candidates(bits: Array<BitSet?>) = BitSet(slots).apply {
             set(0, slots)
             for (term in terms) {
                 ctx.ensureActive()
@@ -163,7 +169,12 @@ internal class TrackSearch(
                 var previous = -1
                 for (c in term) {
                     val code = fold(c)
-                    and(bits[if (previous < 0) code and 255 else pair(previous, code)])
+                    val bucket = bits[if (previous < 0) code and 255 else pair(previous, code)]
+                    if (bucket == null) {
+                        clear()
+                        return@apply
+                    }
+                    and(bucket)
                     if (isEmpty) return@apply
                     previous = code
                 }
@@ -183,7 +194,16 @@ internal class TrackSearch(
             val start = slot * stride
             for (i in start until minOf(start + stride, data.size)) {
                 val t = data[i]
-                if (terms.all { matches(t, it, browser) }) found.add(t)
+                // A cold, unindexed scan may visit every song. Do not create
+                // an iterator per track for a single query.
+                var matched = true
+                for (j in terms.indices) {
+                    if (!matches(t, terms[j], browser)) {
+                        matched = false
+                        break
+                    }
+                }
+                if (matched) found.add(t)
             }
             slot++
         }

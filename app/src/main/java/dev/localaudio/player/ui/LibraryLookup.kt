@@ -66,6 +66,18 @@ internal class LibraryLookup {
         return result
     }
 
+    // The rail and index repeatedly encounter the same phrase followed by
+    // different suffixes. Probe the same direct-mapped slot without first
+    // copying that phrase for every track. A hash hit alone is not sufficient.
+    internal fun prefixReading(name: String, end: Int): Reading {
+        var hash = 0
+        for (i in 0 until end) hash = 31 * hash + name[i].code
+        val table = cache
+        val hit = table.get(hash and (table.length() - 1))
+        if (hit != null && hit.input.length == end && name.startsWith(hit.input)) return hit
+        return reading(name.substring(0, end))
+    }
+
     fun section(name: String): String {
         if (name in unknown) return "#"
         // Do not build and retain two full search strings just for a letter rail.
@@ -77,8 +89,7 @@ internal class LibraryLookup {
             name.indexOfLast { it.code >= 128 } < space) {
             // Same whole-phrase boundary as transliterate(). NFKC cannot combine
             // across an ASCII space. Fall back if the prefix yields no initial.
-            val prefix = name.substring(0, space + 1)
-            val first = reading(prefix).spelling.firstOrNull()
+            val first = prefixReading(name, space + 1).spelling.firstOrNull()
             if (first != null) return if (first in 'A'..'Z') letters[first - 'A'] else "#"
         }
         val first = reading(name).spelling.firstOrNull()
@@ -92,8 +103,12 @@ internal class LibraryLookup {
         // For pure ASCII, spelling and initials can only remove characters.
         // Reject a missing leading letter before allocating either key. A
         // single word cannot produce a new match after the raw check either.
-        if (name.all { it.code < 128 } &&
-            (!name.contains(term.first(), true) || name.all { it.isLetterOrDigit() })) return false
+        if (name.all { it.code < 128 }) {
+            // After a raw miss, either kind of match must cross a word
+            // boundary. A first letter only in the last word cannot do so.
+            val first = name.indexOf(term.first(), ignoreCase = true)
+            if (first < 0 || first >= name.indexOfLast { !it.isLetterOrDigit() }) return false
+        }
         if (name.isBlank()) return false
         val key = reading(name)
         return key.spelling.contains(term, true) || key.initials.startsWith(term, true)

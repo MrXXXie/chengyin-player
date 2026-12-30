@@ -476,13 +476,18 @@ internal fun LibraryScreen(
         }
         }
         if (search) {
-            LibraryQueryField(query, { text ->
+            OutlinedTextField(query, { text ->
                 // Start filtering during the edit, not after the next layout pass.
                 snapshot.request(scope, text)
                 onQueryChange(text)
-            }, Modifier.fillMaxWidth().padding(horizontal = 16.dp).focusRequester(searchFocus),
-                hint = if (tab == LibraryTab.ALBUMS) "专辑、歌手、年份、拼音或首字母" else "歌曲、歌手、文件夹或拼音"
-            ) { LibraryAction(Icons.Rounded.Clear, "清空搜索") { onQueryChange("") } }
+            },
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp).focusRequester(searchFocus),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    autoCorrectEnabled = false, imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                placeholder = { Text(if (tab == LibraryTab.ALBUMS) "专辑、歌手、年份、拼音或首字母" else "歌曲、歌手、文件夹或拼音") },
+                trailingIcon = {
+                    if (query.isNotEmpty()) LibraryAction(Icons.Rounded.Clear,"清空搜索") { onQueryChange("") }
+                }, singleLine = true)
             LaunchedEffect(focusSearch) {
                 if (focusSearch) {
                     searchFocus.requestFocus()
