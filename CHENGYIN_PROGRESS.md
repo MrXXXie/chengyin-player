@@ -2,6 +2,10 @@
 
 > **1.6.0-preview.9 / 41** · 冻结源码 `5efbabb` · [独立验收](qa/preview9/README.md) · [历史交接](docs/preview/README.md)。软件和模拟器覆盖范围内通过，真机与发布门禁未完成。
 
+## PR #1 · Windows 原型冲突修复
+
+保留 `50960c1` 的 Windows 原型和共享核心说明，Android 工程沿用 `f253a0d` 的目录布局。.NET 10 构建通过，0 错误、0 警告。尚未验证窗口交互或播放，下一步独立检查桌面界面。
+
 ## Preview 9 · 2026-12-30
 
 - [x] DeepSeek Harness 完成双 ABI 构建、签名和对齐校验，Host 31/31。仅有 QA 工具补丁，应用源码未变。
