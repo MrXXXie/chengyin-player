@@ -2,6 +2,14 @@
 
 > **1.6.0-preview.9 / 41** · 冻结源码 `5efbabb` · [独立验收](qa/preview9/README.md) · [历史交接](docs/preview/README.md)。软件和模拟器覆盖范围内通过，真机与发布门禁未完成。
 
+## P9-COLD · 2026-12-30 · 独立分支待复核
+
+[M1–M4 / P9-COLD · #5](https://github.com/MrXXXie/chengyin-player/issues/5) · [实测与复验](docs/P9_LIBRARY_COLD.md) · [脱敏数据](docs/P9_LIBRARY_COLD_RESULTS.json)
+
+- **实现与构建**：主线 `f253a0d20c24db5124e1a96e362e060d8b4f9c3b` → 曲库读取及搜索 `d80c8448db0686e7fb22ccc72b0fba3288bc10c5` → 联合测试适配共享封面键 `722a6868db1c3c33d7cbf6daaf4c5a18506a42ec` → 直接曲库输入及按需分配 `3af6f8de7207b1dffa06e80e5d6b6450b188bf30`。仅 QA ARM64；9 个原生库与主线逐项一致。
+- **软件与模拟器**：初次因旧封面断言失败，暂停中断不计通过；修正后恢复执行，先完成 20 轮联合测试，再优化并在冻结版全量重跑。候选主机 31/31、Lint 零错误、worker 33、SAF 19；纯音频 20 + 万首后台 1 + 五万后台 5 + 万首界面联合 20 轮，48,010 项字节核验，非法关闭 0。联合组 425 次标题及封面核对、85 次往返。
+- **实测与缺口**：直接曲库热搜 P95 中位数从暂停点 193.11 / 200.26 / 189.20 降到 135.30 / 134.29 / 135.02 ms。万首搜索 25 次后 PSS 从 161.82 降到 160.23 MiB，仍高于主线 144.26。deep 性能 `OVER_TARGET`，继续查长尾与回收前峰值；真实输入法、USB 拔插、Native/DoP、回录和升级未测。回退到上述主线基线，无需迁移。
+
 ## Preview 9 · 2026-12-30
 
 - [x] DeepSeek Harness 完成双 ABI 构建、签名和对齐校验，Host 31/31。仅有 QA 工具补丁，应用源码未变。

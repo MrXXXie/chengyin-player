@@ -6,6 +6,11 @@
 
 ## 当前交接点
 
+**[M1–M4 / P9-COLD · #5](https://github.com/MrXXXie/chengyin-player/issues/5) · [实测与复验](docs/P9_LIBRARY_COLD.md)**（vegetablerich / Codex，独立分支 `perf/p9-first-search-startup-memory`，待交叉复核）。按用户优先级先做音频联合回归与曲库性能，未认领 U1–U4 或硬件验收。基线 `f253a0d20c24db5124e1a96e362e060d8b4f9c3b`，冻结应用及测试 `3af6f8de7207b1dffa06e80e5d6b6450b188bf30`。本次交接仅文档，不改变 Preview 9 发布状态。
+
+- 先复核 Room 投影、检索等价性及过期结果，再核对两次完整联合测试和双入口 1/3/5 万首数据。直接曲库热搜回退已改善，但仍有超时，搜索后短时 PSS 未解决完。优先继续查默认首页与回收前峰值；真机、A05、签名和发布门禁保留。
+- 回退在独立工作树切回上述基线，不迁移数据、不改主线。以下为原 Preview 9 交接。
+
 开发从 `origin/main` 新建独立分支。Preview 9 的应用基线是 `5efbabb`，交接与来源见 [PR #4](https://github.com/MrXXXie/chengyin-player/pull/4) 和[分支索引](CONTRIBUTING.md)。先读 [Preview 9 验收摘要](qa/preview9/README.md)和[遗留清单](qa/preview9/TODO.md)。P8 仅有升级样本与 P9 交互回归，未认定 P8 独立验收完成。后续优先关闭 U1–U4、A05 缺口，M2 补同条件多轮数据。未经维护者批准不合并或发布。
 
 ### 1.5 协作来源与历史门禁
