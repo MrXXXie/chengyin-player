@@ -165,7 +165,27 @@ internal fun AfterglowLyrics(title:String, artist:String, lines:List<LyricLine>,
             if(!focused) Row(Modifier.padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically) {
                 Text(formatMs(shown),color=if(drag!=null) bright else TextPrimary,fontSize=12.sp)
                 Slider(value=drag ?: (position.toFloat()/total).coerceIn(0f,1f),
-                    onValueChange={following=true;drag=it},modifier=Modifier.weight(1f).padding(horizontal=10.dp),
+                    onValueChange={following=true;drag=it},modifier=Modifier.weight(1f).padding(horizontal=10.dp)
+                        .pointerInput(id, duration, seek != null) {
+                            // Observe before Slider handles the event. Never consume its touch or semantics.
+                            val pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false, pass = pass)
+                                var released = false
+                                try {
+                                    while (true) {
+                                        val change = awaitPointerEvent(pass).changes.singleOrNull() ?: break
+                                        if (change.id != down.id || change.isConsumed) break
+                                        if (!change.pressed) {
+                                            released = true
+                                            break
+                                        }
+                                    }
+                                } finally {
+                                    if (!released) drag = null
+                                }
+                            }
+                        },
                     enabled=seek!=null && duration>0,onValueChangeFinished={
                         drag?.let { seek?.invoke((it.toDouble()*total).toLong()) };drag=null
                     }, colors=SliderDefaults.colors(thumbColor=bright,activeTrackColor=bright))

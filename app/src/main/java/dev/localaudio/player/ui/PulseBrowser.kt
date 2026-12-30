@@ -40,12 +40,15 @@ private enum class Group(val label:String) { ALL("全部"), SONG("歌曲"), ALBU
 @Composable
 internal fun PulseBrowser(
     searching: Boolean, query: String, update: (String) -> Unit, tracks: List<TrackEntity>,
-    index: AlbumIndex, lookup: LibraryLookup, tags: Map<Long,TrackEnrichment>,
+    index: AlbumIndex, lookup: LibraryLookup, trackSearch: TrackSearch, tags: Map<Long,TrackEnrichment>,
     close: () -> Unit, search: () -> Unit, category: (LibraryTab) -> Unit, queue: () -> Unit,
     player: () -> Unit, album: (TrackEntity) -> Unit, artist: (String) -> Unit,
     folder: (String) -> Unit, options:(TrackEntity)->Unit, activeId:Long, transport:Transport,
     play: (List<TrackEntity>, Int) -> Unit
 ) {
+    LaunchedEffect(searching, trackSearch) {
+        if (searching) withContext(Dispatchers.Default) { trackSearch.prepare() }
+    }
     val focus = remember { FocusRequester() }
     val keyboard=LocalFocusManager.current
     var filter by rememberSaveable { mutableStateOf(Group.ALL) }
@@ -175,14 +178,14 @@ internal fun PulseBrowser(
                         val songs=ArrayList<TrackEntity>()
                         val exact=ArrayList<TrackEntity>()
                         val prefix=ArrayList<TrackEntity>()
-                        for(tr in tracks) {
+                        for(tr in trackSearch.filter(terms, browser = true)) {
                             ensureActive()
                             if(within.isNotEmpty() && tr.folder.trim('/')!=within) continue
                             when {
                                 needle.isEmpty() -> songs.add(tr)
                                 tr.title.equals(needle,true) -> exact.add(tr)
                                 tr.title.startsWith(needle,true) -> prefix.add(tr)
-                                matches(tr.title,tr.artist,tr.album,tr.albumArtist,tr.displayName) -> songs.add(tr)
+                                else -> songs.add(tr)
                             }
                         }
                         // Stable partitions apply only to global search. Album and playlist orders are untouched.

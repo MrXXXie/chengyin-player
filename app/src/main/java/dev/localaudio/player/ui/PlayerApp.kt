@@ -408,13 +408,17 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
         }
         val libraryLookup = remember(resolvedData) { LibraryLookup() }
 
+        val trackSearch = remember(libraryLookup) { TrackSearch(resolvedData, libraryLookup) }
         androidx.compose.runtime.DisposableEffect(libraryLookup) {
             val app=context.applicationContext
             val listener=object : android.content.ComponentCallbacks2 {
                 override fun onConfigurationChanged(newConfig:android.content.res.Configuration) = Unit
-                override fun onLowMemory() = libraryLookup.trim()
+                override fun onLowMemory() {
+                    trackSearch.trim()
+                    libraryLookup.trim()
+                }
                 override fun onTrimMemory(level:Int) {
-                    if(level>=android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) libraryLookup.trim()
+                    if(level>=android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) onLowMemory()
                 }
             }
             app.registerComponentCallbacks(listener)
@@ -643,7 +647,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
                         )
                     )
             )
-            androidx.compose.runtime.CompositionLocalProvider(LocalLook provides look.style, LocalCovered provides (showEq || lyricsTrackId != null || showBottomNav || showTools || importing || matching != null || showAuto)) {
+            androidx.compose.runtime.CompositionLocalProvider(LocalLook provides look.style, LocalReducedMotion provides observeReducedMotion(), LocalCovered provides (showEq || lyricsTrackId != null || showBottomNav || showTools || importing || matching != null || showAuto)) {
             val motion = pulse && !rememberReduceMotion()
             SharedTransitionLayout {
                 val shared = this
@@ -809,7 +813,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
                                         controller?.pause()
                                         UsbDirectPlayer.play(context, list, idx)
                                     } else {
-                                        playFrom(list, idx, controller)
+                                        playFrom(list, idx, controller, context)
                                     }
                                 }
                                 val shuffleList: (List<TrackEntity>) -> Unit = { list ->
@@ -881,7 +885,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
                             } else
                             when (current) {
                                 MainTab.LIBRARY -> libraryState.SaveableStateProvider("library") { LibraryScreen(
-                                    initialPage = libraryPage, lookup = libraryLookup, tracks = resolvedData, albumIndex = resolvedAlbumIndex,
+                                    initialPage = libraryPage, lookup = libraryLookup, trackSearch = trackSearch, tracks = resolvedData, albumIndex = resolvedAlbumIndex,
                                     enrichments = enrichments,
                                     onSettings={settingsOpen=true},
                                     request=request, consumeRequest={request=null}, onPage={libraryPage=it.id},
@@ -947,7 +951,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
                                             controller?.pause()
                                             UsbDirectPlayer.play(context, list, index)
                                         } else {
-                                            playFrom(list, index, controller)
+                                            playFrom(list, index, controller, context)
                                         }
                                     },
                                     onOpenAlbum = { albumKey -> detail = "album:" + albumKey.encode() },
@@ -1093,12 +1097,11 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
                             selectTab(MainTab.PLAYER)
                         } else if (song.looksLikeDsd()) {
                             android.widget.Toast.makeText(context,"DSD 需要 USB DAC 直连",android.widget.Toast.LENGTH_SHORT).show()
-                        } else if (controller != null) {
+                        } else if (playFrom(list, index, controller, context)) {
                             browser=""
                             playerOrigin=origin
-                            playFrom(list, index, controller)
                             selectTab(MainTab.PLAYER)
-                        } else android.widget.Toast.makeText(context,"正在连接播放服务",android.widget.Toast.LENGTH_SHORT).show()
+                        }
                 }
                 if (browser == "home" && nova) {
                     AfterglowHome(resolvedData, resolvedAlbumIndex.value, enrichments,
@@ -1110,7 +1113,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
                         lyrics = { browser = ""; if (activeId >= 0) lyricsTrackId = activeId },
                         openAlbum = albumAction, play = playAction)
                 } else PulseBrowser(browser == "search", pulseQuery, { pulseQuery = it },
-                    resolvedData, resolvedAlbumIndex.value, libraryLookup, enrichments,
+                    resolvedData, resolvedAlbumIndex.value, libraryLookup, trackSearch, enrichments,
                     close = { closeOverlay() }, search = { openSearchOverlay() },
                     category = categoryAction, queue = { browser = ""; transport.show() },
                     player = { playerOrigin=browser; browser = ""; selectTab(MainTab.PLAYER) }, album = albumAction,
@@ -2429,17 +2432,29 @@ private fun BottomBarSettingsDialog(
         dismissButton={TextButton(onDismiss){Text("取消")}})
 }
 
-private fun playFrom(tracks: List<TrackEntity>, index: Int, controller: MediaController?) {
-    val c = controller ?: return
-    if (tracks.isNotEmpty().not() || index !in tracks.indices) return
-    // DoP requires an explicit USB route, including on automatic transitions.
-    val playable = tracks.filterNot { it.looksLikeDsd() }
-    val start = playable.indexOf(tracks[index])
-    if (start < 0) return
+private fun playFrom(tracks: List<TrackEntity>, index: Int, controller: MediaController?, context: Context): Boolean {
+    fun reject(reason: String): Boolean {
+        android.widget.Toast.makeText(context, reason, android.widget.Toast.LENGTH_SHORT).show()
+        return false
+    }
+    val c = controller?.takeIf { it.isConnected } ?: return reject("正在连接播放服务")
+    val selected = tracks.getOrNull(index) ?: return reject("曲目已变更，请重新选择")
+    if (selected.looksLikeDsd()) return reject("DSD 需要 USB DAC 直连")
+    // Count by position, not equality. A playlist can contain a track more than once.
+    var start = index
+    val playable = tracks.filterIndexed { i, track ->
+        val skip = track.looksLikeDsd()
+        if (skip && i < index) start--
+        !skip
+    }
     val items = mediaItems(playable)
+    if (items.any { !dev.localaudio.player.playback.PlaybackService.acceptsLocalItem(it) }) {
+        return reject("队列包含不支持的文件来源，请重新导入或单独选择可播放的歌曲")
+    }
     c.setMediaItems(items, start, 0L)
     c.prepare()
     c.play()
+    return true
 }
 
 @Composable

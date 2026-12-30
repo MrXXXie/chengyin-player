@@ -4,6 +4,8 @@ import dev.localaudio.player.data.TrackEntity
 import java.util.BitSet
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * A lossy *candidate* filter for one immutable post-correction library. A hit is
@@ -15,6 +17,14 @@ internal class TrackSearch(
     private val lookup: LibraryLookup,
 ) {
     @Volatile private var index: Array<BitSet>? = null
+    private val builder = Mutex()
+    @Volatile private var generation = 0L
+
+    @Synchronized fun trim() {
+        generation++
+        index = null
+    }
+
     // Bound the table to 32,768 bits per bucket. Above that a bit covers two
     // adjacent records. This may admit more candidates, but cannot drop a match.
     private val stride = if (data.size <= 32768) 1 else 2
@@ -31,7 +41,10 @@ internal class TrackSearch(
     private fun pair(a: Int, b: Int) = ((a * 131 + b) and 1023) + 256
 
     /** Only the preparation coroutine writes the bitsets. Publish them together. */
-    suspend fun prepare() {
+    suspend fun prepare() = builder.withLock { buildIndex() }
+
+    private suspend fun buildIndex() {
+        val epoch = generation
         // At most 5 MiB of bit storage. No copy of the library or query history.
         if (index != null || data.size !in 256..65536) return
         val ctx = coroutineContext
@@ -53,7 +66,10 @@ internal class TrackSearch(
             add(row, reading.initials)
         }
         data.forEachIndexed { position, t ->
-            if (position % 32 == 0) ctx.ensureActive()
+            if (position % 32 == 0) {
+                ctx.ensureActive()
+                if (generation != epoch) return
+            }
             val i = position / stride
             addName(i, t.title)
             addName(i, t.artist)
@@ -62,20 +78,21 @@ internal class TrackSearch(
             add(i, t.folder)
             val leaf = t.folder.substringAfterLast('/')
             if (leaf != t.album) addName(i, leaf)
-            add(i, t.displayName)
+            addName(i, t.displayName)
             add(i, t.mimeType)
         }
         ctx.ensureActive()
-        index = result
+        synchronized(this) { if (epoch == generation) index = result }
     }
 
-    private fun matches(t: TrackEntity, term: String): Boolean =
+    private fun matches(t: TrackEntity, term: String, browser: Boolean): Boolean =
         lookup.matches(t.title, term) || lookup.matches(t.artist, term) ||
             lookup.matches(t.album, term) || lookup.matches(t.albumArtist, term) ||
-            lookup.matches(t.folder.substringAfterLast('/'), term) ||
+            if (browser) lookup.matches(t.displayName, term)
+            else lookup.matches(t.folder.substringAfterLast('/'), term) ||
             t.folder.contains(term, true) || t.displayName.contains(term, true) || t.mimeType.contains(term, true)
 
-    suspend fun filter(terms: List<String>): List<TrackEntity> {
+    suspend fun filter(terms: List<String>, browser: Boolean = false): List<TrackEntity> {
         if (terms.isEmpty()) return data
         val ctx = coroutineContext
         fun candidates(bits: Array<BitSet>) = BitSet(slots).apply {
@@ -106,7 +123,7 @@ internal class TrackSearch(
             val start = slot * stride
             for (i in start until minOf(start + stride, data.size)) {
                 val t = data[i]
-                if (terms.all { matches(t, it) }) found.add(t)
+                if (terms.all { matches(t, it, browser) }) found.add(t)
             }
             slot++
         }

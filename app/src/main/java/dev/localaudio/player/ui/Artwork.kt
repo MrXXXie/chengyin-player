@@ -361,7 +361,12 @@ fun rememberArtworkColor(trackId: Long, uri: Uri? = null, coverFile: String? = n
  * (Developer options / accessibility "Remove animations"). Decorative loops can skip while this is true.
  */
 @Composable
-fun rememberReduceMotion(): Boolean {
+fun rememberReduceMotion(): Boolean = LocalReducedMotion.current ?: observeReducedMotion()
+
+internal val LocalReducedMotion = androidx.compose.runtime.staticCompositionLocalOf<Boolean?> { null }
+
+@Composable
+internal fun observeReducedMotion(): Boolean {
     val context = LocalContext.current
     fun reducedNow(): Boolean = runCatching {
         Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f

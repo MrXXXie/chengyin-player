@@ -57,7 +57,7 @@ private fun LibraryAction(icon: ImageVector, label: String, enabled: Boolean = t
 
 @Composable
 internal fun LibraryScreen(
-    initialPage: String, lookup: LibraryLookup,
+    initialPage: String, lookup: LibraryLookup, trackSearch: TrackSearch,
     tracks: List<TrackEntity>, albumIndex: Lazy<AlbumIndex>, enrichments: Map<Long, TrackEnrichment>,
     currentMediaId: String?, isPlaying: Boolean, queryState: MutableState<String>,
     onNext: (TrackEntity) -> Unit, onOnline: () -> Unit,
@@ -268,7 +268,6 @@ internal fun LibraryScreen(
     val verified = if (albumView) key(members) { rememberAlbumOrder(members) } else null
     val albumPending = albumView && verified?.ready != true
     val historyIds = if (latest) added else recent
-    val trackSearch = remember(data, lookup) { TrackSearch(data, lookup) }
     val pages = remember(trackSearch, albumIndex) { RootPages() }
     val prepareTrackSearch = search && !(tab == LibraryTab.ALBUMS && group.isEmpty())
     LaunchedEffect(trackSearch, prepareTrackSearch) {
