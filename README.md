@@ -10,6 +10,12 @@
 
 澄音是一款以本地曲库为核心的开源播放器，面向希望轻松管理音乐并使用 USB DAC 的用户。日常操作力求简洁，专业参数按需展开。项目的目标是：**尽可能保留原始采样率、有效位深与 DSD 数据，明确展示实际输出路径；无法满足设备能力时，如实提示而不是静默降质。** 澄音不是流媒体播放器，在线服务仅用于可选的音乐资料查询。
 
+## 当前开发版
+
+**1.6.0-preview.9 / 41** 聚合曲库检索、播放队列、歌单、歌词手势和 USB 恢复改进。独立验收覆盖软件与模拟器，真机和物理输出仍待验证。下方下载链接指向已发布版本。
+
+[项目文档](docs/README.md) · [预览版变更](docs/preview/README.md) · [独立验收](qa/preview9/README.md) · [待办清单](qa/preview9/TODO.md) · [协作流程](CONTRIBUTING.md)
+
 ## 下载与版本
 
 | 版本 | 用途 | 获取方式 |
@@ -53,13 +59,13 @@
 | DSD | DSF、DFF、双声道 SACD ISO（含 DST 相关解码路径） | Native/DoP 规格取决于 DAC；真实 DST、多声道镜像、其他品牌及高倍率连续播放仍需验证。 |
 | 有损音频 | AAC、MP3、OGG/Vorbis、Opus | 解码后的 PCM 可进入输出路径，但不应描述源文件为无损。 |
 
-支持代码与真实设备支持是两件事。详见 [编解码器与构建说明](docs/CODECS.md) 和 [验收矩阵](docs/ACCEPTANCE_155.md)。
+支持代码与真实设备支持是两件事。详见 [编解码器与构建说明](docs/CODECS.md) 和 [验收矩阵](docs/history/ACCEPTANCE_155.md)。
 
 ## RC5 进度
 
 专辑和歌手详情保留迷你播放条，支持拼音首字母搜索、字母导航和固定文件夹。修正 USB 断开时靠近曲尾的进度保存逻辑。歌手列表返回偏移、横屏索引遮挡和末尾分组高亮仍待修复。现有记录不能证明物理输出位精确或无爆音。
 
-[验收摘要与已知问题](docs/RC5.md) · [正式发布条件](docs/RELEASE_CHECKLIST.md)
+[验收摘要与已知问题](docs/rc5/RC5.md) · [正式发布条件](docs/RELEASE_CHECKLIST.md)
 
 ## 澄音系列项目
 
@@ -91,7 +97,7 @@ bash tools/prepare_lossless.sh arm64-v8a
 2. **Android 内存**　控制封面缓存、曲库索引和音频预读开销，跟踪万首曲库峰值与长时间播放。
 3. **格式解码**　扩充无损格式、DSD 与连续播放矩阵，按设备公开实际能力及限制。
 
-[路线图](ROADMAP.md) · [开发记录](CHENGYIN_PROGRESS.md) · [独立验收矩阵](docs/ACCEPTANCE_155.md)
+[路线图](ROADMAP.md) · [开发记录](CHENGYIN_PROGRESS.md) · [独立验收矩阵](docs/history/ACCEPTANCE_155.md)
 
 ## 隐私、反馈与许可
 

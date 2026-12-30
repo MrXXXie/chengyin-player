@@ -6,4 +6,4 @@
 - 侧边栏避开系统安全区域；末组定位保持用户选择，手动滚动恢复跟随。两行及以上固定首尾，单行上下区域可达首尾。按下后以实际选中字母为锚点，扣除触摸容差再映射拖动距离。
 - 音频、数据库与签名配置未改。SDK 36、NDK 28.2.13676358、CMake 3.31.1，ARM64 离线构建，启用完整解码。原 QA 与 RC6 的 v3 签名指纹相同。APK SHA-256 为 `CC211FFC98CDE5509ADE5135C7FCF181C4B7EC76632DCD33E70503ECAF103DC9`。
 - QA 包名 `dev.localaudio.player.qa.integration`。仅同证旧 QA 可尝试保数据升级，不覆盖正式应用。未进行安装或功能测试。
-- 下一步按 [路线图](../ROADMAP.md) 独立验收，使用 tools/LetterScaleCheck.kt 与 tools/make_navigation_fixtures.py。不得用原补丁或 RC5 证据替代本次结果。
+- 下一步按 [路线图](../../ROADMAP.md) 独立验收，使用 tools/LetterScaleCheck.kt 与 tools/make_navigation_fixtures.py。不得用原补丁或 RC5 证据替代本次结果。

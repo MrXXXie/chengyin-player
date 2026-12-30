@@ -16,4 +16,4 @@
 - 已从 dev25 保数据升级，冷启动成功。曲目、人工校正逐行一致，歌单、来源、排序、播放模式、最近记录和 USB 偏好保持一致。未重新开始播放。
 - 仍需验证 RC1 真机音频输出、切换、慢存储、更多 DAC 和格式、物理回录及正式签名迁移。dev25 的 K17 记录不可替代 RC1 实测。
 
-[验收矩阵](ACCEPTANCE_155.md) · [构建说明](CODECS.md) · [正式发布条件](RELEASE_CHECKLIST.md)
+[验收矩阵](ACCEPTANCE_155.md) · [构建说明](../CODECS.md) · [正式发布条件](../RELEASE_CHECKLIST.md)

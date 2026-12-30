@@ -3,7 +3,7 @@
 - **状态**：已采用（**方案 B：持久化首次观察顺序**，取代此前方案 A「按本地碟/曲号/文件名排序」）。
 - **修订日期**：2026-12-27（用户最新要求：不得自行采用歌名、拼音、文件名、本地曲号或其他推测方式排列专辑；保留首次观察到的稳定顺序，不捏造原序）。
 - **基线**：`v1.2.4`（versionCode 14，commit `aaf8028`）；v1.3.0 首轮提交 `35a6ca5` 采用方案 A，本修订在后续提交中改为方案 B。
-- **关联**：[METADATA_MATCHING.md](../METADATA_MATCHING.md) · [DESIGN-v1.3.0.md](../DESIGN-v1.3.0.md) · [CHENGYIN_PROGRESS.md](../../CHENGYIN_PROGRESS.md) · [RELEASE_CHECKLIST_130.md](../RELEASE_CHECKLIST_130.md)
+- **关联**：[METADATA_MATCHING.md](../METADATA_MATCHING.md) · [DESIGN-v1.3.0.md](../history/DESIGN-v1.3.0.md) · [CHENGYIN_PROGRESS.md](../../CHENGYIN_PROGRESS.md) · [RELEASE_CHECKLIST_130.md](../history/RELEASE_CHECKLIST_130.md)
 
 ## 1. 背景
 

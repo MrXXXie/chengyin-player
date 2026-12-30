@@ -1,24 +1,17 @@
-# 当前进度 · 1.5.0-rc.6 / 32
+# 澄音开发进度
 
-> [Preview 9 集成交接](docs/UI160P9.md) · integration/160-preview9 · 41 · 5efbabb55adb9c8329b8623ae32ca26f5f4df5a6。U1–U4、M1–M4、A05。基于 Preview 8 整合协作者分支及 DeepSeek 修复。下一步由 DeepSeek Harness 独立验收，构建和测试均 NOT RUN。
+> **1.6.0-preview.9 / 41** · 冻结源码 `5efbabb` · [独立验收](qa/preview9/README.md) · [历史交接](docs/preview/README.md)。软件和模拟器覆盖范围内通过，真机与发布门禁未完成。
 
-> [Preview 8 序光](docs/UI160P8.md) · ae3b8c8 / 40 · feature/160-queue。U1–U3、M2 队列查找与手势、歌单复制与复核、列表内存。仅源码实现，构建及全部验收待 DeepSeek Harness。
+## Preview 9 · 2026-12-30
 
-> [Preview 7 循光](docs/UI160P7.md) · e98a19e / 39 · feature/160-orbit。U1–U4、M2 专辑过渡、定位、迷你条和内存管理。仅源码实现，构建及全部验收待 DeepSeek Harness。
+- [x] DeepSeek Harness 完成双 ABI 构建、签名和对齐校验，Host 31/31。仅有 QA 工具补丁，应用源码未变。
+- [x] API 34 x86_64 模拟器完成 P8 → P9 同签名升级，五类数据哈希一致。覆盖减少动画、拒播、歌词取消、队列与歌单关键路径。
+- [x] A05 软件探针 32 项与单轮压力通过。M2 万、三万、五万首各采样一轮，不能据此判定性能达标。
+- [ ] 按[未覆盖清单](qa/preview9/TODO.md)补真实设备、USB 实拔、物理回录、WV+WVC、无障碍、多轮性能和队列边界。
 
-> [Preview 6 余韵](docs/UI160P6.md) · 43879ca / 38 · feature/160-motion。U1–U4、M2 封面过渡、专注歌词、实时点阵与绘制优化。仅源码实现，构建及全部验收待 DeepSeek Harness。
+## 1.5.0-rc.6 / 32 历史记录
 
-> [Preview 5 流光](docs/UI160P5.md) · 721b0cc / 37。本地分支 feature/160-flow，U1–U4 交互增量。仅完成源码，独立验收待 DeepSeek，未沿用 P4 的验收结论。
-
-> [Preview 4 双声道源码交接](docs/UI160P4.md) · 9950c5e / 36。U4、U3、M2、歌词校准增量。按用户分工仅实现，构建、测试和验收交 DeepSeek Harness，所有新增断言均 NOT RUN。
-
-> [光谱预览 3](docs/UI160P3.md) · 996b451 · 本地开发分支。歌词手动查询、专辑动效和 PCM 信号分析已接入。模拟器抽测完成，待独立真机、真实歌词命中与音频回归。
-
-> 本地体验分支 [1.6 余晖预览 2](docs/UI160P2.md) · 6190f01。封面取色、点阵、组合筛选和沉浸歌词已接入。双 ABI 构建和模拟器抽样完成，等待独立真机验收。
-
-> 本地体验分支 [1.6 律动预览 1](docs/UI160_PREVIEW.md) · 源码 1b0e63f。U1/U2/U4 部分实现、双 ABI 已编译、模拟器抽样；下一步独立复测与交叉审查。RC6 及协作方音频任务独立保留，以下为原基线。
-
-- [x] 源码 `273c526` 实现导航修复，WSL ARM64 完整解码 QA assembleDebug 42/42，原 QA 同证签名、包名、版本、源码标识、16 KiB ZIP 对齐核对通过。[交付详情](docs/RC6.md)
+- [x] 源码 `273c526` 实现导航修复，WSL ARM64 完整解码 QA assembleDebug 42/42，原 QA 同证签名、包名、版本、源码标识、16 KiB ZIP 对齐核对通过。[交付详情](docs/history/RC6.md)
 - [ ] DOT 独立验收 UI-F1/F2/F3、首尾目标、触摸容差、升级和数据保持。JVM、设备与运行时状态 NOT RUN。
 
 ## 公开 RC5 / 31
@@ -31,38 +24,38 @@
 - 对方报告 `fix/rc5-audio-reliability`，源码 `9ec403f`，交接 `1d5c47f`。登记时尚未从远端核实，两者均不得作为已验收证据。
 - 本地 RC6 导航候选与其有重叠，保持隔离。下一步先核对提交与差异，再独立复测，结果按层级更新。当前复测 NOT RUN。
 
-[RC5 已通过及未执行项](docs/RC5.md) · [下一阶段与历史计划](ROADMAP.md) · [正式发布条件](docs/RELEASE_CHECKLIST.md)
+[RC5 已通过及未执行项](docs/rc5/RC5.md) · [下一阶段与历史计划](ROADMAP.md) · [正式发布条件](docs/RELEASE_CHECKLIST.md)
 
 ## RC5 后续 · U2 / M1 / M3 / M4 三档曲库与音频联合长跑（未发布）
 
-- 从 `463dc8d` 新开 `perf/rc5-library-scale-soak`。中间候选 `77a7212` 的 5 万首首次检索变慢，定位到冷查询继续扫描已建好索引的后半段，修正后以 `a4b5d15` 重跑。[逐轮对照](docs/RC5_LIBRARY_SCALE.md) · [脱敏读数](docs/RC5_LIBRARY_SCALE_RESULTS.json)。[PR #3](https://github.com/MrXXXie/chengyin-player/pull/3) 继续复核 `1d5c47f`。
+- 从 `463dc8d` 新开 `perf/rc5-library-scale-soak`。中间候选 `77a7212` 的 5 万首首次检索变慢，定位到冷查询继续扫描已建好索引的后半段，修正后以 `a4b5d15` 重跑。[逐轮对照](docs/rc5/RC5_LIBRARY_SCALE.md) · [脱敏读数](docs/rc5/RC5_LIBRARY_SCALE_RESULTS.json)。[PR #3](https://github.com/MrXXXie/chengyin-player/pull/3) 继续复核 `1d5c47f`。
 - **模拟器**：同配置全新 AVD 各三轮，万首热搜 P95 中位数 188.49 → 133.82 ms，启动至首条可见 2564.57 → 1785.57 ms；万首另跑 3 轮完整回归，合计热搜 6/6 轮 ≤150 ms、启动 5/6 轮 ≤2 秒（最慢启动 2041.86 ms）。3 万 / 5 万首热搜 P95 中位数 128.30 / 117.14 ms，启动至可见 2183.86 / 2741.42 ms，5 万首首搜 890.94 → 129.77 ms。万首正式对照含首搜汇总 P95 仍为 162.86 ms，完整回归组为 124.65 ms。系统冷启另计。
 - **软件 PASS**：31/31 主机、ARM64 完整无损 QA、Lint 无新增。原 8 个 .so 同哈希，新增库只处理界面读音。检索与系统队列恢复对照、33 项音频回归、SAF 及 WV+WVC；原 20 轮 + 万首检索 1 轮 + 万首界面联合 20 轮 + 5 万首后台检索 5 轮，48,010 项逐字节校验，会话和流全部回收。界面联合 12.7 分钟，395 次命中、395 个封面、79 次后台往返。
-- **真机、DAC、物理输出 NOT RUN**。下一步：查万首个别轮次超标和首搜长尾，继续优化大库启动，用同一台真机补键盘和播放中检索，优先 [A05 实拔与回录](docs/RC5_AUDIO_DEVICE.md)。
+- **真机、DAC、物理输出 NOT RUN**。下一步：查万首个别轮次超标和首搜长尾，继续优化大库启动，用同一台真机补键盘和播放中检索，优先 [A05 实拔与回录](docs/rc5/RC5_AUDIO_DEVICE.md)。
 
 ## RC5 后续 · U2 / M1 / M3 曲库加速与音频门槛（未发布）
 
-- 从 `51d0269` 新开 `perf/rc5-library-startup-search`；应用变更 `e6e36a3`、受测 `1f356ef`。[原版与优化版逐轮对照](docs/RC5_LIBRARY_PERF.md) · [脱敏读数](docs/RC5_LIBRARY_PERF_RESULTS.json)。[PR #3](https://github.com/MrXXXie/chengyin-player/pull/3) 沿用原候选。
+- 从 `51d0269` 新开 `perf/rc5-library-startup-search`；应用变更 `e6e36a3`、受测 `1f356ef`。[原版与优化版逐轮对照](docs/rc5/RC5_LIBRARY_PERF.md) · [脱敏读数](docs/rc5/RC5_LIBRARY_PERF_RESULTS.json)。[PR #3](https://github.com/MrXXXie/chengyin-player/pull/3) 沿用原候选。
 - **模拟器**：同配置全新 AVD 各 3 轮，万首热搜 P95 中位数 453.65 → 186.71 ms，启动至首条可见 6550.93 → 2825.79 ms；系统首屏另计。优化版另三轮深度回归的中位数为 179.89 ms，六轮热搜 P95 均未达到 ≤150 ms 的目标。
 - **PASS（软件）**：30/30 主机检查、ARM64 完整 QA、Lint 无新增，8 个 .so 与原版逐个同哈希。检索 512 首 × 133 组对照、快速输入与整专辑检查；33 项播放回归、SAF 与 WV+WVC、20 轮原强度压力及额外一轮并发搜索通过。
-- **开发失败与修正**：第一次长跑第 8 轮暴露测试探针 clear/add 空窗，固定交错复现后改为单槽替换，未更改播放器或验收标准，重新全跑。**NOT RUN**：真机和 DAC。下一步：继续拆分首搜、输入法、绘制与无障碍读回耗时，用同一台真机核验 150 ms 目标，以及 [A05 实物拔出](docs/RC5_AUDIO_DEVICE.md)。
+- **开发失败与修正**：第一次长跑第 8 轮暴露测试探针 clear/add 空窗，固定交错复现后改为单槽替换，未更改播放器或验收标准，重新全跑。**NOT RUN**：真机和 DAC。下一步：继续拆分首搜、输入法、绘制与无障碍读回耗时，用同一台真机核验 150 ms 目标，以及 [A05 实物拔出](docs/rc5/RC5_AUDIO_DEVICE.md)。
 
 ## RC5 后续 · 独立可靠性回归与 U2 / M1 万首基线（未发布）
 
-- 送审 [PR #3](https://github.com/MrXXXie/chengyin-player/pull/3) 固定在 `1d5c47f`。本轮从该提交分出 `qa/rc5-reliability-baselines`，测试源码 `a0cbba6`，无主应用修改。见[复跑条件与逐项边界](docs/RC5_RELIABILITY_LAB.md)及[脱敏实测值](docs/RC5_RELIABILITY_RESULTS.json)。
+- 送审 [PR #3](https://github.com/MrXXXie/chengyin-player/pull/3) 固定在 `1d5c47f`。本轮从该提交分出 `qa/rc5-reliability-baselines`，测试源码 `a0cbba6`，无主应用修改。见[复跑条件与逐项边界](docs/rc5/RC5_RELIABILITY_LAB.md)及[脱敏实测值](docs/rc5/RC5_RELIABILITY_RESULTS.json)。
 - **PASS（软件）**：主机 30/30；ARM64 完整 QA、测试包和 Lint 无新增项；真实播放线程接模拟 USB 33 项。20 轮共 20,480 次短曲连播、61,440 次随机控制、40 次丢失、980 次过期焦点授权。含预热和格式序列共 20,868 项逐字节核对。8,597 个会话、9,593 条流全部关闭，非法关闭 0。 AOSP 目录授权和校正文件 16 项 + 3 阶段，诊断工具在故障注入记录中检出 4 次模拟断开。
 - **已采样 / 性能未达标**：同一万首合成库三轮，热搜索 P95 中位数 427.9 ms，高于 150 ms。下一步拆开过滤与 UI 耗时。加速 Native 跨速预读曾有一次额外开会话，保留失败与对照，不宣称消除。
-- **NOT RUN**：实拔、锁定与回录仍按 [A05 清单](docs/RC5_AUDIO_DEVICE.md) 优先；真机大库、SD 卡和第三方提供器另验。未启用云端任务或正式发布。无需改回用户数据，停用测试分支即可回到原送审候选。
+- **NOT RUN**：实拔、锁定与回录仍按 [A05 清单](docs/rc5/RC5_AUDIO_DEVICE.md) 优先；真机大库、SD 卡和第三方提供器另验。未启用云端任务或正式发布。无需改回用户数据，停用测试分支即可回到原送审候选。
 
 ## RC5 后续 · A05 / V07–11 音频可靠性（未发布）
 
 - `fix/rc5-audio-reliability` · 源码 `9ec403f`，合入交接计划 `632f976` 与上一轮导航修复。按用户要求优先排查 USB 误判结束、进度丢失和连续跳转重复申请设备。
-- **PASS**：ARM64 完整 QA、Lint 无新增项、12 组 JVM 及 2 组 Python。Android 16 模拟输出 32 项 × 3 轮；真实应用冷启动两次均保留 30 首队列与 10524/12000 ms，未启动直连服务。变更入口、失败对照、复跑命令与边界见[音频记录](docs/RC5_AUDIO_RELIABILITY.md)。
-- **NOT RUN**：该候选真机、DAC、物理回录、正式签名与保数据升级。下一步按[实物清单](docs/RC5_AUDIO_DEVICE.md)验证 10 秒样本播放中 8.5 秒拔出；无设备可补 C1 的 SAF 目录授权与 WVC 查找。回退仅反向应用 `9ec403f`，不动曲库。
+- **PASS**：ARM64 完整 QA、Lint 无新增项、12 组 JVM 及 2 组 Python。Android 16 模拟输出 32 项 × 3 轮；真实应用冷启动两次均保留 30 首队列与 10524/12000 ms，未启动直连服务。变更入口、失败对照、复跑命令与边界见[音频记录](docs/rc5/RC5_AUDIO_RELIABILITY.md)。
+- **NOT RUN**：该候选真机、DAC、物理回录、正式签名与保数据升级。下一步按[实物清单](docs/rc5/RC5_AUDIO_DEVICE.md)验证 10 秒样本播放中 8.5 秒拔出；无设备可补 C1 的 SAF 目录授权与 WVC 查找。回退仅反向应用 `9ec403f`，不动曲库。
 
 ## RC5 后续 · 曲库导航修复（未发布）
 
-基于 `51c43a0` 的本地修复 `c53ff33` 已在 Android 16 ARM64 模拟器完成对照。歌手详情返回时，9 行标题从整体下移 160px 变为 0px；横屏字母栏避开系统导航，选中末组后不再立即跳回顶部组。详见[测试条件、复现步骤与未测项](docs/RC5_NAVIGATION.md)。未改音频引擎和签名策略，未替换公开 APK。
+基于 `51c43a0` 的本地修复 `c53ff33` 已在 Android 16 ARM64 模拟器完成对照。歌手详情返回时，9 行标题从整体下移 160px 变为 0px；横屏字母栏避开系统导航，选中末组后不再立即跳回顶部组。详见[测试条件、复现步骤与未测项](docs/rc5/RC5_NAVIGATION.md)。未改音频引擎和签名策略，未替换公开 APK。
 
 以下为历史记录，各项状态对应原测试版本。
 
@@ -87,7 +80,7 @@
 
 # 澄音进度 · 2026-12-28
 
-**当前接续点为 1.5.0-alpha.5 / 21 整合源码。** 未生成新 APK。公开分支使用单次快照，以下短哈希指本地原始开发历史。下一步按 [新版矩阵](docs/ACCEPTANCE_155.md) 冻结整合 SHA，再在隔离副本验收。
+**当前接续点为 1.5.0-alpha.5 / 21 整合源码。** 未生成新 APK。公开分支使用单次快照，以下短哈希指本地原始开发历史。下一步按 [新版矩阵](docs/history/ACCEPTANCE_155.md) 冻结整合 SHA，再在隔离副本验收。
 
 | 原始节点 | 已有证据 | 仍不能推出 |
 |---|---|---|
@@ -106,7 +99,7 @@ DST 旧报告中关于起始帧前数据计数的推断已由合成用例纠正�
 
 ## v1.5.0-alpha.2 · versionCode 18
 
-本地功能分支 feature/library-150，应用代码 0ddb41a。原计划中的第二、三批界面功能提前合并，送测版统一使用 alpha.2。[独立测试计划](docs/TEST_150_ALPHA2.md) · [原开发清单](docs/PLAN_150.md)
+本地功能分支 feature/library-150，应用代码 0ddb41a。原计划中的第二、三批界面功能提前合并，送测版统一使用 alpha.2。[独立测试计划](docs/history/TEST_150_ALPHA2.md) · [原开发清单](docs/history/PLAN_150.md)
 
 - [x] 已写入歌单编辑、跨分类选歌、统一加入面板和工具页跳转，见 d1a5eb3 及后续整合。
 - [x] 已写入音乐文件夹平铺、层级查看、最近与固定、曲库紧凑布局、字号与列数、底栏编辑和调音台入口。
@@ -116,7 +109,7 @@ DST 旧报告中关于起始帧前数据计数的推断已由合成用例纠正�
 ## 先前基线
 
 
-开发快照 v1.5.0-alpha.1（17）。[路线图](ROADMAP.md) · [验收范围](docs/INTEGRATION_150.md) · [下一阶段 23 项清单](docs/PLAN_150.md)
+开发快照 v1.5.0-alpha.1（17）。[路线图](ROADMAP.md) · [验收范围](docs/history/INTEGRATION_150.md) · [下一阶段 23 项清单](docs/history/PLAN_150.md)
 
 - [x] 合并资料匹配、音频可靠性和曲库管理代码。
 - [x] 独立 ARM64 QA 包、软件回归、Android 14 模拟器页面和 Android 16 部分真机验证。各项边界见验收记录。
@@ -138,15 +131,15 @@ DST 旧报告中关于起始帧前数据计数的推断已由合成用例纠正�
 - [x] 真机 WiFi ADB 补充验收（2026-12-27 23:23–23:30，PFEM10 Android 16 360dp，全新安装 arm64 QA）：独立歌单新建/选歌/拖动排序/重命名/删除/撤销、360dp+130% 自动降 2 列与恢复默认、底栏编辑取消、M3U 导出→真机选择器导入预览→合并去重均通过；全程未打断现场 UAC 直连（LINK20）播放，未改真实文件/曲库，已清理合成测试样本与导出临时文件，保留独立测试歌单 `QA_Real2`。
 - [x] 真机有声播放与 UAC 直连补充验收（2026-12-27 23:32–23:36，用户确认“耳机已离耳且音量安全”）：`QA_Real2` 第 2 首 UAC 直连播放（源 USB、队列 3 首/index=1）、Logcat `bp=Verified`、48 kHz/16-bit 源与链路速率一致、暂停/恢复/下一首/上一首、播放中调音台保持 DSP 关/旁路且不改变 USB 路径、播放中编辑歌单不改队列/当前项/进度、强停后不自动播放；真机复现 USB 跨进程队列不重建（已知 I-11）；已恢复原播放状态备份并清理敏感临时文件/测试导出文件。
 - [ ] 尚未闭环：真机 DSD64/128/256 DoP、DAC 拔插、96/192 kHz 采样率切换、系统抢焦、物理输出/延迟测量；真机在线真实专辑匹配/备份恢复；USB 跨进程队列恢复（I-11）；真实缺图专辑正例与封面跨页一致性；TalkBack/横屏/分屏/浅深主题/系统大字；第二存储卷/中文日文目录/SAF 重叠/撤销授权/离线；备份并发、预览后并发编辑、恢复中强停、写入失败 UI 注入；M3U 替换模式；新 ID 重关联动态演练；长列表拖动/置顶上移下移/下一首队列逐项；自建歌单封面；CoverCheck 仪器测试。
-- [ ] Beta 结论：暂不具备直接进入 Beta 的放行条件；已完成软件/模拟器修复与回归，作为 Beta 候选待补齐真机、硬件与真实专辑证据（详见 `docs/ACCEPTANCE_REPORT-150-alpha2.md`）。
+- [ ] Beta 结论：暂不具备直接进入 Beta 的放行条件；已完成软件/模拟器修复与回归，作为 Beta 候选待补齐真机、硬件与真实专辑证据（详见 `docs/history/ACCEPTANCE_REPORT-150-alpha2.md`）。
 
 ## 本地 M0 集成增量
 
-请从 [集成验收记录](docs/M0_INTEGRATION.md) 继续。保留原独立验收口径，未变更发布版本。
+请从 [集成验收记录](docs/history/M0_INTEGRATION.md) 继续。保留原独立验收口径，未变更发布版本。
 
 ## v1.5.0-alpha.3 界面改造（2026-12-28，独立分支 feature/ui-150-alpha3，基线 b380c1c）
 
-详见交接报告 [UI_150_ALPHA3.md](docs/UI_150_ALPHA3.md)。
+详见交接报告 [UI_150_ALPHA3.md](docs/history/UI_150_ALPHA3.md)。
 
 - [x] UI-01/02/03/04/05 分类栏自由排列：新增稳定 `LibraryTab` 枚举与 `tab_order` 持久化；长按分类打开 `TabOrderDialog`，支持横向左右拖动、可见上移/下移按钮与自定义无障碍动作、恢复默认排列；曲库显示设置提供“分类栏自定义”；选中分类、搜索、排序键（legacyIndex）、滚动位置与播放状态保持不变；默认顺序兼容旧版。提交 `0aa2541`；`tools/LibraryTabsCheck.kt` PASS。
 - [x] UI-06/07/08 调音台动画：取消平台 Dialog 上下滑/遮罩，改为应用窗口内全屏覆盖层 + `scaleIn(0.92→1.0, 240ms)+fadeIn` / `scaleOut(1.0→0.94, 180ms)+fadeOut`，等待退出完成后移除，支持返回键与底层点击拦截；横屏短高度隐藏曲线卡/底部说明。录屏抽帧无黑屏低谷。提交 `aee65aa`。
@@ -157,7 +150,7 @@ DST 旧报告中关于起始帧前数据计数的推断已由合成用例纠正�
 
 ## 1.5.0-alpha.4 / 20 · 938614d
 
-从 412b113 建独立分支 feature/audio-150-alpha4。详见 [音频验收与后续计划](docs/AUDIO_150_ALPHA4.md)。
+从 412b113 建独立分支 feature/audio-150-alpha4。详见 [音频验收与后续计划](docs/history/AUDIO_150_ALPHA4.md)。
 
 - [x] 独立 git archive 副本 ARM64 QA assembleDebug，v2 调试签名，包名 dev.localaudio.player.qa.integration，84064374 B，SHA-256 950EDC2DE6A60433EBC371E145C320905EB3F8633143BCA5CF138B35A5F94640。
 - [x] tools/check_audio.py 七组通过。含 RF64 长度、ALAC 配置、DSF 两种位序、DSF/DFF 64–512、尾帧、Native 适配器与 DoP；合成输入 CRC 9F905D52。仅软件层，未覆盖 Android 平台实际解码或驱动线序。
@@ -202,15 +195,15 @@ DST 旧报告中关于起始帧前数据计数的推断已由合成用例纠正�
 ## 1.5.0-rc.2 / 27 · 447dd93
 
 - [x] Native DSD 环形缓存与异常短写保护、PCM/DSD 重试及切歌等待诊断。通过 10 组软件检查、arm64 QA 构建、签名与对齐校验。构建复用 RC1 原生库。
-- [ ] 真机跨 DAC、爆音复现及外部采集待独立验收。详见 [RC2 音频回归](docs/RC2_AUDIO.md)。
+- [ ] 真机跨 DAC、爆音复现及外部采集待独立验收。详见 [RC2 音频回归](docs/history/RC2_AUDIO.md)。
 
 ## RC2.1 / 28 · d78d4b9 · 仍为 NO-GO
 
-- [x] RC1-D01 至 D05 软件回归，开发侧修订 B5 后音频 26/26 两轮，六组资料与歌单脚本通过，ARM64 QA 构建。详见 [交接与限制](docs/RC21_HANDOFF.md)。
+- [x] RC1-D01 至 D05 软件回归，开发侧修订 B5 后音频 26/26 两轮，六组资料与歌单脚本通过，ARM64 QA 构建。详见 [交接与限制](docs/history/RC21_HANDOFF.md)。
 - [ ] UI-01、02、04 需运行时验收。真实音频、格式域遗留、正式签名和完整原生重建仍待处理。
 
 ## RC3 / 29 · c39f809 · 开发候选
 
 - [x] 格式域 D01 修正副本已生成 10 份，原始证据未改。D02–D06 源码与容器回归用例已交付。ARM64 QA assembleDebug 完成，复用 RC2.1 原生库。
 - [x] Native DSD 直接写入、解码等待期间的存量供数、曲尾轮询、冷开流预读及高采样率 PCM 分块已写入。
-- [ ] 所有功能回归、运行时及硬件结论留给独立验收。当前不作正式发布决定。详见 [RC3 交接](docs/RC3_HANDOFF.md)。
+- [ ] 所有功能回归、运行时及硬件结论留给独立验收。当前不作正式发布决定。详见 [RC3 交接](docs/history/RC3_HANDOFF.md)。

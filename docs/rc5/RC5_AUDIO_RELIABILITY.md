@@ -13,7 +13,7 @@
 | 写入直接抛 DEVICE_LOST，未收到广播 | 显示错误但保留旧设备 | 取消焦点、清除选择、要求手动重选，保留错误码。另测暂停丢失和关闭时才发现断开 |
 | 暂停后 Seek 到 2 秒，重新协商后再 Seek 到 8 秒 | 没有已开流就释放了设备，共申请两次 | 只申请一次设备，旧流 flush/close，恢复后逐字节等于源文件第 352800 帧起的内容 |
 
-实现入口：[播放线程](../app/src/main/java/dev/localaudio/player/audio/UsbDirectPlayer.kt)、[设备与会话](../app/src/main/java/dev/localaudio/player/audio/DirectSession.kt)、[恢复规划](../app/src/main/java/dev/localaudio/player/data/playbackstate/PlaybackRestorePlanner.kt)。同路径、不同 VID/PID 的迟到拔出事件不再清掉新设备。暂停跳转也刷新 MediaSession 的进度锚点；未知 DSD 传输不再显示为 DoP 或驱动已验证。硬件音量保护、写入和排空超时、人工切歌合并窗口不变。
+实现入口：[播放线程](../../app/src/main/java/dev/localaudio/player/audio/UsbDirectPlayer.kt)、[设备与会话](../../app/src/main/java/dev/localaudio/player/audio/DirectSession.kt)、[恢复规划](../../app/src/main/java/dev/localaudio/player/data/playbackstate/PlaybackRestorePlanner.kt)。同路径、不同 VID/PID 的迟到拔出事件不再清掉新设备。暂停跳转也刷新 MediaSession 的进度锚点；未知 DSD 传输不再显示为 DoP 或驱动已验证。硬件音量保护、写入和排空超时、人工切歌合并窗口不变。
 
 ## 独立证据
 
@@ -36,7 +36,7 @@
 
 ## 复跑
 
-使用干净候选树。按[完整解码构建](CODECS.md)准备 ARM64 依赖。只用专用模拟器，先确认无个人资料、签名兼容；不要卸载或清数据。
+使用干净候选树。按[完整解码构建](../CODECS.md)准备 ARM64 依赖。只用专用模拟器，先确认无个人资料、签名兼容；不要卸载或清数据。
 
 ```bash
 git rev-parse HEAD  # 本次候选 9ec403f，文档提交不改变 app 和 tools
@@ -49,4 +49,4 @@ adb -s "$SERIAL" install -r app/build/outputs/apk/androidTest/debug/app-debug-an
 python3 tools/probe_direct_android.py "$SERIAL" --ffmpeg /path/to/ffmpeg --wavpack /path/to/wavpack
 ```
 
-[离线探针](../tools/probe_direct_android.py)使用桌面 FFmpeg 7.1 编码合成 PCM；不传 WavPack CLI 时额外混合校正项为 NOT RUN。参考数据来自编码前输入。探针的任意 DSD 字节**只能送内存输出，不可用于实物**。真机另用[静音样本生成器](../tools/make_audio_fixtures.py)。撤销本轮代码可在独立分支反向应用 `9ec403f`，保留导航修复；不涉及数据库迁移。
+[离线探针](../../tools/probe_direct_android.py)使用桌面 FFmpeg 7.1 编码合成 PCM；不传 WavPack CLI 时额外混合校正项为 NOT RUN。参考数据来自编码前输入。探针的任意 DSD 字节**只能送内存输出，不可用于实物**。真机另用[静音样本生成器](../../tools/make_audio_fixtures.py)。撤销本轮代码可在独立分支反向应用 `9ec403f`，保留导航修复；不涉及数据库迁移。

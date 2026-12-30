@@ -1,34 +1,22 @@
 # 澄音 CHENGYIN 长期开发计划与接手指南
 
-> [Preview 9 集成交接](docs/UI160P9.md) · integration/160-preview9 · 41 · 5efbabb55adb9c8329b8623ae32ca26f5f4df5a6。U1–U4、M1–M4、A05。基于 Preview 8 整合协作者分支及 DeepSeek 修复。下一步由 DeepSeek Harness 独立验收，构建和测试均 NOT RUN。
-
-> [Preview 8 序光](docs/UI160P8.md) · ae3b8c8 / 40 · feature/160-queue。U1–U3、M2 队列查找与手势、歌单复制与复核、列表内存。仅源码实现，构建及全部验收待 DeepSeek Harness。
-
-> [Preview 7 循光](docs/UI160P7.md) · e98a19e / 39 · feature/160-orbit。U1–U4、M2 专辑过渡、定位、迷你条和内存管理。仅源码实现，构建及全部验收待 DeepSeek Harness。
-
-> [Preview 6 余韵](docs/UI160P6.md) · 43879ca / 38 · feature/160-motion。U1–U4、M2 封面过渡、专注歌词、实时点阵与绘制优化。仅源码实现，构建及全部验收待 DeepSeek Harness。
-
-> [Preview 5 流光](docs/UI160P5.md) · 721b0cc / 37。本地分支 feature/160-flow，U1–U4 交互增量。仅完成源码，独立验收待 DeepSeek，未沿用 P4 的验收结论。
-
-> [Preview 4 双声道源码交接](docs/UI160P4.md) · 9950c5e / 36。U4、U3、M2、歌词校准增量。按用户分工仅实现，构建、测试和验收交 DeepSeek Harness，所有新增断言均 NOT RUN。
-
-> [光谱预览 3](docs/UI160P3.md) · 996b451 · 本地开发分支。歌词手动查询、专辑动效和 PCM 信号分析已接入。模拟器抽测完成，待独立真机、真实歌词命中与音频回归。
-
-> 本地体验分支 [1.6 余晖预览 2](docs/UI160P2.md) · 6190f01。封面取色、点阵、组合筛选和沉浸歌词已接入。双 ABI 构建和模拟器抽样完成，等待独立真机验收。
-
-> 本地体验分支 [1.6 律动预览 1](docs/UI160_PREVIEW.md) · 源码 1b0e63f。U1/U2/U4 部分实现、双 ABI 已编译、模拟器抽样；下一步独立复测与交叉审查。RC6 及协作方音频任务独立保留，以下为原基线。
+> **1.6.0-preview.9 / 41** · 冻结源码 `5efbabb` · [独立验收](qa/preview9/README.md) · [历史交接](docs/preview/README.md)。软件和模拟器覆盖范围内通过，真机与发布门禁未完成。
 
 **开发者和 AI 接手时先读本文件。** 这里维护下一项任务、阶段顺序和进入下一阶段的条件。每次交接更新本页顶部。具体断言在[路线图](ROADMAP.md)，完成证据在[进度台账](CHENGYIN_PROGRESS.md)，发布条件在[发布清单](docs/RELEASE_CHECKLIST.md)。
 
 ## 当前交接点
 
+当前集成分支为 `integration/160-preview9`。先读 [Preview 9 验收摘要](qa/preview9/README.md)和[遗留清单](qa/preview9/TODO.md)。P8 仅有升级样本与 P9 交互回归，未认定 P8 独立验收完成。后续优先关闭 U1–U4、A05 缺口，M2 补同条件多轮数据。未经维护者批准不合并或发布。
+
+### 1.5 协作来源与历史门禁
+
 | 项目 | 接手信息 |
 |---|---|
 | 已公开版本 | [稳定版 v1.2.4](https://github.com/MrXXXie/chengyin-player/releases/tag/v1.2.4) · [独立 QA 预发布版 v1.5.0-rc.5 / 31](https://github.com/MrXXXie/chengyin-player/releases/tag/v1.5.0-rc.5) |
-| 可复现起点 | RC5 公开标签指向 `51c43a0`，对应[验收摘要](docs/RC5.md)。开发前检查最新 main、目标分支和未提交修改，不强行退回旧标签 |
-| 送审候选 | [PR #3](https://github.com/MrXXXie/chengyin-player/pull/3) · `fix/rc5-audio-reliability` · 交接 `1d5c47f`，应用源码 `9ec403f`。含[导航修复](docs/RC5_NAVIGATION.md)与[音频可靠性修复](docs/RC5_AUDIO_RELIABILITY.md)，复核不切换候选 |
-| RC5 独立优化 | `perf/rc5-library-scale-soak` · 从[上轮](docs/RC5_LIBRARY_PERF.md)交接 `463dc8d` 分出，受测 `a4b5d15`。按用户要求优先 U2 / M1 / M3 / M4，音频回归为推送前置条件。[三档实测](docs/RC5_LIBRARY_SCALE.md)：万首热搜 P95 中位数 188.49 → 133.82 ms，启动至首条可见 2564.57 → 1785.57 ms，尚未稳定逐轮达标；三档压力已测，模拟音频联合通过。未发布 |
-| RC5 延续项 | 查万首个别轮次超标和首搜长尾，继续优化大库启动，用同一台真机补键盘和播放中检索。实物仍优先 **A05：10 秒样本约 8.5 秒实拔 DAC**，按[真机清单](docs/RC5_AUDIO_DEVICE.md)补换流、Native 连播与回录 |
+| 可复现起点 | RC5 公开标签指向 `51c43a0`，对应[验收摘要](docs/rc5/RC5.md)。开发前检查最新 main、目标分支和未提交修改，不强行退回旧标签 |
+| 送审候选 | [PR #3](https://github.com/MrXXXie/chengyin-player/pull/3) · `fix/rc5-audio-reliability` · 交接 `1d5c47f`，应用源码 `9ec403f`。含[导航修复](docs/rc5/RC5_NAVIGATION.md)与[音频可靠性修复](docs/rc5/RC5_AUDIO_RELIABILITY.md)，复核不切换候选 |
+| RC5 独立优化 | `perf/rc5-library-scale-soak` · 从[上轮](docs/rc5/RC5_LIBRARY_PERF.md)交接 `463dc8d` 分出，受测 `a4b5d15`。按用户要求优先 U2 / M1 / M3 / M4，音频回归为推送前置条件。[三档实测](docs/rc5/RC5_LIBRARY_SCALE.md)：万首热搜 P95 中位数 188.49 → 133.82 ms，启动至首条可见 2564.57 → 1785.57 ms，尚未稳定逐轮达标；三档压力已测，模拟音频联合通过。未发布 |
+| RC5 延续项 | 查万首个别轮次超标和首搜长尾，继续优化大库启动，用同一台真机补键盘和播放中检索。实物仍优先 **A05：10 秒样本约 8.5 秒实拔 DAC**，按[真机清单](docs/rc5/RC5_AUDIO_DEVICE.md)补换流、Native 连播与回录 |
 | 并行保留 | 1.5 正式签名、旧正式包保数据升级、实物音频验收。设备不可用时继续独立软件项 |
 | 产品顺序 | 先让用户快速找到音乐并流畅操作，再优化 Android 内存，随后扩展解码兼容性，最后整合到 2.0 |
 
@@ -49,7 +37,7 @@
 
 源码目录见 [ui](app/src/main/java/dev/localaudio/player/ui)。上述是排查入口，根因以复现为准。涉及数据丢失、误播或静默改变音频路径的问题优先于体验开发。
 
-1.5 正式发布还需完整签名升级演练、实际播放中 USB 拔插、Native 连播、外部同步回录及对应构建复核。详见 [RC5 未关闭场景](docs/RC5.md)。新功能分支与候选修复分开，不能用后续版本进度代替这些证据。
+1.5 正式发布还需完整签名升级演练、实际播放中 USB 拔插、Native 连播、外部同步回录及对应构建复核。详见 [RC5 未关闭场景](docs/rc5/RC5.md)。新功能分支与候选修复分开，不能用后续版本进度代替这些证据。
 
 ## 产品路线 · 版本为规划，不承诺日期
 

@@ -22,10 +22,10 @@ Android 16 / API 36、ARM64 模拟器，320 dpi，离线。基线与修复版均
 
 ## 如何复测
 
-1. 按 [CODECS.md](CODECS.md) 准备 ARM64 解码库，在干净的候选提交运行 `./gradlew -Pqa=true -PqaAbi=arm64-v8a -PlosslessCodecs=true -PsourceSha="$(git rev-parse HEAD)" :app:assembleDebug :app:lintDebug`。使用独立模拟器，不要覆盖已有用户应用。
+1. 按 [CODECS.md](../CODECS.md) 准备 ARM64 解码库，在干净的候选提交运行 `./gradlew -Pqa=true -PqaAbi=arm64-v8a -PlosslessCodecs=true -PsourceSha="$(git rev-parse HEAD)" :app:assembleDebug :app:lintDebug`。使用独立模拟器，不要覆盖已有用户应用。
 2. 运行 `python3 tools/make_navigation_fixtures.py _work/RailFixtures`，输出目录必须不存在。把生成的 56 个静音 WAV 放入模拟器 Music 子目录，待 MediaStore 收录后用「导入音乐 → 全设备媒体库 → 开始扫描」。核对识别 56、失败 0，保持在线匹配关闭。
 3. 竖屏 824×1680，字号 1.0。进入「歌手 → Anchor Artist」，展开全部 8 张专辑，再按歌名展开全部 30 首。点 L，播放 L Demo 01，等迷你条显示后再点 L 到底。记录 E Demo 08–14、G Demo 02、L Demo 01 的标题上沿。点迷你条进播放器，系统返回，比较同一组标题。暂停和旋转分别复测。
 4. 回到「歌曲」，字号 2.0。用 1680×824 和 1680×720，分别检查左右三键和手势导航、分屏。点轨道两端、连续拖动、用无障碍操作选择中间组；核对实际歌曲与高亮。搜索 `Z Other` 和不存在的字符串，核对轨道隐藏，退出搜索后恢复。
 5. 纯 JVM 检查：一同编译 `app/src/main/java/dev/localaudio/player/ui/LetterScale.kt` 与 `tools/LetterScaleCheck.kt`，运行 `LetterScaleCheckKt`，覆盖 2–28 组、0–32 行容量共 891 种组合。
 
-本次不改播放引擎、音频格式、数据结构、正式签名和版本号。静音样本仅用来验证界面与导航，不能据此判断 USB 输出、爆音或位精确性。[正式发布门禁](RELEASE_CHECKLIST.md) 仍需独立验收。
+本次不改播放引擎、音频格式、数据结构、正式签名和版本号。静音样本仅用来验证界面与导航，不能据此判断 USB 输出、爆音或位精确性。[正式发布门禁](../RELEASE_CHECKLIST.md) 仍需独立验收。

@@ -30,7 +30,7 @@
 
 ## M1 软件增量
 
-- [x] [A01 技术对照](USB_COMPARISON.md) 与 a734cbb USB 开流音量回读。
+- [x] [A01 技术对照](../USB_COMPARISON.md) 与 a734cbb USB 开流音量回读。
 - [x] 152e58b Android 14 解码回归。1 秒 48 kHz 双声道静音 AAC，在独立 probe 的 debug/assets 下作为 m0-silence.m4a 读取，获得 48128 个 PCM16 帧，声明 24 位无损源则拒绝，未实际播放。probe-decoder.log。
 - [x] 569d11a A02 解码、传输、增益分开，暂停与未持有焦点禁止继续显示活动验证。ARM64 QA 编译及 check_audio.py 退出码 0。A03–A06 的软件子项含 60030 次槽位转换、DSF/DFF 64/128/256、DoP 3/4 字节 CRC 9F905D52、2000 次定位竞争、六档 44.1–768 kHz 频谱帧门控与 50 ms 内部时间差。日志 audio-new.log。
 - [ ] 硬件输出、DAC 增益实际生效、反馈和物理同步仍为 BLOCKED。

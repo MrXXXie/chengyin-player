@@ -37,7 +37,7 @@
 | x86_64 验证 APK | `<本地证据目录>/澄音-v1.5.0-alpha.2-integration150-qa-x86_64.apk`（87,520,559 B，SHA-256 `47c7db03395035341fa38706b30e0b1565a1cc0eef9926cd50ba796dca50e708`） |
 | 源码补丁 | `<本地证据目录>/澄音-v1.5.0-alpha.2-integration150.patch`（基于 `a89ada9`） |
 | 证据目录 | `<本地证据目录>/澄音v1.5.0-alpha.2-integration-证据\`（logs / screenshots / testdata，共 50 文件） |
-| 本报告 | `docs/ACCEPTANCE_REPORT-150-alpha2.md` |
+| 本报告 | `docs/history/ACCEPTANCE_REPORT-150-alpha2.md` |
 | 进度台账 | `CHENGYIN_PROGRESS.md`（已追加独立验收记录） |
 
 APK 校验：`aapt2 dump badging` 确认包名 `dev.localaudio.player.qa.integration`、versionCode 18、versionName 1.5.0-alpha.2、arm64-v8a；`apksigner verify` 通过 v2 签名（debug 证书，验证用 QA 包，不可作为发布包）。lintDebug：**0 errors、74 warnings、4 hints**（基线 alpha.1 为 0/72/3；新增告警为本轮有意使用 `commit()` 的持久化提示等，无 error）。

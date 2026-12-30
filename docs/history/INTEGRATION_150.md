@@ -9,7 +9,7 @@
 |来源|快照|交付内容|
 |---|---|---|
 |GitHub main 与 v1.2.4|aaf8028 / 14|公开稳定版。原安装数据与本包隔离|
-|LocalAudioPlayer、Chengyin-Metadata130|3215424 → 3d5964e|版本核验、Room v7、人工校正、目录封面、缓存保留。见 [匹配规则](METADATA_MATCHING.md)|
+|LocalAudioPlayer、Chengyin-Metadata130|3215424 → 3d5964e|版本核验、Room v7、人工校正、目录封面、缓存保留。见 [匹配规则](../METADATA_MATCHING.md)|
 |Chengyin-Audio140|16ef94a → fcdc6bc|USB 焦点、断连、停滞、诊断、频谱。复跑入口 tools/check_audio.py|
 |Chengyin-UI150|0d727c0 → a95ad0d|曲库、详情、播放记忆、M3U、备份。分支原配置仍为 1.4.0-dev / 16|
 |Chengyin-Integration150|4f7f0be → 743feaf|合并以上分支，修正底栏占满屏幕、单曲建队错序、异步恢复覆盖新队列、备份预览过期及撤销保护|

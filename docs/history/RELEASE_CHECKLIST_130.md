@@ -1,10 +1,10 @@
-> 历史 v1.3 验收模板，旧状态仅作参考。当前版本见 [进度](../CHENGYIN_PROGRESS.md)。
+> 历史 v1.3 验收模板，旧状态仅作参考。当前版本见 [进度](../../CHENGYIN_PROGRESS.md)。
 
 # 澄音 · v1.3.0 发布检查清单
 
 > 状态：**待执行**。本清单基于准备包骨架 `docs骨架/RELEASE_CHECKLIST.md`，按 v1.3.0 工作树实际改动填写；**未执行项保持 `[ ]` / `[待填]`，未执行不得签字**。
 > 更新日期：2026-12-27。当前 v1.3.0 改动**未提交、未构建、未跑门禁/JVM、未安装模拟器/真机**。
-> 关联：[CHENGYIN_PROGRESS.md](../CHENGYIN_PROGRESS.md) · [METADATA_MATCHING.md](METADATA_MATCHING.md) · [DESIGN-v1.3.0.md](DESIGN-v1.3.0.md) · [v1.3.0-TEST-PLAN.md](v1.3.0-TEST-PLAN.md) · [ADR-001](adr/ADR-001-album-local-order.md)
+> 关联：[CHENGYIN_PROGRESS.md](../../CHENGYIN_PROGRESS.md) · [METADATA_MATCHING.md](../METADATA_MATCHING.md) · [DESIGN-v1.3.0.md](DESIGN-v1.3.0.md) · [v1.3.0-TEST-PLAN.md](v1.3.0-TEST-PLAN.md) · [ADR-001](../adr/ADR-001-album-local-order.md)
 
 ---
 
@@ -32,7 +32,7 @@
 - [ ] 主工程与独立测试目录互不污染（独立测试只在自身目录的 `src-copy`/`gate-src` 操作；本轮 docs-release 只改文档）
 - [ ] 新增/修改文件清单已复核（含 `AndroidManifest.xml`、`build.gradle.kts`、Room schema、`.gitignore`）
 - [ ] 未包含密钥/keystore/个人数据/测试音频（`[待填：git ls-files 检查]`；`.gitignore` 已忽略 `keystore.properties`、`rotation-lineage.bin`、`*.keystore`、`*.jks`、`key.properties`、`*.p12`、`*.pfx`、`*.pem`、`*.apk`、`*.aab` 等）
-- [ ] 文档已同步（README / `CHENGYIN_PROGRESS.md` / `docs/METADATA_MATCHING.md` / `docs/DESIGN-v1.3.0.md` / `docs/VERIFICATION.md` / ADR-001；**不覆盖** `docs/DESIGN.md`）
+- [ ] 文档已同步（README / `CHENGYIN_PROGRESS.md` / `docs/METADATA_MATCHING.md` / `docs/history/DESIGN-v1.3.0.md` / `docs/VERIFICATION.md` / ADR-001；**不覆盖** `docs/DESIGN.md`）
 
 ## 2. 构建与静态检查
 
@@ -186,7 +186,7 @@ keyPassword=
 
 - [ ] `CHENGYIN_PROGRESS.md` 已更新（六档证据 + 问题台账）：已建立（已实现档有代码位置；其余档位 `[待填]`）
 - [ ] `docs/METADATA_MATCHING.md` 已按实现填写：已建立
-- [ ] `docs/DESIGN-v1.3.0.md` 已写明 v1.3.0 架构/数据/安全/管理页规格（**未覆盖 `docs/DESIGN.md`**）：已建立
+- [ ] `docs/history/DESIGN-v1.3.0.md` 已写明 v1.3.0 架构/数据/安全/管理页规格（**未覆盖 `docs/DESIGN.md`**）：已建立
 - [ ] `docs/DESIGN.md` 保持 v1.0.0–v1.2.3 原内容（未改）：已核对
 - [ ] README / `docs/VERIFICATION.md` 版本信息已更新（v1.3.0 / 15；代码完成待交付测试、真机未验证）：已改；发布后按实测结果补充 `[待填]`
 - [ ] 已知问题状态逐项核对：

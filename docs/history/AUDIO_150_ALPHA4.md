@@ -21,7 +21,7 @@
 
 ## 下一阶段及通过条件
 
-沿用 [原 23 项计划](PLAN_150.md)、[M0 记录](M0_INTEGRATION.md)、[播放链路](AUDIO_140.md)、[驱动对照](USB_COMPARISON.md) 和 [路线图](../ROADMAP.md)。原 N01 的强制曲库入口已按用户要求取消。
+沿用 [原 23 项计划](PLAN_150.md)、[M0 记录](M0_INTEGRATION.md)、[播放链路](AUDIO_140.md)、[驱动对照](../USB_COMPARISON.md) 和 [路线图](../../ROADMAP.md)。原 N01 的强制曲库入口已按用户要求取消。
 
 ### P0 · alpha.4 真机验收与 alpha.5 修复
 

@@ -10,3 +10,6 @@ gradlew text eol=lf
 *.jpeg binary
 *.webp binary
 *.gz binary
+
+# Preserve the independent handoff byte-for-byte.
+qa/preview9/qa-tools.patch -text
