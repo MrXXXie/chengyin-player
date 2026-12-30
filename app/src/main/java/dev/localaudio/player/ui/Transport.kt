@@ -60,7 +60,7 @@ internal class Transport(
 
 @Composable
 internal fun rememberTransport(
-    controller: MediaController?, usb: UsbDirectState, metadata: Map<Long, TrackEnrichment>, tracks: List<dev.localaudio.player.data.TrackEntity>
+    controller: MediaController?, usb: UsbDirectState, metadata: Map<Long, TrackEnrichment>, library: Map<Long, TrackEntity>
 ): Transport {
     val context = LocalContext.current.applicationContext
     val prefs = remember { context.getSharedPreferences("transport", Context.MODE_PRIVATE) }
@@ -115,11 +115,6 @@ internal fun rememberTransport(
     val direct = usb.enabled
     var visible by remember(direct) { mutableStateOf(false) }
     val c = controller
-    // Resolve only the active path. Opening the sheet no longer builds a parallel track list.
-    val hasQueue=if(direct) queue.items.isNotEmpty() else system.isNotEmpty()
-    val library = remember(tracks,hasQueue) {
-        if(hasQueue) tracks.associateBy { it.id } else emptyMap()
-    }
     val rows = remember(direct, if(direct) queue.items else system, metadata, library) {
         fun display(rawId:String,title:String,artist:String):QueueRow {
             val id = rawId.toLongOrNull()

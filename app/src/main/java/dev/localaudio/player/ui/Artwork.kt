@@ -229,7 +229,8 @@ fun TrackArtwork(
     size: Dp,
     corner: Dp = 12.dp,
     modifier: Modifier = Modifier,
-    coverFile: String? = null
+    coverFile: String? = null,
+    deferRead: Boolean = false
 ) {
     val context = LocalContext.current
     val px = when {
@@ -248,6 +249,9 @@ fun TrackArtwork(
     }
     LaunchedEffect(key, uri, trackId) {
         if (uri != null || !coverFile.isNullOrBlank()) {
+            // Let transient search cells disappear before opening providers/metadata readers.
+            // Cached art is still available immediately and decode quality is unchanged.
+            if (deferRead && art == null) kotlinx.coroutines.delay(120)
             art = loadArtwork(context, trackId, uri, coverFile, px)
         } else {
             art = null

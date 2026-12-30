@@ -350,7 +350,8 @@ internal fun formatDurationLong(ms: Long): String {
 }
 
 @Composable
-fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
+fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
+              library: kotlinx.coroutines.flow.StateFlow<List<TrackEntity>?>) {
     AppTheme {
         val context = LocalContext.current
         var look by remember { mutableStateOf(Look.load(context)) }
@@ -376,7 +377,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
         val tab = MainTab.entries.firstOrNull { it.name == tabName } ?: MainTab.LIBRARY
         fun selectTab(next: MainTab) { tabName = next.name }
         // A restored detail route must not be dismissed before Room emits its first snapshot.
-        val librarySnapshot by repository.tracks.collectAsStateWithLifecycle(initialValue = null)
+        val librarySnapshot by library.collectAsStateWithLifecycle()
         val tracks = librarySnapshot.orEmpty()
         LaunchedEffect(repository) { repository.refreshLegacySacd() }
         LaunchedEffect(tracks) { dev.localaudio.player.data.AutoMatch.restore(context, tracks) }
@@ -384,9 +385,10 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
         val usbState by UsbDirectStore.state.collectAsStateWithLifecycle()
         val snapshot = rememberPlayerSnapshot(controller)
         val corrections by EnrichmentStore.items.collectAsStateWithLifecycle()
+        // The queue, corrections and mini-player all use the same Room snapshot.
+        val byId = remember(tracks) { tracks.associateBy { it.id } }
         val enrichments = remember(tracks, corrections) {
             if (corrections.isEmpty()) return@remember corrections
-            val byId = tracks.associateBy { it.id }
             corrections.mapValues { (id, info) ->
                 val local = byId[id]
                 info.copy(title = info.title.ifBlank { local?.title.orEmpty() },
@@ -395,7 +397,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                     albumArtist = info.albumArtist.ifBlank { local?.albumArtist.orEmpty() })
             }
         }
-        val transport = rememberTransport(controller, usbState, enrichments, tracks)
+        val transport = rememberTransport(controller, usbState, enrichments, byId)
         val resolvedData = remember(tracks, enrichments) {
             if (enrichments.isEmpty()) return@remember tracks
             tracks.map { t ->
@@ -405,6 +407,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
             }
         }
         val libraryLookup = remember(resolvedData) { LibraryLookup() }
+
         androidx.compose.runtime.DisposableEffect(libraryLookup) {
             val app=context.applicationContext
             val listener=object : android.content.ComponentCallbacks2 {
@@ -417,7 +420,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
             app.registerComponentCallbacks(listener)
             onDispose { app.unregisterComponentCallbacks(listener) }
         }
-        val resolvedAlbumIndex = remember(resolvedData) { AlbumGrouping.index(resolvedData) }
+        val resolvedAlbumIndex = remember(resolvedData) { lazy { AlbumGrouping.index(resolvedData) } }
         val snackbar = remember { SnackbarHostState() }
         val playbackSource = if (usbState.enabled) PlaybackSource.USB else PlaybackSource.SYSTEM
         val playbackPosition = if (usbState.enabled) usbState.positionMs else snapshot.positionMs
@@ -427,6 +430,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
         PlaybackSessionHost(
             controller = controller,
             tracks = tracks,
+            byId = byId,
             enrichments = enrichments,
             transport = transport,
             positionMs = playbackPosition,
@@ -437,8 +441,8 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
         )
         val systemTrackId = snapshot.mediaId.toLongOrNull() ?: -1L
         val uacTrackId = if (usbState.enabled) usbState.trackId else -1L
-        val uacTrack = tracks.firstOrNull { it.id == uacTrackId }
-        val systemTrack = tracks.firstOrNull { it.id == systemTrackId }
+        val uacTrack = byId[uacTrackId]
+        val systemTrack = byId[systemTrackId]
         fun playbackInfo(t: TrackEntity?, id: Long): TrackEnrichment? {
             val info = enrichments[id]
             if (t == null) return info
@@ -494,7 +498,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
         val backdrop = if (!wall && look.style != 1)
             rememberArtworkBitmap(activeId, activeUri, coverFile = activeCover) else null
         val uacActive = usbState.enabled && usbState.active
-        var libraryQuery by rememberSaveable { mutableStateOf("") }
+        val libraryQuery = rememberSaveable { mutableStateOf("") }
         val systemDarkNow = isSystemInDarkTheme()
 
         var showEq by rememberSaveable { mutableStateOf(false) }
@@ -529,7 +533,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
             playerOrigin=""
         }
         fun browseAlbum(song:TrackEntity,origin:String) {
-            resolvedAlbumIndex.keyOf(song.id)?.let {
+            resolvedAlbumIndex.value.keyOf(song.id)?.let {
                 detailOrigin=origin
                 detail="album:"+it.encode()
                 browser=""
@@ -780,8 +784,9 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                         WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)) else Modifier)
                                 .fillMaxSize()
                         ) {
-                            if (route != null && librarySnapshot == null) {
-                                BackHandler { detail = null }
+                            if (current == MainTab.LIBRARY && librarySnapshot == null) {
+                                // No empty-library prompt or disposable empty grid before the first Room result.
+                                if (route != null) BackHandler { detail = null }
                                 CircularProgressIndicator(Modifier.align(Alignment.Center))
                             } else if (route != null) detailState.SaveableStateProvider(route) {
                                 val currentMediaId = if (usbState.enabled) {
@@ -818,7 +823,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                 val key = if (route.startsWith("album:")) AlbumKey.decode(route.removePrefix("album:")) else null
                                 if (key != null) {
                                     val members = remember(resolvedAlbumIndex, key, resolvedData) {
-                                        resolvedAlbumIndex.members(key)
+                                        resolvedAlbumIndex.value.members(key)
                                     }
                                     val verified = rememberAlbumOrder(members)
                                     val albumPending = verified.ready != true
@@ -847,7 +852,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                 } else {
                                     val artistName = route.removePrefix("artist:")
                                     val artists = remember(resolvedData, resolvedAlbumIndex) {
-                                        ArtistIndex.build(resolvedData, resolvedAlbumIndex)
+                                        ArtistIndex.build(resolvedData, resolvedAlbumIndex.value)
                                     }
                                     val summary = artists.firstOrNull { AlbumGrouping.fold(it.name) == AlbumGrouping.fold(artistName) }
                                     if (summary != null) {
@@ -857,7 +862,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                             lookup = libraryLookup,
                                             artist = summary,
                                             tracks = resolvedData,
-                                            albumIndex = resolvedAlbumIndex,
+                                            albumIndex = resolvedAlbumIndex.value,
                                             enrichments = enrichments,
                                             currentMediaId = currentMediaId,
                                             isPlaying = playingNow,
@@ -930,8 +935,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                                     } else {
                                         snapshot.isPlaying
                                     },
-                                    query = libraryQuery,
-                                    onQueryChange = { libraryQuery = it },
+                                    queryState = libraryQuery,
                                     onScan = scanNow,
                                     onPlay = { list, index ->
                                         val chosen = list[index]
@@ -1097,7 +1101,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                         } else android.widget.Toast.makeText(context,"正在连接播放服务",android.widget.Toast.LENGTH_SHORT).show()
                 }
                 if (browser == "home" && nova) {
-                    AfterglowHome(resolvedData, resolvedAlbumIndex, enrichments,
+                    AfterglowHome(resolvedData, resolvedAlbumIndex.value, enrichments,
                         remember(resolvedData,activeId) { resolvedData.firstOrNull { it.id == activeId } }, transport, playbackPosition, playbackDuration,
                         library = { browser = "" }, category = categoryAction,
                         search = { openSearchOverlay() }, settings = { browser = ""; settingsOpen = true },
@@ -1106,7 +1110,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository) {
                         lyrics = { browser = ""; if (activeId >= 0) lyricsTrackId = activeId },
                         openAlbum = albumAction, play = playAction)
                 } else PulseBrowser(browser == "search", pulseQuery, { pulseQuery = it },
-                    resolvedData, resolvedAlbumIndex, libraryLookup, enrichments,
+                    resolvedData, resolvedAlbumIndex.value, libraryLookup, enrichments,
                     close = { closeOverlay() }, search = { openSearchOverlay() },
                     category = categoryAction, queue = { browser = ""; transport.show() },
                     player = { playerOrigin=browser; browser = ""; selectTab(MainTab.PLAYER) }, album = albumAction,
@@ -2052,8 +2056,8 @@ private fun UsbDirectPlayerScreen(
                 state.focusRequest != 0L -> "等待焦点"
                 !state.streamReady -> if (state.paused) "已暂停" else "正在协商"
                 state.paused -> "已暂停 · 末次协商"
-                state.dsd && bpVerified -> "DSD ${state.dsdTransport.ifBlank { "DoP" }} · Verified"
-                state.dsd -> "DSD ${state.dsdTransport.ifBlank { "DoP" }}"
+                state.dsd && bpVerified -> "DSD ${state.dsdTransport} · Verified"
+                state.dsd -> "DSD ${state.dsdTransport}"
                 state.trackId < 0 -> bpText
                 state.dsp -> "DSP · 非源码位精确"
                 state.lossless && bpVerified -> "位深保持 · 驱动已验证"
@@ -2090,7 +2094,8 @@ private fun UsbDirectPlayerScreen(
         Spacer(Modifier.height(8.dp))
         Box(Modifier.fillMaxWidth().height(96.dp), contentAlignment = Alignment.Center) {
             if (state.dsd) {
-                Text("DSD · ${state.dsdTransport.ifBlank { "DoP" }} 原样直通  /  DSP 自动旁路", color = Teal,
+                Text(if (state.streamReady) "DSD · ${state.dsdTransport} 原样直通  /  DSP 自动旁路"
+                    else "DSD · 暂无活动传输", color = if (state.streamReady) Teal else TextSecondary,
                     style = MaterialTheme.typography.labelMedium)
             } else {
                 SpectrumPanel(active = isPlaying, dsp = state.dsp, modifier = Modifier.fillMaxWidth())
@@ -2241,7 +2246,7 @@ private fun UsbDirectPlayerScreen(
                         "位",
                         when {
                             !state.streamReady -> "暂无活动传输"
-                            state.dsd -> "DSD 原始比特 · ${state.dsdTransport.ifBlank { "DoP" }} 封装 · EQ/DSP 旁路"
+                            state.dsd -> "DSD 原始比特 · ${state.dsdTransport} 封装 · EQ/DSP 旁路"
                             state.dsp -> "应用内 PEQ · ${state.dspLabel}（非源码位精确）"
                             state.lossless -> if (bpVerified) "位深保持 · 驱动已验证" else "位深保持 · 驱动未验证"
                             state.sourceInfo.isBlank() -> "等待协商"
@@ -2253,7 +2258,8 @@ private fun UsbDirectPlayerScreen(
                         EvidenceLine(
                             "CRC",
                             when {
-                                state.dsd -> "写入 ${state.dsdTransport.ifBlank { "DoP" }} 的 DSD 数据 CRC32=${state.pcmCrc32}（非环回）"
+                                state.dsd && state.dsdTransport.isBlank() -> "DSD 数据 CRC32=${state.pcmCrc32}（传输未确认）"
+                                state.dsd -> "写入 ${state.dsdTransport} 的 DSD 数据 CRC32=${state.pcmCrc32}（非环回）"
                                 state.dsp -> "写入 DAC 的 DSP PCM CRC32=${state.pcmCrc32}（非环回）"
                                 else -> "写入 usbdac 队列的 PCM CRC32=${state.pcmCrc32}（非环回）"
                             },

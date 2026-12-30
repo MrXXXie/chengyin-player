@@ -32,6 +32,9 @@ fun main() {
     check(!DirectControl.detached("", ""))
     check(!DirectControl.detached("dacA", "dacB"))
     check(DirectControl.detached("dacA", "dacA"))
+    check(DirectControl.detached("dacA", "dacA", "1_2", "1_2"))
+    check(!DirectControl.detached("dacA", "dacA", "1_2", "1_3"))
+    check(DirectControl.detached("dacA", "dacA", "", "1_3"))
     check(DirectControl.resumePosition(7, 8, 321, 400) == 0L)
     check(DirectControl.resumePosition(7, 7, 400, 400) == 0L)
     check(DirectControl.resumePosition(7, 7, 321, 400) == 321L)
@@ -78,6 +81,9 @@ fun main() {
     val stream = UsbDirectState(enabled=true, active=true, outputRate=96000, outputBits=24,
         outputChannels=2, lossless=true, health=stats, bitPerfect="Verified", focusHeld=true)
     check(stream.streamReady && stream.driverVerified && stream.focusLabel=="已获焦点")
+    check(stream.serviceKey == stream.copy(positionMs=210L).serviceKey)
+    check(stream.serviceKey != stream.copy(positionMs=210L, seekRevision=1L).serviceKey)
+    check(stream.serviceKey != stream.copy(durationMs=10_000L).serviceKey)
     check(!stream.copy(outputRate=0).streamReady)
     check(!stream.copy(isError=true).driverVerified && !stream.copy(active=false).driverVerified)
     check(!stream.copy(health=null).driverVerified)
@@ -97,6 +103,15 @@ fun main() {
     check(!stream.copy(health=stats.copy(lostFrames=1)).driverVerified)
     check(!stream.copy(health=stats.copy(underruns=1)).driverVerified)
     check("旁路" in stream.copy(dsd=true).processingLabel)
+    for (unknown in listOf("", "unknown")) {
+        val pending = stream.copy(dsd=true, dsdTransport=unknown)
+        check(!pending.streamReady && !pending.driverVerified && pending.transportLabel.isEmpty())
+        check("DoP" !in pending.processingLabel && "直通" !in pending.processingLabel)
+    }
+    for (kind in listOf("DoP", "Native DSD")) {
+        val dsd = stream.copy(dsd=true, dsdTransport=kind)
+        check(dsd.streamReady && kind in dsd.transportLabel && kind in dsd.processingLabel)
+    }
     check("非源码位精确" in stream.copy(dsp=true).processingLabel)
     check(stream.copy(focusRequest=9).focusLabel=="等待焦点")
     check(stream.copy(paused=true).focusLabel=="未占用")

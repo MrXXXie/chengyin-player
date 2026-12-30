@@ -53,7 +53,9 @@ data class UsbDirectState(
     val clipped: Long = 0,
     val message: String = "",
     val isError: Boolean = false,
-    val dacName: String = ""
+    val dacName: String = "",
+    /** Re-anchor MediaSession on explicit seeks, not on every progress tick. */
+    val seekRevision: Long = 0L
 )
 
 /** In-process state shared by UsbDirectPlayer, the output page and the player page. */
@@ -69,8 +71,12 @@ object UsbDirectStore {
     fun snapshot(): UsbDirectState = _state.value
 }
 
+internal val UsbDirectState.serviceKey
+    get() = listOf(active, paused, trackId, title, durationMs, focusRequest, isError, seekRevision)
+
 internal val UsbDirectState.streamReady: Boolean
-    get() = enabled && active && !isError && outputRate > 0 && outputBits > 0 && outputChannels > 0
+    get() = enabled && active && !isError && outputRate > 0 && outputBits > 0 && outputChannels > 0 &&
+        (!dsd || dsdTransport == "Native DSD" || dsdTransport == "DoP")
 
 internal val UsbDirectState.driverVerified: Boolean
     get() = streamReady && !paused && focusHeld && focusRequest == 0L && bitPerfect == "Verified" && health?.let {
@@ -80,8 +86,7 @@ internal val UsbDirectState.driverVerified: Boolean
 internal val UsbDirectState.transportLabel: String
     get() = if (!streamReady) "" else
         if (dsd) {
-            val transport = dsdTransport.ifBlank { "DoP" }
-            if (transport == "Native DSD") "Native DSD · $outputChannels ch"
+            if (dsdTransport == "Native DSD") "Native DSD · $outputChannels ch"
             else "$outputRate Hz · $outputBits bit · $outputChannels ch DoP"
         } else {
             "$outputRate Hz · $outputBits bit · $outputChannels ch PCM"
@@ -89,8 +94,9 @@ internal val UsbDirectState.transportLabel: String
 
 internal val UsbDirectState.processingLabel: String
     get() = when {
+        dsd && !streamReady -> "DSD · DSP 旁路 · 暂无活动传输"
         !streamReady -> "等待协商"
-        dsd -> (dsdTransport.ifBlank { "DoP" }) + " 直通 · DSP 旁路"
+        dsd -> "$dsdTransport 直通 · DSP 旁路"
         dsp -> "PEQ · 非源码位精确"
         lossless -> "PCM 位深保持 · DSP 旁路"
         else -> "PCM 转换 · DSP 旁路"

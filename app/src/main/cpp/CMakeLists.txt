@@ -57,3 +57,7 @@ add_library(cywv SHARED wavpack_direct.c)
 target_include_directories(cywv PRIVATE "${WV_SOURCE}/include")
 target_link_libraries(cywv PRIVATE wavpack m)
 target_link_options(cywv PRIVATE "-Wl,--exclude-libs,ALL")
+
+# UI only. No audio target or shared compiler option depends on this bridge.
+add_library(cyreadings SHARED library_readings.c)
+target_link_libraries(cyreadings PRIVATE icu)

@@ -125,27 +125,28 @@ internal object AlbumGrouping {
 
     /** Builds the index from the full (post-enrichment) data; search filters must not change keys. */
     fun index(data: List<TrackEntity>): AlbumIndex {
+        // One immutable snapshot: repeated album/artist tags need only one ICU normalization.
+        val folded = HashMap<String, String>()
+        fun normalized(raw: String) = folded.getOrPut(raw) { fold(raw) }
+        fun artistOf(track: TrackEntity) = normalized(track.albumArtist).takeUnless(::isPlaceholderFolded).orEmpty()
         // Pre-pass: album name -> distinct normalized non-empty albumArtist values in all data.
         val owners = HashMap<String, MutableSet<String>>()
         for (t in data) {
-            val album = fold(t.album)
+            val album = normalized(t.album)
             if (isPlaceholderFolded(album)) continue
-            val artist = normalizeArtist(t.albumArtist)
+            val artist = artistOf(t)
             if (artist.isNotEmpty()) owners.getOrPut(album) { linkedSetOf() }.add(artist)
         }
         val keyById = LinkedHashMap<Long, AlbumKey>()
         val grouped = LinkedHashMap<AlbumKey, MutableList<TrackEntity>>()
+        val keys = HashMap<Pair<String, String>, AlbumKey>()
         for (t in data) {
-            val album = fold(t.album)
+            val album = normalized(t.album)
             val key = when {
                 isPlaceholderFolded(album) -> AlbumKey.UNKNOWN
                 else -> {
-                    val artist = normalizeArtist(t.albumArtist)
-                    when {
-                        artist.isNotEmpty() -> AlbumKey(album, artist)
-                        owners[album]?.size == 1 -> AlbumKey(album, owners.getValue(album).first())
-                        else -> AlbumKey(album, "")
-                    }
+                    val artist = artistOf(t).ifEmpty { owners[album]?.singleOrNull().orEmpty() }
+                    keys.getOrPut(album to artist) { AlbumKey(album, artist) }
                 }
             }
             keyById[t.id] = key
