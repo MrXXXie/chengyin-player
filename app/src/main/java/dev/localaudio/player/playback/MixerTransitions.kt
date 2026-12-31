@@ -15,7 +15,7 @@ internal fun trackVolume(db: Float?, fallback: Int): Float =
 @UnstableApi
 internal class MixerTransitions(
     private val context: Context,
-    group: String,
+    val effects: MixerEffects,
     private val scope: CoroutineScope,
     private val p: ExoPlayer,
     private val owns: () -> Boolean,
@@ -23,8 +23,6 @@ internal class MixerTransitions(
     private val report: (String) -> Unit = {},
     private val promote: (ExoPlayer) -> Unit
 ) : Player.Listener {
-    private val prefs = context.getSharedPreferences("system_mix",0)
-    val effects = MixerEffects.read(group) { prefs.getInt(it, 0) }
     private val mode = effects.transition
     private val replay = effects.replay
     private val fallback = effects.fallback
@@ -44,6 +42,18 @@ internal class MixerTransitions(
     private var closed = false
     private var handoff = false // manual switch while playing, survives a buffering interval
     private var pausing = false
+    val pausePending get() = pausing
+
+    private fun settlePause(): Boolean {
+        if (!pausing) return false
+        pausing = false
+        handoff = false
+        ramp?.cancel()
+        gap?.cancel()
+        p.volume = 0f
+        p.pause()
+        return true
+    }
     private var gap: Job? = null
     private val noisy = object : android.content.BroadcastReceiver() {
         override fun onReceive(c: Context, i: android.content.Intent) { gap?.cancel() }
@@ -106,6 +116,7 @@ internal class MixerTransitions(
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
         gap?.cancel()
         if (!playWhenReady) {
+            if (settlePause()) { cancelOverlap(); return }
             handoff = false
             if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM && finishOverlap(false)) return
             cancelOverlap()
@@ -152,6 +163,7 @@ internal class MixerTransitions(
 
     override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
         if (!owns()) return
+        if (settlePause()) { cancelOverlap(); return }
         if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && finishOverlap(true)) return
         cancelOverlap()
         ramp?.cancel()
@@ -162,6 +174,7 @@ internal class MixerTransitions(
             mode == 0 -> if (replay) p.volume = gain
             handoff && p.isPlaying -> fadeIn()
             reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && p.isPlaying -> fade(0f,gain,120)
+            p.isPlaying && p.volume != gain -> fade(p.volume, gain, 80)
             else -> p.volume = if (p.isPlaying) gain else 0f
         }
         if (p.isPlaying) watch()
@@ -170,6 +183,7 @@ internal class MixerTransitions(
     override fun onIsPlayingChanged(isPlaying: Boolean) {
         if (!owns()) return
         if (!isPlaying) {
+            if (settlePause()) { cancelOverlap(); return }
             // isPlaying=false may precede the explicit END reason. Pause is handled in
             // onPlayWhenReadyChanged, whereas buffering/focus loss is handled here.
             if (p.playWhenReady || lease?.started != true) cancelOverlap()
@@ -183,7 +197,13 @@ internal class MixerTransitions(
         }
     }
 
-    fun continueOverlap() { if (p.isPlaying) watch() }
+    fun continueOverlap() {
+        if (p.isPlaying) {
+            val goal = target(p.currentMediaItem)
+            if (p.volume != goal) fade(p.volume, goal, 80)
+            watch()
+        }
+    }
 
     private fun allowed(l: Lease, checkRoute: Boolean = false): Boolean {
         return canPrepareShadow() && MediaEndPolicy.interruption(p) === l.interruption &&
@@ -207,9 +227,11 @@ internal class MixerTransitions(
             if (!closed && owns()) report("OVERLAP_CANCELLED_CURSOR_NOT_VERIFIED")
         }
         l.other.removeListener(l)
+        l.other.volume = 0f
+        l.other.pause()
         l.other.release()
-        if (!closed && owns() && !pausing && p.currentMediaItemIndex == l.index)
-            p.volume = target(p.currentMediaItem)
+        if (l.started && !closed && owns() && !pausing && p.isPlaying && p.currentMediaItemIndex == l.index)
+            fade(p.volume, target(p.currentMediaItem), 80)
     }
 
     private fun cancelOverlap() {
@@ -236,7 +258,7 @@ internal class MixerTransitions(
         q.removeListener(l)
         q.pauseAtEndOfMediaItems = false
         q.repeatMode = p.repeatMode
-        q.volume = target(q.currentMediaItem)
+        // Keep the live gain through promotion. The new owner completes any remaining ramp.
         report(if (auto) "AUTO_RECOVERY_CURSOR_NOT_VERIFIED" else "ITEM_END_CURSOR_NOT_VERIFIED")
         close()
         // Both natural ends can be delivered in a batch after a very long looper stall.
