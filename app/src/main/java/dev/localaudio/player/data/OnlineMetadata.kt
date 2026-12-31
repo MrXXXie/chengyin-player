@@ -310,7 +310,8 @@ object EnrichmentStore {
      * 空值代表“回落原标签”，因此这里不强制标题非空；非法字段条目跳过，不拖垮其余资料。
      * 封面绝对路径只接受本地已有且有效的路径（备份本身不携带 coverFile），不接受外部绝对路径。
      */
-    suspend fun applyBackup(items: Map<Long, TrackEnrichment>, expected: Map<Long, TrackEnrichment>): Int {
+    suspend fun applyBackup(items: Map<Long, TrackEnrichment>, expected: Map<Long, TrackEnrichment>,
+                            onApplied: (Map<Long, TrackEnrichment>) -> Unit = {}): Int {
         awaitReady()
         val clean = items.values.mapNotNull { raw ->
             if (raw.trackId <= 0L) return@mapNotNull null
@@ -341,6 +342,7 @@ object EnrichmentStore {
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                 dao.saveAlbumArt(clean)
                 _items.value = expected + clean.associateBy { it.trackId }
+                onApplied(_items.value)
             }
             clean.size
         }
