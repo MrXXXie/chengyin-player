@@ -39,12 +39,12 @@ internal data class LibraryStyle(
 ) {
     fun encode() = listOf(columns,density,percent,cover,artist,album,duration,format,multiline).joinToString(",")
     companion object {
-        fun default(tab:Int) = LibraryStyle(columns=if (tab==3) 2 else 1)
+        fun default(tab:Int) = LibraryStyle(columns=if (tab==LibraryTab.ALBUMS.legacyIndex) AlbumWallLayout.MODE else 1)
         fun read(value:String?, tab:Int):LibraryStyle {
             val v=value?.split(',') ?: return default(tab)
             if(v.size!=9) return default(tab)
             return runCatching {
-                LibraryStyle(v[0].toInt().coerceIn(1,3),v[1].toInt().coerceIn(0,2),
+                LibraryStyle(v[0].toInt().coerceIn(1, if (tab==LibraryTab.ALBUMS.legacyIndex) AlbumWallLayout.MODE else 3),v[1].toInt().coerceIn(0,2),
                     v[2].toInt().coerceIn(85,130),v[3].toBooleanStrict(),v[4].toBooleanStrict(),
                     v[5].toBooleanStrict(),v[6].toBooleanStrict(),v[7].toBooleanStrict(),v[8].toBooleanStrict())
             }.getOrDefault(default(tab))
@@ -56,7 +56,8 @@ internal data class LibraryStyle(
 internal fun LibraryStyle.columnsForScreen():Int {
     val width=LocalConfiguration.current.screenWidthDp
     val font=LocalDensity.current.fontScale * percent / 100
-    return minOf(columns, when {
+    // The adaptive wall is an album-root mode. Song grids keep their previous default.
+    return minOf(if (columns == AlbumWallLayout.MODE) 2 else columns, when {
         width < 310 || font >= 1.55f -> 1
         width < 360 || font > 1.15f -> 2
         else -> 3
@@ -70,13 +71,16 @@ internal fun LibraryDisplayDialog(
     style: LibraryStyle,
     update: (LibraryStyle) -> Unit,
     onEditTabs: () -> Unit,
+    albumWallAvailable: Boolean,
     close: () -> Unit,
 ) {
     AlertDialog(onDismissRequest=close,title={ Text("曲库显示 · $label") },
         text={
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("展示方式",color=TextSecondary)
-                Options(listOf("列表","双列","九宫格"),style.columns-1) {update(style.copy(columns=it+1))}
+                val layouts = if (albumWallAvailable) listOf("列表","双列","九宫格","封面墙")
+                    else listOf("列表","双列","九宫格")
+                Options(layouts,style.columns-1) {update(style.copy(columns=it+1))}
                 Text("间距",color=TextSecondary)
                 Options(listOf("紧凑","标准","宽松"),style.density) {update(style.copy(density=it))}
                 Text("字号 · ${style.percent}%", fontSize=(16*style.percent/100f).sp)
@@ -110,7 +114,10 @@ internal fun LibraryDisplayDialog(
                 }
             }
         },confirmButton={TextButton(close){Text("完成")}},
-        dismissButton={TextButton({update(LibraryStyle.default(tab))}){Text("恢复默认")}})
+        dismissButton={TextButton({
+            val default = LibraryStyle.default(tab)
+            update(if (!albumWallAvailable && default.columns == AlbumWallLayout.MODE) default.copy(columns=2) else default)
+        }){Text("恢复默认")}})
 }
 
 @Composable

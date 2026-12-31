@@ -1,3 +1,4 @@
+import dev.localaudio.player.ui.AlbumWallLayout
 import dev.localaudio.player.ui.LibraryTab
 
 /** Pure JVM checks for stable library tab identities and persisted display order. */
@@ -40,5 +41,31 @@ fun main() {
     check(byId.getValue("playlists").legacyIndex == 4)
     check(byId.getValue("recent").legacyIndex == 5)
 
-    println("LibraryTabsCheck PASS: identities, default compatibility, persistence parsing, normalization, move")
+    // Every category can be first. A restored page or a shortcut always outranks that default.
+    fun permutations(items: List<LibraryTab>): List<List<LibraryTab>> = if (items.isEmpty()) listOf(emptyList())
+        else items.flatMap { head -> permutations(items - head).map { listOf(head) + it } }
+    val all = permutations(LibraryTab.DEFAULT_ORDER)
+    check(all.size == 720)
+    for (order in all) {
+        val raw = "retired," + LibraryTab.encodeOrder(order) + "," + order.first().id
+        check(LibraryTab.entry(null, raw) == order.first())
+        check(LibraryTab.entry("unknown", raw) == order.first())
+        for (target in LibraryTab.entries) check(LibraryTab.entry(target.id, raw) == target)
+    }
+    var widths = 0
+    for (indexed in listOf(true, false)) for (font in listOf(.85f, 1f, 1.15f, 1.3f, 1.55f, 2f, 3f)) {
+        var previous = 1
+        for (w in 0..1600) {
+            val cols = AlbumWallLayout.columns(w.toFloat(), font, indexed)
+            check(cols in previous..8)
+            check(cols == 1 || (w - AlbumWallLayout.START_DP - AlbumWallLayout.endDp(indexed) -
+                (cols-1) * AlbumWallLayout.GAP_DP) / cols >= kotlin.math.ceil(120f * font.coerceAtLeast(1f)).toInt())
+            previous = cols
+            widths++
+        }
+    }
+    check(AlbumWallLayout.columns(312f, 1f, true) == 2) // 360dp phone, 48dp rail
+    check(AlbumWallLayout.columns(312f, 2f, true) == 1)
+    check(AlbumWallLayout.columns(732f, 1f, true) > 3)
+    println("LibraryTabsCheck PASS: 720 root permutations, override precedence, $widths measured-width/font cases")
 }

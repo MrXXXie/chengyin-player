@@ -74,7 +74,7 @@ internal fun IndexedPane(
             contentAlignment = Alignment.Center
         ) {
             val minCell = with(LocalDensity.current) { 14.sp.toDp() } + 2.dp
-            val height = minOf(maxHeight, maxOf(25.dp, minCell) * stops.size)
+            val height = letterTrackHeightDp(stops.size, maxHeight.value, minCell.value).dp
             val capacity = (height / minCell).toInt()
             val scale = remember(stops.size, capacity) { LetterScale(stops.size, capacity) }
             if (scale.rowFor(selected) < 0 && !dragging) {
@@ -82,6 +82,9 @@ internal fun IndexedPane(
                 Text(stops[selected].letter, color = Amber, fontSize = 10.sp,
                     modifier = Modifier.align(Alignment.CenterStart).clearAndSetSemantics { })
             }
+            // Only the pill is narrow: taps anywhere in the separate 48dp lane still work.
+            Spacer(Modifier.width(minOf(railWidth, minCell + 6.dp)).height(height)
+                .background(SelectedTint, CircleShape))
             Column(
                 Modifier.fillMaxWidth().height(height)
                     .clearAndSetSemantics {
@@ -124,7 +127,7 @@ internal fun IndexedPane(
                     val active = slot == selected
                     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                         Text(stops[slot].letter, color = if (active) Amber else TextSecondary,
-                            modifier = if (active) Modifier.background(SelectedTint, CircleShape)
+                            modifier = if (active) Modifier.background(Amber.copy(alpha = .16f), CircleShape)
                                 .padding(horizontal = 6.dp) else Modifier,
                             fontWeight = FontWeight.Bold, fontSize = 11.sp, lineHeight = 12.sp, maxLines = 1)
                     }

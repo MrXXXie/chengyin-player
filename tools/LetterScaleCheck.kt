@@ -1,4 +1,5 @@
 import dev.localaudio.player.ui.LetterScale
+import dev.localaudio.player.ui.letterTrackHeightDp
 
 /** Pure JVM: the rail must stay ordered and reach every real group, even when labels are sampled. */
 fun main() {
@@ -36,6 +37,13 @@ fun main() {
             layouts++
         }
     }
+    for (n in 2..28) for (space in 0..800 step 3) for (line in listOf(14f, 16f, 22f, 32f)) {
+        val actual = letterTrackHeightDp(n, space.toFloat(), line)
+        check(actual in 0f..space.toFloat())
+        check(actual >= minOf(48f, space.toFloat()))
+        if (space >= maxOf(48f, n * maxOf(18f, line))) check(actual / n >= line)
+    }
+    check(letterTrackHeightDp(26, 800f, 16f) == 468f) // Was 650dp; hit width is unchanged.
     val short = LetterScale(26, 6)
     check(short.tapAt(1f, 300, 1) == 0)
     check(short.tapAt(299f, 300, 24) == 25)

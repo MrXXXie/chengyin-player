@@ -174,8 +174,10 @@ internal fun LibraryScreen(
         if (old != null && old != next) edits.record(name, old, next)
         notifyPlaylist(context, "$name · ${next.size} 首，跳过 ${ids.size-next.size} 首重复")
     }
+    val viewPrefs = rememberPrefs("library_view")
+    var tabOrder by remember { mutableStateOf(LibraryTab.parseOrder(viewPrefs.getString(LibraryTab.PREFS_KEY, null))) }
     var tabName by rememberSaveable { mutableStateOf(initialPage) }
-    val tab = LibraryTab.fromId(tabName) ?: LibraryTab.SONGS
+    val tab = LibraryTab.fromId(tabName) ?: tabOrder.first()
     var group by rememberSaveable { mutableStateOf("") }
     var search by rememberSaveable { mutableStateOf(query.isNotEmpty()) }
     val scope = rememberCoroutineScope()
@@ -201,8 +203,6 @@ internal fun LibraryScreen(
         }
     }
     LaunchedEffect(tab) { onPage(tab) }
-    val viewPrefs = rememberPrefs("library_view")
-    var tabOrder by remember { mutableStateOf(LibraryTab.parseOrder(viewPrefs.getString(LibraryTab.PREFS_KEY, null))) }
     var tabEditor by remember { mutableStateOf(false) }
     if (tabEditor) {
         TabOrderDialog(tabOrder, tab, { tabEditor = false }) { order ->
@@ -212,22 +212,31 @@ internal fun LibraryScreen(
             tabEditor = false
         }
     }
+    val albumDetailLayout = tab == LibraryTab.ALBUMS && group.isNotBlank()
     val styleKey = when {
+        albumDetailLayout -> "style_3_group"
         tab == LibraryTab.FOLDERS && group.isNotBlank() -> "style_1_group"
         tab == LibraryTab.PLAYLISTS && group.isNotBlank() -> "style_4_group"
         else -> "style_${tab.legacyIndex}"
     }
     val styleLabel = when {
+        albumDetailLayout -> "专辑内"
         tab == LibraryTab.FOLDERS && group.isNotBlank() -> "文件夹内"
         tab == LibraryTab.PLAYLISTS && group.isNotBlank() -> "歌单内"
         else -> tab.label
     }
-    var style by remember(styleKey) { mutableStateOf(LibraryStyle.read(viewPrefs.getString(styleKey, null),tab.legacyIndex)) }
+    var style by remember(styleKey) {
+        val saved = viewPrefs.getString(styleKey, null)
+            ?: if (albumDetailLayout) viewPrefs.getString("style_3", null) else null
+        val loaded = LibraryStyle.read(saved, tab.legacyIndex)
+        mutableStateOf(if (albumDetailLayout && loaded.columns == AlbumWallLayout.MODE) loaded.copy(columns=2) else loaded)
+    }
     var styleOpen by remember { mutableStateOf(false) }
     if(styleOpen) LibraryDisplayDialog(tab.legacyIndex,styleLabel,style,{
         style=it
         viewPrefs.edit().putString(styleKey,it.encode()).apply()
-    }, onEditTabs = { styleOpen=false; tabEditor=true }) { styleOpen=false }
+    }, onEditTabs = { styleOpen=false; tabEditor=true },
+        albumWallAvailable = tab == LibraryTab.ALBUMS && !albumDetailLayout) { styleOpen=false }
     val columns=style.columnsForScreen()
     var flat by remember { mutableStateOf(viewPrefs.getBoolean("flat",true)) }
     var recursive by remember { mutableStateOf(viewPrefs.getBoolean("recursive",false)) }
@@ -641,7 +650,7 @@ internal fun LibraryScreen(
             } else LinearProgressIndicator(Modifier.fillMaxWidth())
         }
         else if(groups.isEmpty() && songs.isEmpty()) Column(Modifier.fillMaxWidth().padding(20.dp).verticalScroll(rememberScrollState())) {
-            Text(when {tab==LibraryTab.RECENT && query.isBlank()->if(latest)"最近添加为空" else "最近播放为空";tab==LibraryTab.FOLDERS && recentFolders->"暂无最近访问的音乐文件夹";query.isNotBlank()->"未找到匹配的曲目";tab==LibraryTab.PLAYLISTS->"歌单里还没有可用歌曲";else->"选择本机音频文件或音乐目录开始收听"},color=TextSecondary)
+            Text(when {tab==LibraryTab.RECENT && query.isBlank()->if(latest)"最近添加为空" else "最近播放为空";tab==LibraryTab.FOLDERS && recentFolders->"暂无最近访问的音乐文件夹";query.isNotBlank() && tab == LibraryTab.ALBUMS && group.isEmpty()->"未找到匹配的专辑，可试试专辑名、拼音或年份";query.isNotBlank()->"未找到匹配的曲目";tab==LibraryTab.PLAYLISTS->"歌单里还没有可用歌曲";else->"选择本机音频文件或音乐目录开始收听"},color=TextSecondary)
             if (query.isNotBlank()) TextButton({onQueryChange("")}) {Text("清空搜索")} else if (tab==LibraryTab.PLAYLISTS && group.isNotBlank() && tracks.isNotEmpty()) Button({ picking=group }) {Text("添加歌曲")} else TextButton(onScan){Text("导入音乐")}
         }
         val systemDensity=LocalDensity.current
@@ -654,56 +663,63 @@ internal fun LibraryScreen(
                     if (query != previousQuery && query.isNotBlank()) grid.requestScrollToItem(0)
                     previousQuery = query
                 }
-                val denseFont = columns==1
+                val wall = style.columns == AlbumWallLayout.MODE
                 IndexedPane(stops, { grid.firstVisibleItemIndex }, { grid.requestScrollToItem(it) }) {
-                    androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
-                        columns = GridCells.Fixed(columns),
-                        state = grid, modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(18.dp)
-                    ) {
-                        items(groups.size, key={ groups[it].first }) { index ->
-                            val (encoded, groupMembers) = groups[index]
-                            val key = AlbumKey.decode(encoded) ?: AlbumKey.UNKNOWN
-                            val title = AlbumGrouping.albumTitle(key, groupMembers)
-                            val artist = AlbumGrouping.artistLabel(groupMembers, key)
-                            val cover = groupMembers.firstOrNull { !enrichments[it.id]?.coverFile.isNullOrBlank() }
-                                ?: groupMembers.firstOrNull { it.hasEmbeddedArt } ?: groupMembers.first()
-                            if (denseFont) {
-                                LibraryRowCard(
-                                    title = title,
-                                    subtitle = "$artist · ${groupMembers.size} 首",
-                                    onClick = { if (onOpenAlbum != null) onOpenAlbum(key) else group = encoded },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    leading = {
+                    BoxWithConstraints(Modifier.fillMaxSize()) {
+                        val hasIndex = stops.size >= 2
+                        val count = if (wall) AlbumWallLayout.columns(maxWidth.value, LocalDensity.current.fontScale, hasIndex) else columns
+                        val compactRow = count == 1
+                        androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                            columns = GridCells.Fixed(count),
+                            state = grid, modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(start = AlbumWallLayout.START_DP.dp, end = AlbumWallLayout.endDp(hasIndex).dp,
+                                top = 8.dp, bottom = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(if (wall) AlbumWallLayout.GAP_DP.dp else 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(((if (wall) 4 else 8) + 4 * style.density).dp)
+                        ) {
+                            items(groups.size, key={ groups[it].first }) { index ->
+                                val (encoded, groupMembers) = groups[index]
+                                val key = AlbumKey.decode(encoded) ?: AlbumKey.UNKNOWN
+                                val title = AlbumGrouping.albumTitle(key, groupMembers)
+                                val artist = AlbumGrouping.artistLabel(groupMembers, key)
+                                val cover = groupMembers.firstOrNull { !enrichments[it.id]?.coverFile.isNullOrBlank() }
+                                    ?: groupMembers.firstOrNull { it.hasEmbeddedArt } ?: groupMembers.first()
+                                if (compactRow) {
+                                    LibraryRowCard(
+                                        title = title,
+                                        subtitle = "$artist · ${groupMembers.size} 首",
+                                        onClick = { if (onOpenAlbum != null) onOpenAlbum(key) else group = encoded },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        leading = {
+                                            TrackArtwork(
+                                                cover.id,
+                                                LibraryRepository.trackUri(cover.id),
+                                                64.dp,
+                                                12.dp,
+                                                modifier = LocalAlbumMotion.current(encoded),
+                                                coverFile = enrichments[cover.id]?.coverFile
+                                            )
+                                        }
+                                    )
+                                } else {
+                                    AlbumCard(
+                                        title = title,
+                                        artist = artist,
+                                        count = groupMembers.size,
+                                        compact = wall,
+                                        onClick = { if (onOpenAlbum != null) onOpenAlbum(key) else group = encoded },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
                                         TrackArtwork(
                                             cover.id,
                                             LibraryRepository.trackUri(cover.id),
-                                            64.dp,
-                                            12.dp,
-                                            modifier = LocalAlbumMotion.current(encoded),
-                                            coverFile = enrichments[cover.id]?.coverFile
+                                            180.dp,
+                                            14.dp,
+                                            LocalAlbumMotion.current(encoded).fillMaxSize(),
+                                            enrichments[cover.id]?.coverFile
                                         )
                                     }
-                                )
-                            } else {
-                            AlbumCard(
-                                title = title,
-                                artist = artist,
-                                count = groupMembers.size,
-                                onClick = { if (onOpenAlbum != null) onOpenAlbum(key) else group = encoded },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                TrackArtwork(
-                                    cover.id,
-                                    LibraryRepository.trackUri(cover.id),
-                                    if (denseFont) 240.dp else 180.dp,
-                                    14.dp,
-                                    LocalAlbumMotion.current(encoded).fillMaxSize(),
-                                    enrichments[cover.id]?.coverFile
-                                )
-                            }
+                                }
                             }
                         }
                     }

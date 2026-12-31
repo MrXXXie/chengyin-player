@@ -31,6 +31,10 @@ enum class LibraryTab(val id: String, val label: String, val legacyIndex: Int) {
             return seen.toList()
         }
 
+        /** A deep link/restored route outranks the preferred root. Unknown saved IDs are safe. */
+        fun entry(explicitId: String?, storedOrder: String?): LibraryTab =
+            fromId(explicitId) ?: parseOrder(storedOrder).first()
+
         /** 对任意传入顺序做去重与缺项补齐，保证永远返回全部 6 个分类且默认兼容。 */
         fun normalizeOrder(order: List<LibraryTab>): List<LibraryTab> {
             val seen = LinkedHashSet<LibraryTab>()

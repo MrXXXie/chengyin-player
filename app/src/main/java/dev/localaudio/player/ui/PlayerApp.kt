@@ -223,7 +223,6 @@ private const val UI_PREFS = "ui_prefs"
 private const val KEY_BOTTOM_TABS = "bottom_tabs"
 private val DEFAULT_BOTTOM_TABS = listOf(MainTab.LIBRARY, MainTab.LISTS, MainTab.PLAYER, MainTab.MIX)
 private val shortcuts: Map<MainTab, LibraryTab> = mapOf(
-    MainTab.LIBRARY to LibraryTab.SONGS,
     MainTab.FOLDERS to LibraryTab.FOLDERS,
     MainTab.ARTISTS to LibraryTab.ARTISTS,
     MainTab.ALBUMS to LibraryTab.ALBUMS,
@@ -378,9 +377,10 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
             bottomTabs.mapNotNull { name -> MainTab.entries.firstOrNull { it.name == name } }
                 .ifEmpty { initialTabs }
         }
-        val home = tabs.firstNotNullOfOrNull { shortcuts[it] } ?: LibraryTab.SONGS
+        val libraryViews = rememberPrefs("library_view")
+        fun preferredLibraryRoot() = LibraryTab.entry(null, libraryViews.getString(LibraryTab.PREFS_KEY, null))
         var request by remember { mutableStateOf<Pair<LibraryTab,String>?>(null) }
-        var libraryPage by rememberSaveable { mutableStateOf(home.id) }
+        var libraryPage by rememberSaveable { mutableStateOf(preferredLibraryRoot().id) }
         var showBottomNav by rememberSaveable { mutableStateOf(false) }
         var tabName by rememberSaveable {
             mutableStateOf(MainTab.LIBRARY.name)
@@ -763,8 +763,8 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
                                         MainTab.QUEUE -> transport.show()
                                         MainTab.SETTINGS -> settingsOpen=true
                                         MainTab.LIBRARY -> {
-                                            if (tab == MainTab.LIBRARY) request = LibraryTab.SONGS to ""
-                                            else selectTab(MainTab.LIBRARY)
+                                            request = preferredLibraryRoot() to ""
+                                            selectTab(MainTab.LIBRARY)
                                         }
                                         MainTab.OUTPUT, MainTab.DIAG, MainTab.PLAYER -> selectTab(item)
                                         else -> {
@@ -1275,7 +1275,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
                         if (next.isNotEmpty()) {
                             bottomTabs = next.map { it.name }
                             saveBottomTabs(context, next)
-                            if (tab == MainTab.LIBRARY && next.none { shortcuts[it]?.id == libraryPage }) {
+                            if (tab == MainTab.LIBRARY && MainTab.LIBRARY !in next && next.none { shortcuts[it]?.id == libraryPage }) {
                                 next.firstNotNullOfOrNull { shortcuts[it] }?.let { request = it to "" }
                             } else if (tab !in next && tab != MainTab.LIBRARY) selectTab(MainTab.LIBRARY)
                         }

@@ -50,6 +50,7 @@ class OfflineTraceProbe : Instrumentation() {
                             }
                         }
                     }
+                    "albumwall" -> AlbumWallProbe(this, report).run(options.getString("rows", "10000").toInt())
                     "search" -> LibrarySearchProbe(this, report).run()
                     "memory" -> SearchMemoryProbe(this).measure(options.getString("surface").orEmpty(), report)
                     else -> error("Unknown suite")
