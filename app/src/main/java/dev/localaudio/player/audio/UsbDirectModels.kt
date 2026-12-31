@@ -67,8 +67,10 @@ object UsbDirectStore {
 
     @Synchronized
     fun update(transform: (UsbDirectState) -> UsbDirectState) {
-        val next = transform(_state.value)
-        outputGate.selectUsb(next.enabled || next.active)
+        val previous = _state.value
+        val next = transform(previous)
+        if ((previous.enabled || previous.active) != (next.enabled || next.active))
+            outputGate.selectUsb(next.enabled || next.active)
         _state.value = next
     }
 

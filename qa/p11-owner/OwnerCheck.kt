@@ -32,10 +32,11 @@ fun main() = runBlocking {
     val entered = CountDownLatch(1); val release = CountDownLatch(1)
     val hold = launch(Dispatchers.Default) { x.probe(first) { entered.countDown(); release.await() } }
     withContext(Dispatchers.IO) { check(entered.await(4, java.util.concurrent.TimeUnit.SECONDS)) }
+    val simultaneous = async(Dispatchers.Default) { x.probe<Int>(first) { error("queued probe admitted after USB selection") } }
     x.selectUsb(true)
     val wait = async(start=CoroutineStart.UNDISPATCHED) { x.awaitProbeClose() }
     check(!wait.isCompleted); check(x.probe<Int>(first) { error("late probe opened") } == null)
-    release.countDown(); hold.join(); withTimeout(3_000) { wait.await() }
+    release.countDown(); hold.join(); withTimeout(3_000) { wait.await(); check(simultaneous.await() == null) }
     val f = x.beginRetirement(); x.selectUsb(false); check(x.ticket() == null)
     x.endRetirement(f); check(!x.admits(first)); check(x.admits(x.ticket()))
     println("PASS reference-model operations=20000 ticketAssertions=$n; stale-drain/probe ABA, in-flight close fence")

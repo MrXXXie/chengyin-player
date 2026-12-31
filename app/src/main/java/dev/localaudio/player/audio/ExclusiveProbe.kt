@@ -75,33 +75,36 @@ internal object ExclusiveProbe {
                 )
                 continue
             }
-            val sharing = OboeNative.nativeGetSharingMode(handle)
-            val actualRate = OboeNative.nativeGetSampleRate(handle)
-            val actualFormat = OboeNative.nativeGetFormat(handle)
-            val actualChannels = OboeNative.nativeGetChannelCount(handle)
-            val actualDevice = OboeNative.nativeGetDeviceId(handle)
-            val bufSize = OboeNative.nativeGetBufferSizeInFrames(handle)
-            val bufCap = OboeNative.nativeGetBufferCapacityInFrames(handle)
-            OboeNative.nativeClose(handle)
-            val ok = exactExclusive(sr, 2, formatCode, deviceId, actualRate, actualChannels, actualFormat, actualDevice, sharing)
-            result.add(
-                ExclusiveAttempt(
-                    sampleRate = sr,
-                    formatCode = formatCode,
-                    requestedDeviceId = deviceId,
-                    performanceMode = perf,
-                    actualSharingMode = sharing,
-                    actualSampleRate = actualRate,
-                    actualFormatCode = actualFormat,
-                    actualChannelCount = actualChannels,
-                    actualDeviceId = actualDevice,
-                    bufferSizeFrames = bufSize,
-                    bufferCapacityFrames = bufCap,
-                    errorCode = 0,
-                    success = ok,
-                    timestampMs = now
+            try {
+                val sharing = OboeNative.nativeGetSharingMode(handle)
+                val actualRate = OboeNative.nativeGetSampleRate(handle)
+                val actualFormat = OboeNative.nativeGetFormat(handle)
+                val actualChannels = OboeNative.nativeGetChannelCount(handle)
+                val actualDevice = OboeNative.nativeGetDeviceId(handle)
+                val bufSize = OboeNative.nativeGetBufferSizeInFrames(handle)
+                val bufCap = OboeNative.nativeGetBufferCapacityInFrames(handle)
+                val ok = exactExclusive(sr, 2, formatCode, deviceId, actualRate, actualChannels, actualFormat, actualDevice, sharing)
+                result.add(
+                    ExclusiveAttempt(
+                        sampleRate = sr,
+                        formatCode = formatCode,
+                        requestedDeviceId = deviceId,
+                        performanceMode = perf,
+                        actualSharingMode = sharing,
+                        actualSampleRate = actualRate,
+                        actualFormatCode = actualFormat,
+                        actualChannelCount = actualChannels,
+                        actualDeviceId = actualDevice,
+                        bufferSizeFrames = bufSize,
+                        bufferCapacityFrames = bufCap,
+                        errorCode = 0,
+                        success = ok,
+                        timestampMs = now
+                    )
                 )
-            )
+            } finally {
+                OboeNative.nativeClose(handle)
+            }
         }
         return result
     }

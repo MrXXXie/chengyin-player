@@ -9,12 +9,18 @@ internal class SystemOutputGate {
     enum class Owner { SYSTEM, USB, DRAINING }
     class Stamp(val owner: Owner)
     private val probes = MutableStateFlow(0)
+    private val probeLock = Any()
     fun <T> probe(ticket: Stamp?, operation: () -> T): T? {
-        synchronized(this) {
-            if (!admits(ticket)) return null
-            probes.value++
+        if (!admits(ticket)) return null
+        // Probe callers run on IO. Do not hold the route-state monitor while waiting
+        // for native open/close, nor execute two simultaneous probe streams.
+        return synchronized(probeLock) {
+            synchronized(this) {
+                if (!admits(ticket)) return null
+                probes.value = 1
+            }
+            try { operation() } finally { synchronized(this) { probes.value = 0 } }
         }
-        return try { operation() } finally { synchronized(this) { probes.value-- } }
     }
     suspend fun awaitProbeClose() { probes.first { it == 0 } }
 
