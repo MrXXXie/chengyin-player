@@ -459,10 +459,7 @@ object UsbDirectPlayer {
     private val prefetcher = java.util.concurrent.ThreadPoolExecutor(
         0, 2, 15L, TimeUnit.SECONDS, java.util.concurrent.SynchronousQueue<Runnable>(),
         java.util.concurrent.ThreadFactory { job -> Thread(job, "UsbNextSource").apply { isDaemon = true } },
-        // A speculative task owns no handle until started. Saturation falls back to normal EOF.
-        java.util.concurrent.RejectedExecutionHandler { _, _ ->
-            Log.w(TAG, "USB prefetch saturated; normal drain required")
-        }
+        java.util.concurrent.ThreadPoolExecutor.AbortPolicy()
     )
 
     // Single playback worker, one candidate at a time. Stop speculative
@@ -490,32 +487,39 @@ object UsbDirectPlayer {
         @Synchronized fun obsolete() = closed || playlist.value !== original
 
         fun prepare(open: (TrackEntity) -> T?, prime: (T) -> ByteBuffer?) {
-            prefetcher.execute {
-                if (synchronized(this) { closed } || playlist.value !== original) return@execute
-                preparing = true
-                try {
-                    val candidate = try {
-                        open(next.selected ?: return@execute) ?: return@execute
-                    } catch (_: Exception) { return@execute }
-                    var keep = false
+            // Cover dispatch latency too. A short track can reach EOF before
+            // the executor has entered the task.
+            preparing = true
+            try {
+                prefetcher.execute {
                     try {
-                        val block = prime(candidate) ?: return@execute
-                        if (!block.hasRemaining()) return@execute
-                        synchronized(this) {
-                            if (!closed && playlist.value === original) {
-                                source = candidate
-                                first = block
-                                keep = true
+                        if (obsolete()) return@execute
+                        val candidate = try {
+                            open(next.selected ?: return@execute) ?: return@execute
+                        } catch (_: Exception) { return@execute }
+                        var keep = false
+                        try {
+                            val block = prime(candidate) ?: return@execute
+                            if (!block.hasRemaining()) return@execute
+                            synchronized(this) {
+                                if (!closed && playlist.value === original) {
+                                    source = candidate
+                                    first = block
+                                    keep = true
+                                }
                             }
+                        } catch (_: Exception) {
+                            // A rejected candidate goes through normal playback error handling after drain.
+                        } finally {
+                            if (!keep) runCatching { candidate.close() }
                         }
-                    } catch (_: Exception) {
-                        // A rejected candidate goes through normal playback error handling after drain.
                     } finally {
-                        if (!keep) runCatching { candidate.close() }
+                        preparing = false
                     }
-                } finally {
-                    preparing = false
                 }
+            } catch (_: java.util.concurrent.RejectedExecutionException) {
+                preparing = false
+                Log.w(TAG, "USB prefetch saturated; normal drain required")
             }
         }
 
@@ -1554,7 +1558,7 @@ object UsbDirectPlayer {
                 // is not a stalled DAC; retain the 32 ms and 120 ms safety limits.
                 if (next < played) break
                 if (next > played) lastAdvance = System.nanoTime()
-                else if (System.nanoTime() - lastAdvance >= 8_000_000L) break
+                else if (System.nanoTime() - lastAdvance >= (if (dsdChain) 16_000_000L else 8_000_000L)) break
                 played = next
             }
             return if (running && !paused && !seeks.pending && playlist.value === plan.original) plan.claim() else null
@@ -1715,8 +1719,12 @@ object UsbDirectPlayer {
                 dsdChain = false
                 posRateOverride = 0
                 val warm = stagedPcm
-                val src = warm?.first ?: openSource(context, track) { stopRequested || !running || Thread.currentThread().isInterrupted }
-                    ?: throw IllegalStateException("不支持的音频格式 ${track.mimeType}")
+                val src = warm?.first ?: openSource(context, track) {
+                    stopRequested || !running || seeks.pending || Thread.currentThread().isInterrupted
+                } ?: run {
+                    if (seeks.pending || !running) return false
+                    throw IllegalStateException("不支持的音频格式 ${track.mimeType}")
+                }
                 source = src
                 stagedPcm = null
                 val startFrame = DirectControl.frameAt(if (requested < 0) initialMs else requested, src.sampleRate)
@@ -1727,7 +1735,7 @@ object UsbDirectPlayer {
                         is FlacPcmSource -> src.skipTo(startFrame) { !running || seeks.pending }
                         is ArchivePcm -> src.skipTo(startFrame) { !running || seeks.pending }
                         is WvPcm -> src.skipTo(startFrame) { !running || seeks.pending }
-                        else -> src.seekToFrame(startFrame)
+                        else -> src.seekCancellable(startFrame) { !running || seeks.pending }
                     }
                     if (!running || seeks.pending) return false
                     if (!located) {
@@ -2141,6 +2149,8 @@ object UsbDirectPlayer {
 
         /** Positions the decoder at an exact PCM frame (0-based) when supported. */
         fun seekToFrame(frame: Long): Boolean = false
+        fun seekCancellable(frame: Long, cancelled: () -> Boolean): Boolean =
+            !cancelled() && seekToFrame(frame)
     }
 
     private fun readSampleFloat(buf: ByteBuffer, off: Int, source: PcmSource): Float = when {
@@ -2252,10 +2262,16 @@ object UsbDirectPlayer {
         val file = openPcmFile(context, track, uri.buildUpon().fragment(null).build(), cancelled) ?: return null
         try {
             val window = cue.pcmWindow(file.sampleRate, file.frameLimit)
-            check(window.first == 0L || file.seekToFrame(window.first)) { "解码器不支持 CUE 精确定位" }
+            if (window.first != 0L && !file.seekCancellable(window.first, cancelled)) {
+                if (!cancelled()) error("解码器不支持 CUE 精确定位")
+                file.close()
+                return null
+            }
             return object : PcmSource by file {
                 override val frameLimit = window.frameLimit
                 override fun seekToFrame(frame: Long) = window.seek(frame) { file.seekToFrame(it) }
+                override fun seekCancellable(frame: Long, cancelled: () -> Boolean) =
+                    window.seek(frame) { file.seekCancellable(it, cancelled) }
                 override fun read(into: ByteBuffer, maxBytes: Int): Int =
                     window.read(maxBytes, channels * rawSampleBytes) { file.read(into, it) }
             }
@@ -2593,6 +2609,17 @@ object UsbDirectPlayer {
 
     // ---- dr_flac native decoder (bit-exact 16/24/32-bit FLAC) ----
 
+    // One background reader, no waiting queue. Never retain a library-sized map or
+    // give a second job the live playback descriptor. Busy or short playback can
+    // leave the skipped range unverified, which is reported separately.
+    private val auditWorker by lazy {
+        java.util.concurrent.ThreadPoolExecutor(0, 1, 15L, java.util.concurrent.TimeUnit.SECONDS,
+            java.util.concurrent.SynchronousQueue<Runnable>(),
+            java.util.concurrent.ThreadFactory { job ->
+                Thread(job, "FlacAudit").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }
+            })
+    }
+
     private class FlacPcmSource(
         private val handle: Long,
         override val sampleRate: Int,
@@ -2606,6 +2633,48 @@ object UsbDirectPlayer {
         override val rawSampleBytes: Int = 4
         private var closed = false
         private var framesRead = 0L
+        private var auditRequested = false
+        @Volatile private var auditFailure = false
+        @Volatile private var retired = false
+
+        private fun auditPrefix(limit: Long) {
+            if (auditRequested || limit <= 32768L || totalFrames <= 0L) return
+            auditRequested = true
+            AudioTrace.record(AudioTrace.Event.FLAC_WINDOW, value = limit)
+            val copy = FlacDirectNative.nativeOpenAudit(handle)
+            if (copy == 0L) return
+            try {
+                auditWorker.execute {
+                    try {
+                        runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+                        val block = ByteBuffer.allocateDirect(65536)
+                        val capacity = block.capacity() / (4 * channels)
+                        var at = 0L
+                        while (!retired && at < limit) {
+                            val n = FlacDirectNative.nativeReadS32(copy, block, minOf(limit - at, capacity.toLong()).toInt())
+                            if (n <= 0) {
+                                if (!retired) {
+                                    auditFailure = true
+                                    AudioTrace.record(AudioTrace.Event.FLAC_ERROR, value = at)
+                                }
+                                return@execute
+                            }
+                            at += n
+                            if (!retired) Thread.sleep(1L)
+                        }
+                        if (!retired) AudioTrace.record(AudioTrace.Event.FLAC_PREFIX, value = at)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                    } catch (_: Exception) {
+                        if (!retired) auditFailure = true
+                    } finally {
+                        FlacDirectNative.nativeClose(copy)
+                    }
+                }
+            } catch (_: java.util.concurrent.RejectedExecutionException) {
+                FlacDirectNative.nativeClose(copy)
+            }
+        }
         override val frameLimit get() = totalFrames
 
         override fun read(into: ByteBuffer, maxBytes: Int): Int {
@@ -2615,6 +2684,8 @@ object UsbDirectPlayer {
             if (maxFrames <= 0) return 0
             if (!into.isDirect) throw IllegalStateException("FLAC 原生解码需要直接缓冲区")
             if (into.position() != 0) throw IllegalStateException("FLAC 原生解码缓冲区需从 0 开始")
+            if (framesRead > 32768L && jumped) auditPrefix(framesRead)
+            check(!auditFailure) { "FLAC 跳过区间校验失败，已停止输出" }
             val frames = FlacDirectNative.nativeReadS32(handle, into, maxFrames)
             if (frames < 0) AudioTrace.record(AudioTrace.Event.FLAC_ERROR, value = framesRead)
             if (frames == -3) error("FLAC 帧 CRC 或位置校验失败，已停止输出")
@@ -2636,24 +2707,28 @@ object UsbDirectPlayer {
         override fun close() {
             if (!closed) {
                 closed = true
+                retired = true
                 runCatching { FlacDirectNative.nativeClose(handle) }
             }
         }
 
-        override fun seekToFrame(frame: Long) = skipTo(frame) { false }
+        private var jumped = false
+        override fun seekCancellable(frame: Long, cancelled: () -> Boolean) = skipTo(frame, cancelled)
+        override fun seekToFrame(frame: Long) = skipTo(frame) { Thread.currentThread().isInterrupted }
 
         fun skipTo(frame: Long, cancel: () -> Boolean): Boolean {
             if (closed || frame < 0 || totalFrames > 0 && frame >= totalFrames) return false
             while (framesRead != frame) {
                 if (cancel() || Thread.currentThread().isInterrupted) return false
-                val next = minOf(frame, framesRead + 65536L)
+                val next = if (totalFrames > 0) frame else minOf(frame, framesRead + 65536L)
+                if (next > framesRead + 32768L) jumped = true
                 if (!FlacDirectNative.nativeSeekToPcmFrame(handle, next)) {
                     AudioTrace.record(AudioTrace.Event.FLAC_SEEK_FAILED, value = next)
                     error("FLAC 定位或区间完整性检查失败，已停止输出")
                 }
                 framesRead = next
             }
-            return true
+            return !cancel()
         }
     }
 

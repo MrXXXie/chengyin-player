@@ -19,5 +19,6 @@ object FlacDirectNative {
     external fun nativeTotalFrames(handle: Long): Long
     external fun nativeSeekToPcmFrame(handle: Long, frameIndex: Long): Boolean
     external fun nativeReadS32(handle: Long, buffer: ByteBuffer, frames: Int): Int
+    external fun nativeOpenAudit(handle: Long): Long
     external fun nativeClose(handle: Long)
 }

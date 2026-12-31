@@ -27,7 +27,8 @@ typedef struct {
 typedef struct {
     drflac* flac;
     FdReader reader;
-    uint64_t verified;
+    uint64_t verified;   /* contiguous prefix starting at frame zero */
+    uint64_t windowStart, windowEnd; /* separately decoded interval after fast seek */
     int failure;
     jbyteArray block;
     jobject digest;
@@ -203,7 +204,8 @@ static int checked_read(JNIEnv* env, FlacHandle* h, int frames, drflac_int32* ou
     if (h->failure) return h->failure;
     drflac* f = h->flac;
     uint64_t start = f->currentPCMFrame;
-    if (start > h->verified || f->bs.cyCorrupt) return h->failure = -3;
+    if ((start > h->verified && (start < h->windowStart || start > h->windowEnd)) ||
+        f->bs.cyCorrupt) return h->failure = -3;
     f->bs.cyReading = DRFLAC_TRUE;
     uint64_t n = drflac_read_pcm_frames_s32(f, frames, out);
     f->bs.cyReading = DRFLAC_FALSE;
@@ -211,7 +213,9 @@ static int checked_read(JNIEnv* env, FlacHandle* h, int frames, drflac_int32* ou
     if (f->bs.cyCorrupt || f->currentPCMFrame != start + n) return h->failure = -3;
     if (f->totalPCMFrameCount && ((!n && start < f->totalPCMFrameCount) ||
         start + n > f->totalPCMFrameCount)) return h->failure = -4;
-    if (start + n > h->verified) {
+    if (start > h->verified) {
+        if (start + n > h->windowEnd) h->windowEnd = start + n;
+    } else if (start + n > h->verified) {
         if (h->digest && (h->finalized || !hash_pcm(env, h, out + (h->verified - start) * f->channels,
                 (size_t)(start + n - h->verified) * f->channels))) return h->failure = -4;
         h->verified = start + n;
@@ -243,11 +247,23 @@ Java_dev_localaudio_player_audio_FlacDirectNative_nativeSeekToPcmFrame(
     }
     if (h->failure || h->flac->bs.cyCorrupt) return JNI_FALSE;
     uint64_t target = (uint64_t)frameIndex;
-    // Seek tables can jump over a damaged frame. Only use them inside a prefix
-    // already decoded on this handle. Never discard by passing a NULL PCM buffer.
-    if (target <= h->verified && target != h->flac->currentPCMFrame) {
-        if (!drflac_seek_to_pcm_frame(h->flac, target) || h->reader.failed ||
-            h->flac->currentPCMFrame != target) { h->failure = -3; return JNI_FALSE; }
+    // Keep unknown-total streams sequential for the running STREAMINFO digest.
+    // A distant jump checks the containing frame and a lead-in, not the whole file.
+    const uint64_t lead = 32768;
+    const int cached = target <= h->verified ||
+        (target >= h->windowStart && target <= h->windowEnd);
+    if (cached || (h->flac->totalPCMFrameCount && target > h->verified + lead)) {
+        uint64_t at = cached ? target : target - lead;
+        if (h->flac->currentPCMFrame != at &&
+            (!drflac_seek_to_pcm_frame(h->flac, at) || h->reader.failed ||
+             h->flac->currentPCMFrame != at)) {
+            h->failure = -3;
+            return JNI_FALSE;
+        }
+        if (!cached) h->windowStart = h->windowEnd = at;
+    } else if (h->flac->currentPCMFrame > target || h->flac->currentPCMFrame > h->verified) {
+        if (!drflac_seek_to_pcm_frame(h->flac, h->verified) ||
+            h->flac->currentPCMFrame != h->verified) return JNI_FALSE;
     }
     drflac_int32 scratch[4096];
     while (h->flac->currentPCMFrame < target) {
@@ -256,7 +272,27 @@ Java_dev_localaudio_player_audio_FlacDirectNative_nativeSeekToPcmFrame(
         if (left < (uint64_t)batch) batch = (int)left;
         if (checked_read(env, h, batch, scratch) != batch) return JNI_FALSE;
     }
+    // Check the actual decoded block, not just the requested seek counter.
+    if (h->flac->currentFLACFrame.pcmFramesRemaining) {
+        drflac_uint64 first, last;
+        drflac__get_pcm_frame_range_of_current_flac_frame(h->flac, &first, &last);
+        if (target < first || target > last ||
+            last - target + 1 != h->flac->currentFLACFrame.pcmFramesRemaining) {
+            h->failure = -3;
+            return JNI_FALSE;
+        }
+    }
     return h->flac->currentPCMFrame == target ? JNI_TRUE : JNI_FALSE;
+}
+
+// A separate decoder owns its fd and uses pread. It never seeks the live cursor.
+JNIEXPORT jlong JNICALL
+Java_dev_localaudio_player_audio_FlacDirectNative_nativeOpenAudit(
+        JNIEnv* env, jclass cls, jlong handle) {
+    FlacHandle* h = (FlacHandle*)(intptr_t)handle;
+    if (!h || !h->flac || h->windowStart <= h->verified) return 0;
+    return Java_dev_localaudio_player_audio_FlacDirectNative_nativeOpen(
+        env, cls, h->reader.fd, h->reader.base, (jlong)h->reader.length);
 }
 
 /*
