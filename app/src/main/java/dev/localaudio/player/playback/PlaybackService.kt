@@ -385,14 +385,20 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private fun usbOwnsOutput(): Boolean = dev.localaudio.player.audio.UsbDirectStore.snapshot().let { it.active || it.enabled }
+
     private fun requestExclusive(id: Int, name: String?) {
+        if (usbOwnsOutput()) {
+            OutputStateStore.update { it.copy(lastMessage = "请先退出 USB 直连，再请求 AAudio 独占") }
+            return
+        }
         val ticket = ++outputRequest
         OutputStateStore.update { it.copy(lastMessage = "正在探测 AAudio 独占支持…") }
         scope.launch {
             val attempts = withContext(Dispatchers.IO) {
                 ExclusiveProbe.probe(id, intArrayOf(48000))
             }
-            if (ticket != outputRequest) return@launch
+            if (ticket != outputRequest || usbOwnsOutput()) return@launch
             if (attempts.none { it.success }) {
                 OutputStateStore.update {
                     it.copy(attempts = attempts, lastMessage = "独占探测未通过，保留原设备和输出模式")
@@ -423,6 +429,10 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun handleTestExclusive(devId: Int) {
+        if (usbOwnsOutput()) {
+            OutputStateStore.update { it.copy(lastMessage = "USB 直连已启用，未执行 AAudio 探测") }
+            return
+        }
         scope.launch {
             OutputStateStore.update {
                 it.copy(lastMessage = "正在探测 AAudio 独占（44100/48000/96000/192000 Hz）…", attempts = emptyList())

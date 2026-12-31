@@ -88,6 +88,7 @@ object UsbDirectPlayer {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action != UsbManager.ACTION_USB_DEVICE_DETACHED) return
             val removed = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java) ?: return
+            UsbDacManager.revokeOnDetach(removed)
             queueGate.withLock {
                 if (!DirectControl.detached(deviceName, removed.deviceName, dacIdentity,
                         "${removed.vendorId}_${removed.productId}")) return

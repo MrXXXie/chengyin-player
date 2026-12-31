@@ -2,7 +2,6 @@ package dev.localaudio.player.audio
 
 import android.media.AudioDeviceInfo
 import android.media.AudioFormat
-import android.os.Build
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.MimeTypes
@@ -15,8 +14,7 @@ import java.util.concurrent.CopyOnWriteArraySet
 
 /**
  * Media3 AudioOutputProvider backed by Oboe/AAudio in EXCLUSIVE mode.
- * Fail-closed: if the opened stream is not exclusive, or the actual sample rate differs
- * from the requested one, initialization throws and the service falls back to mixer.
+ * Any route/format mismatch fails closed. Only an explicit user action changes to the mixer.
  */
 @OptIn(UnstableApi::class)
 class OboeAudioOutputProvider(
@@ -33,10 +31,8 @@ class OboeAudioOutputProvider(
     override fun getFormatSupport(formatConfig: AudioOutputProvider.FormatConfig): AudioOutputProvider.FormatSupport {
         val f = formatConfig.format
         val enc = f.pcmEncoding
-        val encodingOk = enc == AudioFormat.ENCODING_PCM_16BIT ||
-            enc == AudioFormat.ENCODING_PCM_FLOAT ||
-            enc == AudioFormat.ENCODING_DEFAULT
-        val mimeOk = f.sampleMimeType == null || f.sampleMimeType == MimeTypes.AUDIO_RAW
+        val encodingOk = enc == AudioFormat.ENCODING_PCM_16BIT
+        val mimeOk = f.sampleMimeType == MimeTypes.AUDIO_RAW
         val channels = f.channelCount
         val rate = f.sampleRate
         val ok = OboeNative.available && encodingOk && mimeOk &&
@@ -52,11 +48,10 @@ class OboeAudioOutputProvider(
 
     override fun getOutputConfig(formatConfig: AudioOutputProvider.FormatConfig): AudioOutputProvider.OutputConfig {
         val f = formatConfig.format
-        val encoding = if (f.pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT) {
-            AudioFormat.ENCODING_PCM_FLOAT
-        } else {
-            AudioFormat.ENCODING_PCM_16BIT
+        if (getFormatSupport(formatConfig) == AudioOutputProvider.FormatSupport.UNSUPPORTED) {
+            throw AudioOutputProvider.ConfigurationException("独占路径拒绝未知或不支持的 PCM 规格")
         }
+        val encoding = f.pcmEncoding
         val channelMask = if (f.channelCount == 1) {
             AudioFormat.CHANNEL_OUT_MONO
         } else {
@@ -72,11 +67,19 @@ class OboeAudioOutputProvider(
     }
 
     override fun getAudioOutput(outputConfig: AudioOutputProvider.OutputConfig): AudioOutput {
+        if (UsbDirectStore.snapshot().let { it.enabled || it.active }) {
+            throw AudioOutputProvider.InitializationException(IllegalStateException("USB 直连已启用，未打开 AAudio"))
+        }
         if (!OboeNative.available) {
             lastError = "Oboe 原生库不可用"
             throw AudioOutputProvider.InitializationException(IllegalStateException(lastError))
         }
-        val formatCode = if (outputConfig.encoding == AudioFormat.ENCODING_PCM_FLOAT) 1 else 0
+        if (outputConfig.encoding != AudioFormat.ENCODING_PCM_16BIT ||
+            outputConfig.channelMask !in setOf(AudioFormat.CHANNEL_OUT_MONO, AudioFormat.CHANNEL_OUT_STEREO) ||
+            outputConfig.sampleRate !in 8000..384000) {
+            throw AudioOutputProvider.InitializationException(IllegalArgumentException("未支持的独占格式"))
+        }
+        val formatCode = 0
         val channels = if (outputConfig.channelMask == AudioFormat.CHANNEL_OUT_MONO) 1 else 2
         val requestedRate = outputConfig.sampleRate
         // With aaudio.mmap_policy=2 (AUTO), exclusive/MMAP is only granted for low latency requests.
@@ -109,14 +112,10 @@ class OboeAudioOutputProvider(
                 "actual=${actualRate}Hz/${actualChannels}ch ${OboeNative.formatName(actualFormat)} " +
                 "sharing=${if (actualSharing == 0) "EXCLUSIVE(0)" else "SHARED(1)"} dev=$actualDevice buf=$bufferSize"
             Log.i(TAG, "AAudio stream: $evidence")
-            if (actualSharing != 0) {
+            if (!exactExclusive(requestedRate, channels, formatCode, deviceId,
+                    actualRate, actualChannels, actualFormat, actualDevice, actualSharing)) {
                 OboeNative.nativeClose(handle)
-                lastErr = "未获得独占模式（实际为 SHARED），fail-closed。$evidence"
-                continue
-            }
-            if (actualRate != requestedRate) {
-                OboeNative.nativeClose(handle)
-                lastErr = "实际采样率 ${actualRate}Hz 与请求 ${requestedRate}Hz 不一致，fail-closed。$evidence"
+                lastErr = "独占设备或 PCM 参数回读不符，已关闭。$evidence"
                 continue
             }
             OutputStateStore.update { it.copy(activeEvidence = evidence) }
@@ -138,60 +137,56 @@ class OboeAudioOutputProvider(
         listeners.clear()
     }
 
-    private class OboeAudioOutput(
+    internal class OboeAudioOutput(
         private var handle: Long,
         private val sampleRate: Int,
         private val channelCount: Int,
-        private val formatCode: Int
+        private val formatCode: Int,
+        private val writeNative: (Long, ByteBuffer, Int, Int, Int) -> Int = OboeNative::nativeWrite
     ) : AudioOutput {
         private val listeners = CopyOnWriteArraySet<AudioOutput.Listener>()
-        private var scratch: ByteBuffer? = null
+        private val writer = PcmWindowWriter(channelCount * if (formatCode == 1) 4 else 2)
+        private var playing = false
+        private var zeroSinceMs = 0L
 
         override fun play() {
-            if (handle != 0L) OboeNative.nativeStart(handle)
+            if (handle != 0L) {
+                check(OboeNative.nativeStart(handle) == 0) { "AAudio 开始播放失败" }
+                playing = true
+                zeroSinceMs = 0L
+            }
         }
 
         override fun pause() {
+            playing = false
             if (handle != 0L) OboeNative.nativePause(handle)
         }
 
-        override fun write(audioData: ByteBuffer, size: Int, presentationTimeUs: Long): Boolean {
-            if (handle == 0L) return false
-            if (size <= 0) return true
-            val offset: Int
-            val buffer: ByteBuffer
-            if (audioData.isDirect) {
-                offset = audioData.position()
-                buffer = audioData
-            } else {
-                val need = size
-                val s = scratch?.takeIf { it.capacity() >= need } ?: ByteBuffer.allocateDirect(need).also { scratch = it }
-                s.clear()
-                val dup = audioData.duplicate()
-                dup.position(audioData.position())
-                dup.limit(minOf(audioData.position() + size, audioData.limit()))
-                s.put(dup)
-                s.flip()
-                offset = 0
-                buffer = s
+        override fun write(audioData: ByteBuffer, encodedAccessUnitCount: Int, presentationTimeUs: Long): Boolean {
+            if (handle == 0L) throw AudioOutput.WriteException(-1, false)
+            try {
+                return writer.writeFrames(audioData) { buffer, offset, count ->
+                    val frames = writeNative(handle, buffer, offset, count, 0)
+                    if (frames < 0) throw AudioOutput.WriteException(frames, false)
+                    if (frames > 0 || !playing) zeroSinceMs = 0L else {
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (zeroSinceMs == 0L) zeroSinceMs = now
+                        else if (now - zeroSinceMs >= 5000L) throw AudioOutput.WriteException(-1, false)
+                    }
+                    frames
+                }
+            } catch (e: IllegalArgumentException) {
+                throw AudioOutput.WriteException(-1, false)
             }
-            val bytesPerFrame = channelCount * if (formatCode == 1) 4 else 2
-            val frames = OboeNative.nativeWrite(handle, buffer, offset, size, 1_500_000_000)
-            if (frames < 0) {
-                throw AudioOutput.WriteException(frames, false)
-            }
-            val writtenBytes = frames * bytesPerFrame
-            if (writtenBytes != size) {
-                throw AudioOutput.WriteException(-1, true)
-            }
-            return true
         }
 
         override fun flush() {
+            zeroSinceMs = 0L
             if (handle != 0L) OboeNative.nativeFlush(handle)
         }
 
         override fun stop() {
+            playing = false
             if (handle != 0L) OboeNative.nativeStop(handle)
         }
 
@@ -204,7 +199,7 @@ class OboeAudioOutputProvider(
         }
 
         override fun setVolume(volume: Float) {
-            // In bit-exact exclusive mode volume is controlled by the DAC hardware.
+            // This experimental route never changes hardware volume.
         }
 
         override fun isOffloadedPlayback(): Boolean = false

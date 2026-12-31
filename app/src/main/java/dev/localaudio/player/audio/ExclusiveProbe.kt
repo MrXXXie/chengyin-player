@@ -37,6 +37,7 @@ object ExclusiveProbe {
         val result = ArrayList<ExclusiveAttempt>()
         val now = System.currentTimeMillis()
         for (perf in performanceModes) for (sr in sampleRates) {
+            if (UsbDirectStore.snapshot().let { it.active || it.enabled }) return result
             val handle = OboeNative.nativeOpen(
                 sampleRate = sr,
                 channelCount = 2,
@@ -76,7 +77,7 @@ object ExclusiveProbe {
             val bufSize = OboeNative.nativeGetBufferSizeInFrames(handle)
             val bufCap = OboeNative.nativeGetBufferCapacityInFrames(handle)
             OboeNative.nativeClose(handle)
-            val ok = sharing == 0 && actualRate == sr
+            val ok = exactExclusive(sr, 2, formatCode, deviceId, actualRate, actualChannels, actualFormat, actualDevice, sharing)
             result.add(
                 ExclusiveAttempt(
                     sampleRate = sr,

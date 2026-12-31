@@ -35,6 +35,8 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.Usb
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -319,6 +321,20 @@ fun OutputScreen(
         outDeviceInfo(context, devices, usbdacVersion)
     }
     val dac = dacs.firstOrNull { it.deviceName == selectedDac?.deviceName }
+    var consentTarget by remember { mutableStateOf<DacDeviceInfo?>(null) }
+    var grantRevision by remember { mutableStateOf(0) }
+    val protectedOpen = remember(dac, grantRevision) { dac != null && UsbDacManager.protectedAllowed(dac) }
+    consentTarget?.let { target ->
+        AlertDialog(onDismissRequest = { consentTarget = null },
+            title = { Text("允许本次 DAC 连接的硬件音量保护？") },
+            text = { Text("设备：${target.productName}。打开驱动可能把硬件音量降至 −40 dB 或更低、对齐音控单元，并在关闭时恢复原音量或静音状态。无法回读保护时不会开流。请先取下耳机、将功放静音；仅此连接有效，确认不会自动播放。") },
+            confirmButton = { TextButton(onClick = {
+                if (dac?.deviceName == target.deviceName && UsbDacManager.grantProtected(context, target)) grantRevision++
+                else usbMsg = "设备已变更，未授权"
+                consentTarget = null
+            }) { Text("允许本次连接") } },
+            dismissButton = { TextButton(onClick = { consentTarget = null }) { Text("保持只读") } })
+    }
     LaunchedEffect(dac?.deviceName, usbState.dsdMode) { usbCaps = "" }
 
     Column(
@@ -372,6 +388,8 @@ fun OutputScreen(
                     val target = selectedDac ?: dacs.singleOrNull()
                     if (target == null) {
                         usbMsg = if (dacs.isEmpty()) "未检测到 USB DAC，请连接后再启用" else "请先在下方选择一台 USB DAC"
+                    } else if (!UsbDacManager.protectedAllowed(target)) {
+                        consentTarget = target
                     } else {
                         selectedDac = target
                         UsbDirectPlayer.setDevice(context.applicationContext, target)
@@ -395,6 +413,14 @@ fun OutputScreen(
                 }
             }
         )
+        if (dac != null) {
+            Text(if (protectedOpen) "本次已允许保护性硬件写入；断开设备或进程结束即失效。" else
+                "默认只读，不打开 USB 音频驱动；安全确认与系统 USB 权限相互独立。",
+                style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            OutlinedButton(enabled = !usbBusy && !usbState.active, onClick = {
+                if (protectedOpen) { UsbDacManager.revokeProtected(); grantRevision++ } else consentTarget = dac
+            }) { Text(if (protectedOpen) "恢复只读（禁止再次打开）" else "设置本次连接的音量保护") }
+        }
         OutSectionTitle("DSD 输出模式", "按 DAC 独立保存 · 不自动转为 PCM")
         DsdOutputMode.entries.forEach { mode ->
             if (mode == DsdOutputMode.K17_RAW && (dac == null || !UsbDacManager.isK17(dac))) return@forEach
@@ -812,7 +838,7 @@ fun OutputScreen(
                     icon = Icons.Rounded.Bolt,
                     iconTint = TextSecondary,
                     title = "AAudio 独占请求（实验）",
-                    subtitle = "探测独占能力，返回 SHARED 时拒绝独占播放",
+                    subtitle = "当前仅支持单/双声道 16 位原始 PCM；未做物理位精确验证，不符即暂停",
                     selected = outputState.mode == OutputMode.EXCLUSIVE,
                     onClick = {
                         outSendAction(controller, PlaybackService.ACTION_SET_MODE) {
@@ -851,7 +877,7 @@ fun OutputScreen(
                             directBusy = false
                         }
                     },
-                    enabled = !directBusy,
+                    enabled = !directBusy && !usbState.enabled && !usbState.active,
                     shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.dp, Stroke),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondary),
@@ -932,7 +958,7 @@ fun OutputScreen(
                                             else if (stillSelected()) {
                                                 usbMsg = "正在读取 DAC 能力…"
                                                 val result = withContext(Dispatchers.IO) {
-                                                    UsbDacManager.probe(context.applicationContext, target)
+                                                    UsbDacManager.probe(context.applicationContext, target, protectedNegotiation = protectedOpen)
                                                 }
                                                 if (stillSelected()) {
                                                     usbCaps = result
@@ -945,7 +971,7 @@ fun OutputScreen(
                             },
                             enabled = !usbBusy && !usbState.active,
                             modifier = Modifier.weight(1f)
-                        ) { Text("授权并探测 DAC") }
+                        ) { Text(if (protectedOpen) "授权并协商（硬件保护）" else "授权并仅读取描述符") }
                         OutlinedButton(
                             onClick = {
                                 val target = dac
@@ -964,7 +990,7 @@ fun OutputScreen(
                                     }
                                 }
                             },
-                            enabled = !usbBusy,
+                            enabled = protectedOpen && !usbBusy && !usbState.enabled && !usbState.active,
                             shape = RoundedCornerShape(14.dp),
                             border = BorderStroke(1.dp, Amber.copy(alpha = 0.4f)),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Amber),
@@ -994,7 +1020,7 @@ fun OutputScreen(
                                 }
                             }
                         },
-                        enabled = !usbBusy,
+                        enabled = protectedOpen && !usbBusy && !usbState.enabled && !usbState.active,
                         shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(1.dp, Teal.copy(alpha = 0.4f)),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = Teal),
