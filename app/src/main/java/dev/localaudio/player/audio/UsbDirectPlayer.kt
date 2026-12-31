@@ -92,7 +92,8 @@ object UsbDirectPlayer {
             queueGate.withLock {
                 if (!DirectControl.detached(deviceName, removed.deviceName, dacIdentity,
                         "${removed.vendorId}_${removed.productId}")) return
-                AudioTrace.record(AudioTrace.Event.DETACH)
+                current?.saveCursor()
+                AudioTrace.record(AudioTrace.Event.DETACH, value = UsbDirectStore.snapshot().positionMs)
                 setDevice(context, null)
             }
         }
@@ -1381,7 +1382,9 @@ object UsbDirectPlayer {
                 interrupt("输出设备已切换，请手动继续")
                 return
             }
-            AudioTrace.record(AudioTrace.Event.DETACH)
+            saveCursor()
+            AudioTrace.record(AudioTrace.Event.DEVICE_LOST, segmentStarted, UsbDirectStore.snapshot().positionMs)
+            AudioTrace.record(AudioTrace.Event.DETACH, segmentStarted, UsbDirectStore.snapshot().positionMs)
             selectDevice(context, null, "USB DAC 已断开 · DEVICE_LOST，请重新选择并授权后手动继续")
         }
 

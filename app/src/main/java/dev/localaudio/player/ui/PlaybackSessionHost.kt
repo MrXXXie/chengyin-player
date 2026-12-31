@@ -181,7 +181,7 @@ internal fun PlaybackSessionHost(
     LaunchedEffect(store, controller, tracks, wasPlaying) {
         // A pause must not wait for the next periodic snapshot. Let the controller
         // publish its final position first and never replace the USB checkpoint.
-        var justPaused = !wasPlaying
+        var justPaused = !wasPlaying && restoreChecked
         while (true) {
             delay(if (justPaused) 60L else 1500L)
             justPaused = false
@@ -190,7 +190,7 @@ internal fun PlaybackSessionHost(
             val currentSource = sourceState
             // 系统混音控制器未连接时不要用空/陈旧状态覆盖已有记忆。
             // USB checkpoints belong to the direct player, including when this Activity is gone.
-            if (currentSource != PlaybackSource.SYSTEM || controller == null || !controller.isConnected ||
+            if (!restoreChecked || currentSource != PlaybackSource.SYSTEM || controller == null || !controller.isConnected ||
                 controller.currentMediaItem?.mediaId != currentRows.getOrNull(index)?.id) continue
             val queue = currentRows.mapNotNull { row ->
                 val id = row.id.toLongOrNull() ?: return@mapNotNull null
