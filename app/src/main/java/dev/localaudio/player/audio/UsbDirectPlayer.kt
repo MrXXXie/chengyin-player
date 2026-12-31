@@ -2634,11 +2634,12 @@ object UsbDirectPlayer {
         private var closed = false
         private var framesRead = 0L
         private var auditRequested = false
+        private var retryAfterFrame = 0L
         @Volatile private var auditFailure = false
         @Volatile private var retired = false
 
         private fun auditPrefix(limit: Long) {
-            if (auditRequested || limit <= 32768L || totalFrames <= 0L) return
+            if (auditRequested || limit <= 32768L || limit < retryAfterFrame || totalFrames <= 0L) return
             auditRequested = true
             AudioTrace.record(AudioTrace.Event.FLAC_WINDOW, value = limit)
             val copy = FlacDirectNative.nativeOpenAudit(handle)
@@ -2673,6 +2674,9 @@ object UsbDirectPlayer {
                 }
             } catch (_: java.util.concurrent.RejectedExecutionException) {
                 FlacDirectNative.nativeClose(copy)
+                // The previous track may still be retiring. Never wait or queue more work.
+                retryAfterFrame = limit + sampleRate
+                auditRequested = false
             }
         }
         override val frameLimit get() = totalFrames
@@ -2695,6 +2699,9 @@ object UsbDirectPlayer {
             if (frames == 0) {
                 if (totalFrames > 0 && framesRead < totalFrames) {
                     throw IllegalStateException("FLAC 解码提前结束：已解 $framesRead / $totalFrames 帧")
+                }
+                if (totalFrames == 0L && !FlacDirectNative.nativeHasDigest(handle)) {
+                    AudioTrace.record(AudioTrace.Event.FLAC_UNVERIFIED_EOF, value = framesRead)
                 }
                 return -1
             }

@@ -291,8 +291,23 @@ Java_dev_localaudio_player_audio_FlacDirectNative_nativeOpenAudit(
         JNIEnv* env, jclass cls, jlong handle) {
     FlacHandle* h = (FlacHandle*)(intptr_t)handle;
     if (!h || !h->flac || h->windowStart <= h->verified) return 0;
-    return Java_dev_localaudio_player_audio_FlacDirectNative_nativeOpen(
-        env, cls, h->reader.fd, h->reader.base, (jlong)h->reader.length);
+    (void)env; (void)cls;
+    // Transfer ownership without reading another metadata block on the producer.
+    FlacHandle* copy = (FlacHandle*)calloc(1, sizeof(FlacHandle));
+    if (!copy) return 0;
+    copy->reader.fd = dup(h->reader.fd);
+    if (copy->reader.fd < 0) { free(copy); return 0; }
+    copy->reader.length = h->reader.length;
+    copy->reader.base = h->reader.base;
+    return (jlong)(intptr_t)copy;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_dev_localaudio_player_audio_FlacDirectNative_nativeHasDigest(
+        JNIEnv* env, jclass cls, jlong handle) {
+    (void)env; (void)cls;
+    FlacHandle* h = (FlacHandle*)(intptr_t)handle;
+    return h && h->digest ? JNI_TRUE : JNI_FALSE;
 }
 
 /*
@@ -304,7 +319,12 @@ Java_dev_localaudio_player_audio_FlacDirectNative_nativeReadS32(
         JNIEnv* env, jclass cls, jlong handle, jobject buffer, jint frames) {
     (void)cls;
     FlacHandle* h = (FlacHandle*)(intptr_t)handle;
-    if (!h || !h->flac) return -1;
+    if (!h) return -1;
+    if (!h->flac) {
+        // Only a known-length audit handle starts without a decoder.
+        h->flac = drflac_open(fd_read, fd_seek, fd_tell, &h->reader, NULL);
+        if (!h->flac || !h->flac->totalPCMFrameCount) return -5;
+    }
     if (frames <= 0) return 0;
     void* addr = (*env)->GetDirectBufferAddress(env, buffer);
     jlong cap = (*env)->GetDirectBufferCapacity(env, buffer);
