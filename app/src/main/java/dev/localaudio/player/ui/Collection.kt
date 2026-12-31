@@ -26,6 +26,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -115,6 +116,7 @@ internal fun LibraryQueryField(
     clear: @Composable () -> Unit
 ) {
     val input = remember { MutableInteractionSource() }
+    val ime = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focused by input.collectIsFocusedAsState()
     val colors = MaterialTheme.colorScheme
     BasicTextField(query, change, modifier,
@@ -123,6 +125,7 @@ internal fun LibraryQueryField(
         cursorBrush = SolidColor(colors.primary),
         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
             autoCorrectEnabled = false, imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { ime?.hide() }),
         singleLine = true
     ) { editor ->
         Row(Modifier.heightIn(min = 56.dp).border(if (focused) 2.dp else 1.dp,
@@ -364,7 +367,7 @@ internal fun LibraryScreen(
     val pages = remember(trackSearch, albumIndex) { RootPages() }
     val prepareTrackSearch = search && !(tab == LibraryTab.ALBUMS && group.isEmpty())
     LaunchedEffect(trackSearch, prepareTrackSearch) {
-        if (prepareTrackSearch) withContext(Dispatchers.Default) { trackSearch.prepare() }
+        if (prepareTrackSearch) trackSearch.onOpen(this)
     }
     val snapshot = remember(trackSearch,tab,group,sort,lists,historyIds,verified?.order,albumIndex,flat,recursive) {
         BrowseSnapshot(data,tab,group,sort,lists,historyIds,verified?.order,albumIndex,flat,recursive,lookup,trackSearch,pages)
@@ -428,6 +431,10 @@ internal fun LibraryScreen(
             val controls = rememberScrollState()
             val density = LocalDensity.current
             val keyboardSearch = search && WindowInsets.ime.getBottom(density) > 0
+            val ime = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+            val shortWindow = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp <= 420
+            val inlineActions = keyboardSearch && !choosing && maxWidth >= 480.dp &&
+                (maxHeight < 210.dp || shortWindow)
             LaunchedEffect(tab,group,search,choosing,keyboardSearch) { controls.scrollTo(0) }
             val railHeight=maxOf(48.dp,(26f*LocalDensity.current.fontScale+16f).dp)
             val compactRail=maxHeight*.43f < 56.dp+railHeight && maxWidth>=480.dp
@@ -439,7 +446,8 @@ internal fun LibraryScreen(
                 }, { tabEditor = true })
             }
             // While typing, spend the available height on the editor, actions and results.
-            val toolbarLimit=if (keyboardSearch) (maxHeight-64.dp).coerceAtLeast(104.dp)
+            val toolbarLimit=if (inlineActions) (maxHeight-48.dp).coerceAtLeast(56.dp)
+                else if (keyboardSearch) (maxHeight-64.dp).coerceAtLeast(104.dp)
                 else maxOf(maxHeight*.43f,if(compactRail) railHeight else 56.dp+railHeight)
                 .coerceAtMost((maxHeight-48.dp).coerceAtLeast(railHeight))
             Column(Modifier.fillMaxWidth().heightIn(max=toolbarLimit).verticalScroll(controls)) {
@@ -474,7 +482,7 @@ internal fun LibraryScreen(
                     }
                 }
             }
-            LibraryAction(if (search) Icons.Rounded.Close else Icons.Rounded.Search,
+            LibraryAction(if (search) Icons.AutoMirrored.Rounded.ArrowBack else Icons.Rounded.Search,
                 if (search) "退出搜索" else "搜索") { if (search) closeSearch() else openSearch() }
             LibraryAction(Icons.Rounded.GridView,"曲库显示") { styleOpen=true }
             var extra by remember { mutableStateOf(false) }
@@ -491,19 +499,29 @@ internal fun LibraryScreen(
         if (search) {
             OutlinedTextField(query, { text ->
                 // Start filtering during the edit, not after the next layout pass.
+                if (prepareTrackSearch && text != query && text.isNotBlank()) trackSearch.onOpen(scope)
                 snapshot.request(scope, text)
                 onQueryChange(text)
             },
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp).focusRequester(searchFocus),
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                     autoCorrectEnabled = false, imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { ime?.hide() }),
                 placeholder = { Text(if (tab == LibraryTab.ALBUMS) "专辑、歌手、年份、拼音或首字母" else "歌曲、歌手、文件夹或拼音") },
                 label = if (keyboardSearch && tab == LibraryTab.ALBUMS && group.isEmpty() && current != null)
                     ({ Text("${groups.size} 张专辑", maxLines = 1) }) else null,
                 trailingIcon = {
                     Row {
+                        // Short landscape: put the primary action in the editor row, not below the IME.
+                        // Keep the same text field/focus throughout IME animation; other actions remain
+                        // available by folding the keyboard without losing the query or results.
+                        if (inlineActions && songs.isNotEmpty() && !albumPending)
+                            TextButton(onClick={onPlay(batch,0)}, modifier=Modifier.heightIn(min=48.dp)) {
+                                Text("全部播放 · ${songs.size}", maxLines=1)
+                            }
                         if (query.isNotEmpty()) LibraryAction(Icons.Rounded.Clear,"清空搜索") { onQueryChange("") }
-                        if (keyboardSearch) LibraryAction(Icons.Rounded.Close,"退出搜索") { closeSearch() }
+                        if (inlineActions) LibraryAction(Icons.Rounded.KeyboardArrowDown,"收起键盘，保留搜索") { ime?.hide() }
+                        if (keyboardSearch) LibraryAction(Icons.AutoMirrored.Rounded.ArrowBack,"退出搜索") { closeSearch() }
                     }
                 }, singleLine = true)
             LaunchedEffect(focusSearch) {
@@ -584,7 +602,7 @@ internal fun LibraryScreen(
             if(current != null && group.isNotBlank() && query.isEmpty() && lists[group].orEmpty().size > songs.size) TextButton({ cleaning=group }, enabled=tracks.isNotEmpty()) { Text("检查失效引用 · ${lists[group].orEmpty().size - songs.size} 首") }
         }
         }
-        if(!albumPending && songs.isNotEmpty() && (!hidden || choosing || search || transport.rows.isEmpty())) {
+        if(!inlineActions && !albumPending && songs.isNotEmpty() && (!hidden || choosing || search || transport.rows.isEmpty())) {
             val actionScroll = rememberScrollState()
             Row(Modifier.fillMaxWidth().heightIn(min=48.dp)
                 .then(if (keyboardSearch) Modifier.horizontalScroll(actionScroll) else Modifier)

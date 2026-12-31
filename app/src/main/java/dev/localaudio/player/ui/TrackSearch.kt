@@ -5,6 +5,8 @@ import java.util.BitSet
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -23,9 +25,16 @@ internal class TrackSearch(
     private val builder = Mutex()
     @Volatile private var generation = 0L
 
+    private var pending: Job? = null
+    private var lastTrimNanos = 0L
+    private val indexable = data.size in 256..131072
+
     @Synchronized fun trim() {
         generation++
         index = null
+        lastTrimNanos = System.nanoTime()
+        pending?.cancel()
+        pending = null
     }
 
     // Spend at most 16,384 bits per bucket. A bit only narrows the range;
@@ -33,9 +42,10 @@ internal class TrackSearch(
     private val stride = when {
         data.size <= 8192 -> 1
         data.size <= 32768 -> 2
-        else -> 4
+        data.size <= 65536 -> 4
+        else -> 8
     }
-    private val slots = (data.size + stride - 1) / stride
+    private val slots = if (data.isEmpty()) 0 else 1 + (data.size - 1) / stride
 
     // Case folding like Char.equals(ignoreCase=true); don't expand a character
     // to multiple code points. Non-BMP query terms bypass the candidate filter.
@@ -48,11 +58,26 @@ internal class TrackSearch(
     private fun pair(a: Int, b: Int) = ((a * 131 + b) and 1023) + 256
 
     // A tap can start the work before the editor's first composition (including
-    // IME animation). Restored editors also call prepare. Don't queue another
-    // build if that tap is still running when memory pressure invalidates it.
-    fun onOpen(scope: CoroutineScope) {
+    // IME animation). Restored editors use this same path.
+    // A text edit on an already open editor is fresh foreground demand too.
+    // A trim alone never schedules work. Coalesce both surfaces and all keys
+    // onto one job per generation; wait out an immediate burst of trim events.
+    // Continue answering from the exact scan while the new table is built.
+    @Synchronized fun onOpen(scope: CoroutineScope): Job? {
+        if (index != null || !indexable) return null
+        pending?.takeIf { it.isActive }?.let { return it }
         val epoch = generation
-        if (index == null) scope.launch(Dispatchers.Default) { prepare(epoch) }
+        val quietMs = if (epoch == 0L) 0L else
+            (300L - (System.nanoTime() - lastTrimNanos) / 1_000_000L).coerceIn(0L, 300L)
+        val job = scope.launch(Dispatchers.Default) {
+            if (quietMs > 0) delay(quietMs)
+            prepare(epoch)
+        }
+        pending = job
+        job.invokeOnCompletion {
+            synchronized(this) { if (pending === job) pending = null }
+        }
+        return job
     }
 
     /** Only the preparation coroutine writes the bitsets. Publish them together. */
@@ -64,7 +89,7 @@ internal class TrackSearch(
 
     private suspend fun buildIndex(epoch: Long) {
         // At most 2.5 MiB of bit storage. No copy of the library or query history.
-        if (index != null || data.size !in 256..65536) return
+        if (index != null || !indexable) return
         val ctx = coroutineContext
         // Never allocate a library-sized bitset for an unused symbol. Null
         // means "not present" only after the entire table has been published.
@@ -192,7 +217,7 @@ internal class TrackSearch(
             slot = selected?.nextSetBit(slot) ?: slot
             if (slot < 0) break
             val start = slot * stride
-            for (i in start until minOf(start + stride, data.size)) {
+            for (i in start until start + minOf(stride, data.size - start)) {
                 val t = data[i]
                 // A cold, unindexed scan may visit every song. Do not create
                 // an iterator per track for a single query.

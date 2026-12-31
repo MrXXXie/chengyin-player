@@ -43,6 +43,8 @@ internal class LibrarySearchProbe(private val runner: Instrumentation, private v
         runBlocking {
             verifyRows()
             compare()
+            checkIndexDemand()
+            report.appendLine("PASS foreground demand: trim / stale publication / coalescing / recovery")
             compareBrowser()
         }
         queueLookup()
@@ -224,7 +226,7 @@ internal class LibrarySearchProbe(private val runner: Instrumentation, private v
         val a = filler.copy(id = 2L, title = "odd marker")
         val b = filler.copy(id = 3L, title = "even token")
         val tail = filler.copy(id = 4L, title = "last marker")
-        for (size in listOf(255, 256, 8192, 8193, 32768, 32769, 50000, 65536, 65537)) {
+        for (size in listOf(255, 256, 8192, 8193, 32768, 32769, 50000, 65535, 65536, 65537, 100000, 131072, 131073)) {
             val large = List(size) { when (it) {
                 2 -> a
                 3 -> b
@@ -296,7 +298,7 @@ internal class LibrarySearchProbe(private val runner: Instrumentation, private v
             check(scans in 9 until count / 2)
         }
         report.appendLine("PASS search-equivalence rows=${tracks.size} queries=${queries.size}")
-        report.appendLine("PASS scale-index 32768 32769 50000 65536 65537 ICU parity")
+        report.appendLine("PASS exact indexed/fallback boundaries through 131073; ICU parity")
     }
 
     private suspend fun compareBrowser() {
