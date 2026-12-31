@@ -56,12 +56,18 @@ fun main() {
         }
     }
     val grant = AttachedConsent()
+    val stale = grant.ticket("/usb/reused")
+    grant.revoke("/usb/reused")
+    verify(!grant.grant(stale) && !grant.allows("/usb/reused"))
+    val fresh = grant.ticket("/usb/reused")
+    verify(grant.grant(fresh) && !grant.grant(fresh))
+    grant.revokeAll()
     var current: String? = null
     val ids = listOf("/usb/a/1/2","/usb/b/1/2","/usb/a/4/5")
     repeat(5000) {
         val k = ids.random(r)
         when(r.nextInt(4)) {
-            0 -> { grant.grant(k); current=k }
+            0 -> { verify(grant.grant(grant.ticket(k))); current=k }
             1 -> { grant.revoke(k); if (current == k) current=null }
             2 -> { grant.revokeAll(); current=null }
         }

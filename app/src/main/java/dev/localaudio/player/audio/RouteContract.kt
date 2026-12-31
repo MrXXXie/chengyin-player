@@ -4,15 +4,26 @@ import java.nio.ByteBuffer
 
 /** In-memory permission for the current USB attachment only; app restarts start read-only. */
 internal class AttachedConsent {
+    data class Ticket(val key: String, val generation: Long)
     private var attachment: String? = null
-    @Synchronized fun grant(key: String) { require(key.isNotBlank()); attachment = key }
+    private var generation = 0L
+    @Synchronized fun ticket(key: String) = Ticket(key, generation)
+    @Synchronized fun grant(ticket: Ticket): Boolean {
+        if (ticket.generation != generation || ticket.key.isBlank()) return false
+        generation++
+        attachment = ticket.key
+        return true
+    }
     @Synchronized fun allows(key: String): Boolean = attachment == key
     fun <T> open(key: String, action: () -> T): T {
         check(allows(key)) { "只读保护生效：请在声音输出中允许本次连接的硬件音量保护，再开始播放。" }
         return action()
     }
-    @Synchronized fun revoke(key: String) { if (attachment == key) attachment = null }
-    @Synchronized fun revokeAll() { attachment = null }
+    @Synchronized fun revoke(key: String) {
+        generation++ // Also invalidate any still-visible confirmation, even before its first grant.
+        if (attachment == key) attachment = null
+    }
+    @Synchronized fun revokeAll() { generation++; attachment = null }
 }
 
 /** Values below describe the opened stream, not what comes out of the DAC. */

@@ -29,10 +29,10 @@ object UsbDacManager {
     private val protectedSessions = AttachedConsent()
     private fun key(dac: DacDeviceInfo) = "${dac.deviceName}/${dac.vendorId}/${dac.productId}"
     internal fun protectedAllowed(dac: DacDeviceInfo) = protectedSessions.allows(key(dac))
-    internal fun grantProtected(context: Context, dac: DacDeviceInfo): Boolean {
-        if (listDacs(context).none { key(it) == key(dac) }) return false
-        protectedSessions.grant(key(dac))
-        return true
+    internal fun consentTicket(dac: DacDeviceInfo) = protectedSessions.ticket(key(dac))
+    internal fun grantProtected(context: Context, dac: DacDeviceInfo, ticket: AttachedConsent.Ticket): Boolean {
+        if (ticket.key != key(dac) || listDacs(context).none { key(it) == ticket.key }) return false
+        return protectedSessions.grant(ticket)
     }
     internal fun revokeProtected() = protectedSessions.revokeAll()
     internal fun revokeOnDetach(d: android.hardware.usb.UsbDevice) =
@@ -41,10 +41,10 @@ object UsbDacManager {
     // The bundled SDK may write hardware controls even with startupVolume=Keep (multiple units).
     // All SDK opens use this gate, including silent negotiation and synthetic test tones.
     internal fun openProtected(context: Context, dac: DacDeviceInfo, mode: DsdOutputMode): DacSession {
-        val session = protectedSessions.open(key(dac)) {
-            check(listDacs(context).any { key(it) == key(dac) }) { "DAC 已断开，请重新确认本次连接" }
-            UsbDac.open(context, dac, config(dac, mode))
-        }
+        val attachment = key(dac)
+        check(listDacs(context).any { key(it) == attachment }) { "DAC 已断开，请重新确认本次连接" }
+        val config = config(dac, mode)
+        val session = protectedSessions.open(attachment) { UsbDac.open(context, dac, config) }
         try {
             val volume = session.volume
             check(volume != null && volume.available) { "无法确认 DAC 的硬件音量保护，已拒绝开流" }

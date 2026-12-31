@@ -318,7 +318,7 @@ class PlaybackService : MediaSessionService() {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying && player === p && mode == OutputMode.MIXER) recheckRoute()
                 if (player === p) AudioTrace.record(if (isPlaying) AudioTrace.Event.SYSTEM_PLAY else AudioTrace.Event.SYSTEM_IDLE)
-                if (isPlaying && OutputStateStore.state.value.mode == OutputMode.EXCLUSIVE) {
+                if (isPlaying && player === p && OutputStateStore.state.value.mode == OutputMode.EXCLUSIVE) {
                     OutputStateStore.update {
                         it.copy(
                             lastMessage = "正在以 AAudio 独占播放",

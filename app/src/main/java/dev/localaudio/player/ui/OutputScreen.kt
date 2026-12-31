@@ -321,15 +321,15 @@ fun OutputScreen(
         outDeviceInfo(context, devices, usbdacVersion)
     }
     val dac = dacs.firstOrNull { it.deviceName == selectedDac?.deviceName }
-    var consentTarget by remember { mutableStateOf<DacDeviceInfo?>(null) }
+    var consentTarget by remember { mutableStateOf<Pair<DacDeviceInfo, dev.localaudio.player.audio.AttachedConsent.Ticket>?>(null) }
     var grantRevision by remember { mutableStateOf(0) }
     val protectedOpen = remember(dac, grantRevision) { dac != null && UsbDacManager.protectedAllowed(dac) }
-    consentTarget?.let { target ->
+    consentTarget?.let { (target, ticket) ->
         AlertDialog(onDismissRequest = { consentTarget = null },
             title = { Text("允许本次 DAC 连接的硬件音量保护？") },
             text = { Text("设备：${target.productName}。打开驱动可能把硬件音量降至 −40 dB 或更低、对齐音控单元，并在关闭时恢复原音量或静音状态。无法回读保护时不会开流。请先取下耳机、将功放静音；仅此连接有效，确认不会自动播放。") },
             confirmButton = { TextButton(onClick = {
-                if (dac?.deviceName == target.deviceName && UsbDacManager.grantProtected(context, target)) grantRevision++
+                if (dac?.deviceName == target.deviceName && UsbDacManager.grantProtected(context, target, ticket)) grantRevision++
                 else usbMsg = "设备已变更，未授权"
                 consentTarget = null
             }) { Text("允许本次连接") } },
@@ -389,7 +389,7 @@ fun OutputScreen(
                     if (target == null) {
                         usbMsg = if (dacs.isEmpty()) "未检测到 USB DAC，请连接后再启用" else "请先在下方选择一台 USB DAC"
                     } else if (!UsbDacManager.protectedAllowed(target)) {
-                        consentTarget = target
+                        consentTarget = target to UsbDacManager.consentTicket(target)
                     } else {
                         selectedDac = target
                         UsbDirectPlayer.setDevice(context.applicationContext, target)
@@ -418,7 +418,7 @@ fun OutputScreen(
                 "默认只读，不打开 USB 音频驱动；安全确认与系统 USB 权限相互独立。",
                 style = MaterialTheme.typography.bodySmall, color = TextSecondary)
             OutlinedButton(enabled = !usbBusy && !usbState.active, onClick = {
-                if (protectedOpen) { UsbDacManager.revokeProtected(); grantRevision++ } else consentTarget = dac
+                if (protectedOpen) { UsbDacManager.revokeProtected(); grantRevision++ } else consentTarget = dac to UsbDacManager.consentTicket(dac)
             }) { Text(if (protectedOpen) "恢复只读（禁止再次打开）" else "设置本次连接的音量保护") }
         }
         OutSectionTitle("DSD 输出模式", "按 DAC 独立保存 · 不自动转为 PCM")
