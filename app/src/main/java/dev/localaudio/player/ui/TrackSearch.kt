@@ -74,17 +74,21 @@ internal class TrackSearch(
         val epoch = generation
         val now = System.nanoTime()
         if (lastPressureDenial?.let { now - it < 1_000_000_000L } == true) return null
+        val retry = lastPressureDenial != null
         val quietMs = if (epoch == 0L) 0L else
             (300L - (now - lastTrimNanos) / 1_000_000L).coerceIn(0L, 300L)
         val job = scope.launch(Dispatchers.Default) {
             if (quietMs > 0) delay(quietMs)
-            if (epoch != 0L && !memoryAllowsRecovery()) {
+            val pressure = epoch != 0L && !memoryAllowsRecovery()
+            val runtime = Runtime.getRuntime()
+            val headroom = runtime.maxMemory() - runtime.totalMemory() + runtime.freeMemory()
+            if (pressure && (!retry || headroom < 16L * 1024 * 1024)) {
                 synchronized(this@TrackSearch) {
                     if (epoch == generation) lastPressureDenial = System.nanoTime()
                 }
                 return@launch
             }
-            prepare(epoch)
+            prepare(epoch, compact = pressure)
         }
         pending = job
         job.invokeOnCompletion {
@@ -96,19 +100,22 @@ internal class TrackSearch(
     /** Only the preparation coroutine writes the bitsets. Publish them together. */
     suspend fun prepare() = prepare(generation)
 
-    private suspend fun prepare(epoch: Long) = builder.withLock {
-        if (epoch == generation) buildIndex(epoch)
+    private suspend fun prepare(epoch: Long, compact: Boolean = false) = builder.withLock {
+        if (epoch == generation) buildIndex(epoch, compact)
     }
 
-    private suspend fun buildIndex(epoch: Long) {
+    private suspend fun buildIndex(epoch: Long, compact: Boolean) {
         // At most 2.5 MiB of bit storage. No copy of the library or query history.
         if (index != null || !indexable) return
         val ctx = coroutineContext
         // Never allocate a library-sized bitset for an unused symbol. Null
         // means "not present" only after the entire table has been published.
-        val result = arrayOfNulls<BitSet>(1280)
+        // With persistent pressure, fold buckets into at most 256 KiB.
+        // Collisions only increase exact comparisons, never omit results.
+        val result = arrayOfNulls<BitSet>(if (compact) 128 else 1280)
         fun mark(bucket: Int, row: Int) {
-            val bits = result[bucket] ?: BitSet(slots).also { result[bucket] = it }
+            val key = bucket % result.size
+            val bits = result[key] ?: BitSet(slots).also { result[key] = it }
             bits.set(row)
         }
         fun add(row: Int, value: String) {
@@ -262,7 +269,7 @@ internal class TrackSearch(
                 var previous = -1
                 for (c in term) {
                     val code = fold(c)
-                    val bucket = bits[if (previous < 0) code and 255 else pair(previous, code)]
+                    val bucket = bits[(if (previous < 0) code and 255 else pair(previous, code)) % bits.size]
                     if (bucket == null) {
                         clear()
                         return@apply

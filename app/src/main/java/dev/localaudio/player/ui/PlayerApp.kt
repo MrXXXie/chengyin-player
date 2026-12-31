@@ -477,7 +477,8 @@ internal fun PlayerApp(controller: MediaController?, repository: LibraryReposito
                     libraryLookup.trim()
                 }
                 override fun onTrimMemory(level:Int) {
-                    if(level>=android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) onLowMemory()
+                    if (level != android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN &&
+                        level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) onLowMemory()
                 }
             }
             app.registerComponentCallbacks(listener)
