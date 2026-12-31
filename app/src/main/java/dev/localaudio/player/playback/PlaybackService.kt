@@ -87,12 +87,20 @@ class PlaybackService : MediaSessionService() {
         val settings = getSharedPreferences("system_mix", 0)
         return systemMixRate(route.preferenceKeys) { k -> if (settings.contains(k)) settings.getInt(k, 0) else null }
     }
-    private val checkRateAfterRoute = Runnable {
+    private var routeRetries = 0
+    private val checkRateAfterRoute: Runnable = Runnable {
         val old = player ?: return@Runnable
         val direct = dev.localaudio.player.audio.UsbDirectStore.snapshot()
         if (gate.ticket() == null || direct.enabled || direct.active || OutputStateStore.state.value.mode != OutputMode.MIXER) return@Runnable
         val route = dev.localaudio.player.ui.outputRoute(this)
-        if (!route.isKnown || route.key == builtRouteKey) return@Runnable
+        if (!route.isKnown) {
+            if (routeRetries > 0) {
+                routeRetries--
+                scheduleRouteCheck()
+            }
+            return@Runnable
+        }
+        if (route.key == builtRouteKey) return@Runnable
         val effects = effectsFor(route.group)
         if (!needsMixerRebuild(builtMixRate, mixer?.effects, rateFor(route), effects)) {
             builtRouteKey = route.key
@@ -103,6 +111,10 @@ class PlaybackService : MediaSessionService() {
         OutputStateStore.update { it.copy(lastMessage = "设备混音策略已切换，已保留播放位置；点播放继续") }
     }
     private fun recheckRoute() {
+        routeRetries = 3
+        scheduleRouteCheck()
+    }
+    private fun scheduleRouteCheck() {
         routeHandler.removeCallbacks(checkRateAfterRoute)
         routeHandler.postDelayed(checkRateAfterRoute, 180)
     }
@@ -538,6 +550,8 @@ class PlaybackService : MediaSessionService() {
         if (commandPlayer === player) commandPlayer = null
         scope.cancel()
         session?.run {
+            player.volume = 0f
+            player.pause()
             player.release()
             release()
         }

@@ -99,6 +99,9 @@ internal class NativeDsdOutput(
         pump()
         val count = minOf(buffer.remaining(), capacity - queued).let { it - it % channels }
         if (count == 0) return 0
+        val start = buffer.position()
+        val queuedBefore = queued
+        val submittedBefore = submittedBytes
         val end = buffer.limit()
         var direct = false
         try {
@@ -109,7 +112,12 @@ internal class NativeDsdOutput(
             val whole = count - count % wireFrame
             if (queued == 0 && whole > 0 && buffer.isDirect && buffer.position() % wireFrame == 0) {
                 buffer.limit(buffer.position() + whole)
-                left -= submit(buffer, whole)
+                try {
+                    left -= submit(buffer, whole)
+                } catch (e: Exception) {
+                    buffer.position(start)
+                    throw e
+                }
                 direct = true
             }
             while (left > 0) {
@@ -126,7 +134,24 @@ internal class NativeDsdOutput(
         }
         highWaterBytes = maxOf(highWaterBytes, queued)
         // Do not immediately retry a short direct write on the same USB tick.
-        if (!direct) pump()
+        if (!direct) {
+            try {
+                pump()
+            } catch (e: Exception) {
+                // A rejected first word must still throw synchronously. Undo only
+                // the private staging, never replay bytes accepted by the driver.
+                if (queuedBefore == 0 && submittedBytes == submittedBefore) {
+                    queued = 0
+                    buffer.position(start)
+                    throw e
+                }
+                // An existing fragment or partial submission commits this append.
+                // targetCall latched the transport error; the next operation (including
+                // drain) must fail before accepting anything more.
+                if (targetFailure !== e || e is java.util.concurrent.CancellationException ||
+                    e is InterruptedException) throw e
+            }
+        }
         count
     }
 

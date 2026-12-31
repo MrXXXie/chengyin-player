@@ -230,9 +230,10 @@ object UsbDirectPlayer {
     }
 
     internal fun interrupt(reason: String): Unit = queueGate.withLock {
-        AudioTrace.record(AudioTrace.Event.USB_INTERRUPT)
         control.cancel()
         val old = current
+        old?.saveCursor()
+        AudioTrace.record(AudioTrace.Event.USB_INTERRUPT, value = UsbDirectStore.snapshot().positionMs)
         current = null
         old?.stop()
         SpectrumStore.reset()
@@ -568,6 +569,20 @@ object UsbDirectPlayer {
         private var wire: StreamFormat? = null
 
         private var lastUiUpdate = 0L
+        private var lastClockSample = 0L
+        @Volatile private var cursorEpoch = 0L
+        @Volatile private var recentClock: Pair<Long, Long>? = null
+
+        // Called under queueGate. Never enter the driver on a detach callback.
+        fun saveCursor() {
+            val sample = recentClock ?: return
+            if (sample.first != cursorEpoch || seeks.pending) return
+            update { state ->
+                if (state.trackId != track.id) state else state.copy(
+                    positionMs = maxOf(sample.second, state.positionMs)
+                        .coerceAtMost(state.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE))
+            }
+        }
         private var driver: DacStream? = null
 
         // Worker-owned. A new segment (including Seek) starts with no prior evidence.
@@ -759,7 +774,23 @@ object UsbDirectPlayer {
             paused = false
             update { it.copy(paused = false, focusRequest = 0, focusHeld = true,
                 message = if (worker == null) "正在打开 USB DAC…" else "正在以 UAC 直连播放") }
-            if (worker == null) worker = requests.submit { if (running) run() }
+            if (worker == null) {
+                // Never open a second session while a detached worker is blocked in native I/O.
+                // Expire a queued request so it cannot begin playing unexpectedly much later.
+                val waiting = java.util.concurrent.atomic.AtomicBoolean(true)
+                val timeout = Runnable {
+                    if (waiting.compareAndSet(true, false)) queueGate.withLock {
+                        if (current === this && running) interrupt("旧 USB 会话尚未退出，本次播放已取消，请稍后重试")
+                    }
+                }
+                main.postDelayed(timeout, 5000L)
+                worker = requests.submit {
+                    if (waiting.compareAndSet(true, false)) {
+                        main.removeCallbacks(timeout)
+                        if (running) run()
+                    }
+                }
+            }
             lock.withLock { cond.signalAll() }
         }
 
@@ -768,7 +799,8 @@ object UsbDirectPlayer {
                 paused = true
                 return
             }
-            AudioTrace.record(AudioTrace.Event.PAUSE, segmentStarted)
+            saveCursor()
+            AudioTrace.record(AudioTrace.Event.PAUSE, segmentStarted, UsbDirectStore.snapshot().positionMs)
             val wasPaused = paused
             paused = true
             lastWriteNs = 0L
@@ -796,6 +828,7 @@ object UsbDirectPlayer {
             val clamped = if (dur > 0) positionMs.coerceIn(0L, dur) else positionMs.coerceAtLeast(0L)
             if (AudioTrace.enabled) AudioTrace.record(AudioTrace.Event.SEEK, segmentStarted, clamped)
             if (!seeks.offer(clamped)) return
+            cursorEpoch++
             SpectrumStore.reset()
             update {
                 it.copy(
@@ -836,8 +869,9 @@ object UsbDirectPlayer {
 
         private fun publish(force: Boolean = false) {
             val now = android.os.SystemClock.elapsedRealtime()
-            if (!force && now - lastUiUpdate < 200) return
-            lastUiUpdate = now
+            if (!force && now - lastClockSample < 40) return
+            lastClockSample = now
+            val epoch = cursorEpoch
             val fmt = wire
             val out = output
             val played = out?.playedFrames ?: 0L
@@ -851,6 +885,10 @@ object UsbDirectPlayer {
             } else {
                 0L
             }
+            if (fmt != null && out != null && !seeks.pending && epoch == cursorEpoch)
+                recentClock = epoch to posMs
+            if (!force && now - lastUiUpdate < 200) return
+            lastUiUpdate = now
             val bp = try {
                 out?.bitPerfect?.value?.let { st -> if (st.isVerified) "Verified" else st.toString() }
             } catch (_: Throwable) {
@@ -864,7 +902,7 @@ object UsbDirectPlayer {
             }
             val sample = health(played, posMs, now)
             update { st ->
-                if (!running || seeks.pending) return@update st
+                if (!running || seeks.pending || epoch != cursorEpoch) return@update st
                 st.copy(
                     health = sample,
                     paused = paused,
@@ -1456,7 +1494,7 @@ object UsbDirectPlayer {
             if (frameLimit in 1..Long.MAX_VALUE / 1000 && sampleRate > 0) frameLimit * 1000 / sampleRate else 0L
 
         // Keep the capped decode queue close to its 80 ms target at high PCM rates.
-        // Only integer, non-DSP streams participate in same-format handoffs.
+        // Integer PCM may retain the existing filter state only under an unchanged policy.
         private fun pcmBlockFrames(rate: Int) = when {
             rate >= 384000 -> 4096
             rate >= 192000 -> 2048
@@ -1464,7 +1502,7 @@ object UsbDirectPlayer {
         }
 
         private fun prepareNext(src: PcmSource): Upcoming<PcmSource>? {
-            if (!src.integerDirect() || DspStore.state.value.enabled) return null
+            if (!src.integerDirect()) return null
             val plan = nextPlan<PcmSource>(false) ?: return null
             plan.prepare({ next ->
                 openSource(context, next) { stopRequested || !running || plan.obsolete() || Thread.currentThread().isInterrupted }
@@ -1502,13 +1540,18 @@ object UsbDirectPlayer {
         private fun <T : Closeable> claimNext(plan: Upcoming<T>, out: PcmOutput, end: Long, rate: Int): Pair<T, ByteBuffer>? {
             plan.claim()?.let { return it }
             val start = System.nanoTime()
+            var lastAdvance = start
             var played = out.playedFrames
             while (plan.preparing && running && !paused && !seeks.pending && playlist.value === plan.original) {
                 if (played <= 0 || end - played <= rate * 120L / 1000L || System.nanoTime() - start >= 32_000_000L) break
                 if (dsdChain) out.writableBytes // service any pending DoP or Native frames
                 Thread.sleep(2)
                 val next = out.playedFrames
-                if (next <= played) break
+                // Feedback counters can advance in batches. One unchanged tick
+                // is not a stalled DAC; retain the 32 ms and 120 ms safety limits.
+                if (next < played) break
+                if (next > played) lastAdvance = System.nanoTime()
+                else if (System.nanoTime() - lastAdvance >= 8_000_000L) break
                 played = next
             }
             return if (running && !paused && !seeks.pending && playlist.value === plan.original) plan.claim() else null
@@ -1555,7 +1598,7 @@ object UsbDirectPlayer {
         // No Handler round trip on the supply thread. If an edit wins, drain
         // normally and let the EOF handler resolve the next item from the live queue.
         private fun commitNext(plan: Upcoming<*>, description: String, mode: DsdOutputMode? = null,
-                               duration: Long = 0L, switching: Boolean = false): Boolean {
+                               duration: Long = 0L, switching: Boolean = false, appliedDsp: DspSnapshot? = null): Boolean {
             if (!queueGate.tryLock()) {
                 AudioTrace.record(AudioTrace.Event.CONTROL_BUSY, segmentStarted)
                 Log.i(TAG, "USB boundary: control busy, draining")
@@ -1565,12 +1608,14 @@ object UsbDirectPlayer {
                 if (current !== this || !running || paused || seeks.pending || !enabled ||
                     playlist.value !== plan.original) return false
                 if (mode == null) {
-                    if (DspStore.state.value.enabled) return false
+                    val activeDsp = DspStore.state.value.takeIf { it.enabled && !it.isFlat }
+                    if (!switching && activeDsp != appliedDsp) return false
                 } else if (UsbDirectStore.snapshot().dsdMode != mode.key) return false
                 val item = plan.next.selected ?: return false
                 checkConnected()
                 AudioTrace.record(if (switching) AudioTrace.Event.SWITCH else AudioTrace.Event.GAPLESS, segmentStarted)
                 boundaryNs = System.nanoTime()
+                cursorEpoch++
                 track = item
                 playlist.value = plan.next
                 update { it.copy(trackId = item.id, title = item.title, artist = item.artist,
@@ -1676,6 +1721,7 @@ object UsbDirectPlayer {
                 baseFrameOffset = startFrame
                 if (startFrame > 0) {
                     val located = when (src) {
+                        is FlacPcmSource -> src.skipTo(startFrame) { !running || seeks.pending }
                         is ArchivePcm -> src.skipTo(startFrame) { !running || seeks.pending }
                         is WvPcm -> src.skipTo(startFrame) { !running || seeks.pending }
                         else -> src.seekToFrame(startFrame)
@@ -1738,7 +1784,7 @@ object UsbDirectPlayer {
                     source = null
                     if (warm == null && !preparedPcm.awaitStartup { !running || seeks.pending }) return false
                 }
-                if (dspSnapshot == null) upcoming = prepareNext(src)
+                upcoming = prepareNext(src)
                 // Allocate scratch space and initialize the analyzer before the DAC clock starts.
                 val raw = ByteBuffer.allocateDirect(rawFrames * src.channels * 4).order(ByteOrder.LITTLE_ENDIAN)
                 clipped = 0L
@@ -1795,7 +1841,7 @@ object UsbDirectPlayer {
                     // zero-copy route. Normalize narrow samples from native decoders.
                     val needsConvert = src.rawIsFloat || fmt.subslotBytes != srcBytes ||
                         (src !is FilePcmSource && src.rawLeftJustified32 && src.bits < 32)
-                    if (!planned && !useDsp && totalBytesWritten / wireFrameBytes > boundaryFrames) {
+                    if (!planned && totalBytesWritten / wireFrameBytes > boundaryFrames) {
                         planned = true
                         upcoming = prepareNext(src)
                     }
@@ -1823,7 +1869,8 @@ object UsbDirectPlayer {
                         try {
                             waitWhilePaused()
                             if (!running || seeks.pending) return false
-                            if (nextSource.sampleRate != fmt.sampleRate || nextSource.channels != fmt.channels ||
+                            val changed = DspStore.state.value.takeIf { it.enabled && !it.isFlat } != dspSnapshot
+                            if (changed || nextSource.sampleRate != fmt.sampleRate || nextSource.channels != fmt.channels ||
                                 nextSource.bits != src.bits) {
                                 stream.drain()
                                 if (!awaitDrain(stream, 3000L, meter, totalBytesWritten / wireFrameBytes, src.sampleRate)) return false
@@ -1835,7 +1882,7 @@ object UsbDirectPlayer {
                             }
                             nextQueue = pcmQueue(nextSource, rawFrames)
                             if (!nearBoundary(plan, stream, totalBytesWritten / wireFrameBytes, src.sampleRate, meter)) break
-                            if (!commitNext(plan, nextSource.description, duration = nextSource.durationMs())) break
+                            if (!commitNext(plan, nextSource.description, duration = nextSource.durationMs(), appliedDsp = dspSnapshot)) break
                             releaseQueue()
                             decodedQueue = nextQueue
                             adopted = true
@@ -2566,7 +2613,10 @@ object UsbDirectPlayer {
             if (!into.isDirect) throw IllegalStateException("FLAC 原生解码需要直接缓冲区")
             if (into.position() != 0) throw IllegalStateException("FLAC 原生解码缓冲区需从 0 开始")
             val frames = FlacDirectNative.nativeReadS32(handle, into, maxFrames)
-            if (frames == -3) error("FLAC 帧 CRC 校验失败，已停止输出")
+            if (frames < 0) AudioTrace.record(AudioTrace.Event.FLAC_ERROR, value = framesRead)
+            if (frames == -3) error("FLAC 帧 CRC 或位置校验失败，已停止输出")
+            if (frames == -4) error("FLAC 总帧数或音频校验不符，可能已截断")
+            if (frames == -5) error("FLAC 文件读取失败")
             if (frames < 0) throw IllegalStateException("dr_flac 解码失败（code=$frames）")
             if (frames == 0) {
                 if (totalFrames > 0 && framesRead < totalFrames) {
@@ -2587,12 +2637,20 @@ object UsbDirectPlayer {
             }
         }
 
-        override fun seekToFrame(frame: Long): Boolean {
-            if (closed || frame < 0) return false
-            if (totalFrames > 0 && frame >= totalFrames) return false
-            val ok = runCatching { FlacDirectNative.nativeSeekToPcmFrame(handle, frame) }.getOrDefault(false)
-            if (ok) framesRead = frame
-            return ok
+        override fun seekToFrame(frame: Long) = skipTo(frame) { false }
+
+        fun skipTo(frame: Long, cancel: () -> Boolean): Boolean {
+            if (closed || frame < 0 || totalFrames > 0 && frame >= totalFrames) return false
+            while (framesRead != frame) {
+                if (cancel() || Thread.currentThread().isInterrupted) return false
+                val next = minOf(frame, framesRead + 65536L)
+                if (!FlacDirectNative.nativeSeekToPcmFrame(handle, next)) {
+                    AudioTrace.record(AudioTrace.Event.FLAC_SEEK_FAILED, value = next)
+                    error("FLAC 定位或区间完整性检查失败，已停止输出")
+                }
+                framesRead = next
+            }
+            return true
         }
     }
 
@@ -2609,6 +2667,7 @@ object UsbDirectPlayer {
         val ch = FlacDirectNative.nativeChannels(handle)
         val srcBits = FlacDirectNative.nativeBitsPerSample(handle)
         val frames = FlacDirectNative.nativeTotalFrames(handle)
+        if (frames == 0L) AudioTrace.record(AudioTrace.Event.FLAC_UNKNOWN_LENGTH)
         if (sr <= 0 || ch <= 0 || srcBits <= 0) {
             runCatching { FlacDirectNative.nativeClose(handle) }
             throw IllegalStateException("FLAC 头部信息无效")

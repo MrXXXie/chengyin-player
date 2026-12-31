@@ -74,7 +74,13 @@ internal class DecodeAhead(
         try {
             pool.execute(producer)
         } catch (e: java.util.concurrent.RejectedExecutionException) {
-            throw IllegalStateException("旧解码器仍被存储阻塞，预读队列已满，请稍后重试", e)
+            // The normal pool rejected ownership. A free reserve may accept it
+            // directly without removing or closing another producer's reader.
+            try {
+                rescue.execute(producer)
+            } catch (_: java.util.concurrent.RejectedExecutionException) {
+                throw IllegalStateException("旧解码器仍被存储阻塞，预读队列已满，请稍后重试", e)
+            }
         }
     }
 
