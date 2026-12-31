@@ -517,7 +517,8 @@ internal fun LibraryScreen(
                         // Keep the same text field/focus throughout IME animation; other actions remain
                         // available by folding the keyboard without losing the query or results.
                         if (inlineActions && songs.isNotEmpty() && !albumPending)
-                            TextButton(onClick={onPlay(batch,0)}, modifier=Modifier.heightIn(min=48.dp)) {
+                            TextButton(onClick={onPlay(batch,0)}, modifier=Modifier.heightIn(min=48.dp),
+                                contentPadding=PaddingValues(horizontal=12.dp)) {
                                 Text("全部播放 · ${songs.size}", maxLines=1)
                             }
                         if (keyboardSearch && tab == LibraryTab.ALBUMS && group.isEmpty() && current != null)
