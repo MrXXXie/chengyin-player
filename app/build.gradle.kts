@@ -144,6 +144,33 @@ kotlin {
     }
 }
 
+// The app imports Rounded (including AutoMirrored.Rounded) only. Build from
+// the upstream classes, not a fork of the vectors. Compile and package the
+// same subset: adding a different family must fail compilation, not playback.
+val iconArchive = configurations.create("iconArchive") {
+    isCanBeConsumed = false
+    isTransitive = false
+    attributes {
+        attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
+        attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.LIBRARY))
+    }
+}
+val extractIcons by tasks.registering(Sync::class) {
+    from(iconArchive.elements.map { zipTree(it.single().asFile) })
+    include("classes.jar")
+    into(layout.buildDirectory.dir("icons/upstream"))
+}
+val roundedIcons by tasks.registering(Jar::class) {
+    dependsOn(extractIcons)
+    archiveFileName.set("material-icons-rounded.jar")
+    destinationDirectory.set(layout.buildDirectory.dir("icons"))
+    from(layout.buildDirectory.file("icons/upstream/classes.jar").map { zipTree(it.asFile) })
+    // Leave metadata, licences and any non-icon classes intact.
+    for (family in listOf("filled", "outlined", "sharp", "twotone")) {
+        exclude("androidx/compose/material/icons/**/$family/**")
+    }
+}
+
 dependencies {
     testImplementation("junit:junit:4.13.2")
     implementation(libs.androidx.core.ktx)
@@ -155,7 +182,10 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.compose.material3)
-    implementation(libs.androidx.compose.material.icons.extended)
+    // This AAR has no Android resources or components. Re-audit before upgrading.
+    add(iconArchive.name, "androidx.compose.material:material-icons-extended-android:1.7.8")
+    implementation(libs.androidx.compose.material.icons.core)
+    implementation(files(roundedIcons))
     debugImplementation(libs.androidx.compose.ui.tooling)
 
     implementation(libs.androidx.media3.exoplayer)
