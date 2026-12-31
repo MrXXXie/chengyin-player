@@ -67,7 +67,7 @@ class OboeAudioOutputProvider(
     }
 
     override fun getAudioOutput(outputConfig: AudioOutputProvider.OutputConfig): AudioOutput {
-        if (UsbDirectStore.snapshot().let { it.enabled || it.active }) {
+        if (UsbDirectStore.outputGate.ticket() == null) {
             throw AudioOutputProvider.InitializationException(IllegalStateException("USB 直连已启用，未打开 AAudio"))
         }
         if (!OboeNative.available) {

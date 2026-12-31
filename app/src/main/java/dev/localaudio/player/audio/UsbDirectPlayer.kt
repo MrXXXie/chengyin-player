@@ -136,6 +136,13 @@ object UsbDirectPlayer {
         }
     }
 
+    // A system media-session client may start the process without opening MainActivity.
+    // Restore only the route selection, never USB permissions, a queue or a running stream.
+    internal fun restoreOutputSelection(context: Context) = queueGate.withLock {
+        val selected = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, false)
+        UsbDirectStore.update { it.copy(enabled = selected) }
+    }
+
     fun isEnabled(): Boolean = enabled
 
     private fun dsdModePrefKey(identity: String = dacIdentity): String =
@@ -186,11 +193,18 @@ object UsbDirectPlayer {
 
     fun setEnabled(context: Context, value: Boolean): Unit = queueGate.withLock {
         val app = context.applicationContext
+        val retiring = if (!value && (enabled || UsbDirectStore.snapshot().active))
+            UsbDirectStore.outputGate.beginRetirement() else null
         enabled = value
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_ENABLED, value).apply()
         UsbDirectStore.update { it.copy(enabled = value) }
-        if (!value) stop()
+        if (!value) {
+            stop()
+            // cancel(true) need not have closed the native stream yet. The serial worker
+            // executes this fence only after the previous playback task has left finally.
+            if (retiring != null) requests.execute { UsbDirectStore.outputGate.endRetirement(retiring) }
+        }
     }
 
     fun pauseOrResume(): Unit = queueGate.withLock {

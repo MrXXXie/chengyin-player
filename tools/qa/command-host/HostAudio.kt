@@ -2,7 +2,7 @@ package dev.localaudio.player.audio
 import android.content.Context
 import dev.localaudio.player.playback.PlayMode
 data class Usb(val enabled:Boolean=false,val active:Boolean=false,val paused:Boolean=false,val trackId:Long=7,val durationMs:Long=2000,val positionMs:Long=300)
-object UsbDirectStore{var snap=Usb();fun snapshot()=snap}
+object UsbDirectStore{internal val outputGate=SystemOutputGate();var snap=Usb();fun snapshot()=snap}
 object UsbDirectPlayer{var log="";fun toggle(c:Context){log="toggle"};fun mode(m:PlayMode){log=m.name};fun step(c:Context,b:Boolean){log="step:$b"};fun seekTo(ms:Long){log="seek:$ms"};fun pause(expectedTrack:Any?=null){if(expectedTrack!=null)beforeTimerPause?.invoke();if(expectedTrack==null||track===expectedTrack) log="pause"}
     var track:Any=Any(); var beforeTimerPause:(()->Unit)?=null
     fun timerTrack():Any?=if(UsbDirectStore.snapshot().active)track else null

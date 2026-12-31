@@ -15,5 +15,5 @@ BASE=app/src/main/java/dev/localaudio/player/audio
 "$S/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android34-clang++" \
    -std=c++17 -Iapp/src/main/cpp/oboe/include -fsyntax-only app/src/main/cpp/oboe_engine.cpp
 java -Xmx580m -cp "$LIB/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -nowarn -no-stdlib -no-reflect \
-   -cp "$CP" -d "$OUT/classes" "$BASE"/{OboeNative,OboeAudioOutputProvider,RouteContract}.kt qa/p11-route/*.kt
+   -cp "$CP" -d "$OUT/classes" "$BASE"/{OboeNative,OboeAudioOutputProvider,RouteContract,SystemOutputGate}.kt qa/p11-route/*.kt
 java -Xmx128m -cp "$OUT/classes:$CP" dev.localaudio.player.audio.RouteCheckKt

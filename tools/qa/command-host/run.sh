@@ -16,7 +16,7 @@ mkdir -p "$classes/META-INF/services"
 echo g08.Factory > "$classes/META-INF/services/kotlinx.coroutines.internal.MainDispatcherFactory"
 cp="${std[0]}:${cors[0]}"
 java -Xmx480m -XX:ActiveProcessorCount=2 -cp "${libs[0]}/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
-  -no-stdlib -no-reflect -cp "$cp" -d "$classes" "$here"/Host*.kt "$src/playback/CommandReceiver.kt" \
+  -no-stdlib -no-reflect -cp "$cp" -d "$classes" "$here"/Host*.kt "$src/playback/CommandReceiver.kt" "$src/audio/SystemOutputGate.kt" \
   "$src/playback/CommandContract.kt" "$src/playback/MediaEndPolicy.kt" "$src/data/playlist/"*.kt "$root/tools/CommandContractPropertyCheck.kt"
 java -cp "$classes:$cp" g08.HostRunKt | tee "$classes/results.csv"
 if grep -q ',FAIL' "$classes/results.csv"; then exit 1; fi

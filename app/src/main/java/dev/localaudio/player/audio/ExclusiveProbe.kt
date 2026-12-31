@@ -1,15 +1,21 @@
 package dev.localaudio.player.audio
 
 /** Tries to open AAudio streams in EXCLUSIVE mode and records real readback values. */
-object ExclusiveProbe {
+internal object ExclusiveProbe {
     val SAMPLE_RATES = intArrayOf(44100, 48000, 96000, 192000)
 
     fun probe(
         deviceId: Int,
         sampleRates: IntArray = SAMPLE_RATES,
         formatCode: Int = 0,
-        performanceModes: IntArray = intArrayOf(1, 0)
-    ): List<ExclusiveAttempt> {
+        performanceModes: IntArray = intArrayOf(1, 0),
+        generation: SystemOutputGate.Stamp? = UsbDirectStore.outputGate.ticket()
+    ): List<ExclusiveAttempt> = UsbDirectStore.outputGate.probe(generation) {
+        perform(deviceId, sampleRates, formatCode, performanceModes, generation)
+    } ?: emptyList()
+
+    private fun perform(deviceId: Int, sampleRates: IntArray, formatCode: Int, performanceModes: IntArray,
+                        generation: SystemOutputGate.Stamp?): List<ExclusiveAttempt> {
         if (!OboeNative.available) {
             val list = ArrayList<ExclusiveAttempt>()
             for (perf in performanceModes) for (sr in sampleRates) {
@@ -37,7 +43,7 @@ object ExclusiveProbe {
         val result = ArrayList<ExclusiveAttempt>()
         val now = System.currentTimeMillis()
         for (perf in performanceModes) for (sr in sampleRates) {
-            if (UsbDirectStore.snapshot().let { it.active || it.enabled }) return result
+            if (!UsbDirectStore.outputGate.admits(generation)) return result
             val handle = OboeNative.nativeOpen(
                 sampleRate = sr,
                 channelCount = 2,
