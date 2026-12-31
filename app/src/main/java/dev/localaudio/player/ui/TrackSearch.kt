@@ -60,7 +60,10 @@ internal class TrackSearch(
         else -> c.uppercaseChar().lowercaseChar().code
     }
 
-    private fun pair(a: Int, b: Int) = ((a * 131 + b) and 1023) + 256
+    // 131 mod 128 is only 3: compact "13" and "20" used to share a bit.
+    // 11 separates all 100 decimal pairs even in the 128-bucket table.
+    private fun pair(a: Int, b: Int, size: Int) =
+        if (size == 128) (a * 11 + b) and 127 else ((a * 131 + b) and 1023) + 256
 
     // A tap can start the work before the editor's first composition (including
     // IME animation). Restored editors use this same path.
@@ -123,7 +126,7 @@ internal class TrackSearch(
             for (c in value) {
                 val code = fold(c)
                 mark(code and 255, row)
-                if (previous >= 0) mark(pair(previous, code), row)
+                if (previous >= 0) mark(pair(previous, code, result.size), row)
                 previous = code
             }
         }
@@ -142,11 +145,8 @@ internal class TrackSearch(
                 // Mirror LibraryLookup's whole-phrase boundary. Reuse the Han
                 // phrase before an ASCII suffix rather than materializing both
                 // complete keys for every numbered track. No per-Han splitting.
-                val suffix = lastNonAscii + 2
-                val shared = name.length <= 512 && suffix < name.length &&
-                    name[suffix - 1] == ' ' && (0..lastNonAscii).all {
-                        name[it] in '一'..'鿿' && name[it].isLetter()
-                    }
+                val suffix = lookup.hanSuffix(name, lastNonAscii)
+                val shared = suffix >= 0
                 val reading = if (shared) lookup.prefixReading(name, suffix) else lookup.reading(name)
                 add(row, reading.spelling)
                 add(row, reading.initials)
@@ -163,8 +163,8 @@ internal class TrackSearch(
                     continue
                 }
                 if (start) {
-                    if (previous >= 0) mark(pair(previous, code), row)
-                    if (initial >= 0) mark(pair(initial, code), row)
+                    if (previous >= 0) mark(pair(previous, code, result.size), row)
+                    if (initial >= 0) mark(pair(initial, code, result.size), row)
                     initial = code
                     start = false
                 }
@@ -218,6 +218,7 @@ internal class TrackSearch(
         var row: TrackEntity? = null
         var known = 0
         var hits = 0
+        fun hit(termIndex: Int) = termIndex < 32 && hits and (1 shl termIndex) != 0
         fun reset(t: TrackEntity) {
             row = t
             known = 0
@@ -248,13 +249,9 @@ internal class TrackSearch(
     // Keep the ordinary full-scan path and its early exits unchanged when
     // sampling found little sharing or the index was never prepared.
     private fun matches(t: TrackEntity, text: String, browser: Boolean, memo: GroupMemo?, termIndex: Int): Boolean {
-        if (memo == null) return lookup.matches(t.title, text) || lookup.matches(t.artist, text) ||
-            lookup.matches(t.album, text) || (t.albumArtist != t.artist && lookup.matches(t.albumArtist, text)) ||
-            if (browser) lookup.matches(t.displayName, text)
-            else lookup.matches(t.folder.substringAfterLast('/'), text) ||
-                t.folder.contains(text, true) || t.displayName.contains(text, true) || t.mimeType.contains(text, true)
-        return lookup.matches(t.title, text) || memo.match(termIndex) { groupMatch(t, text, browser) } ||
-            if (browser) lookup.matches(t.displayName, text) else t.displayName.contains(text, true)
+        if (memo?.hit(termIndex) == true || lookup.matches(t.title, text)) return true
+        val shared = memo?.match(termIndex) { groupMatch(t, text, browser) } ?: groupMatch(t, text, browser)
+        return shared || if (browser) lookup.matches(t.displayName, text) else t.displayName.contains(text, true)
     }
 
     suspend fun filter(terms: List<String>, browser: Boolean = false): List<TrackEntity> {
@@ -269,7 +266,7 @@ internal class TrackSearch(
                 var previous = -1
                 for (c in term) {
                     val code = fold(c)
-                    val bucket = bits[(if (previous < 0) code and 255 else pair(previous, code)) % bits.size]
+                    val bucket = bits[(if (previous < 0) code and 255 else pair(previous, code, bits.size)) % bits.size]
                     if (bucket == null) {
                         clear()
                         return@apply

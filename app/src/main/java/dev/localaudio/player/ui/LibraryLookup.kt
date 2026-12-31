@@ -96,6 +96,32 @@ internal class LibraryLookup {
         return if (first != null && first in 'A'..'Z') letters[first - 'A'] else "#"
     }
 
+    // Only split a complete Han phrase at the same ASCII space as transliterate().
+    // Both indexing and exact search must see the same 512-unit reading boundary.
+    internal fun hanSuffix(name: String, last: Int): Int {
+        val suffix = last + 2
+        if (last < 0 || name.length > 512 || suffix >= name.length || name[suffix - 1] != ' ') return -1
+        for (i in 0..last) if (name[i] !in '一'..'鿿' || !name[i].isLetter()) return -1
+        return suffix
+    }
+
+    // The suffix is a single ASCII word. A raw miss can only be a prefix
+    // reading, a spelling crossing the join, or the initials plus one letter.
+    private fun joined(name: String, suffix: Int, term: String): Boolean {
+        val key = prefixReading(name, suffix)
+        val head = key.spelling
+        val initials = key.initials
+        if (head.contains(term, true) || initials.startsWith(term, true)) return true
+        if (term.length == initials.length + 1 && term.last().equals(name[suffix], true) &&
+            term.startsWith(initials, true)) return true
+        val min = maxOf(1, term.length - (name.length - suffix))
+        for (n in min..minOf(head.length, term.length - 1)) {
+            if (head.regionMatches(head.length - n, term, 0, n, true) &&
+                name.regionMatches(suffix, term, n, term.length - n, true)) return true
+        }
+        return false
+    }
+
     fun matches(name: String, term: String): Boolean {
         if (name.contains(term, ignoreCase = true)) return true
         if (!term.all { it in 'A'..'Z' || it in 'a'..'z' || it.isDigit() }) return false
@@ -103,11 +129,16 @@ internal class LibraryLookup {
         // For pure ASCII, spelling and initials can only remove characters.
         // Reject a missing leading letter before allocating either key. A
         // single word cannot produce a new match after the raw check either.
-        if (name.all { it.code < 128 }) {
+        val last = name.indexOfLast { it.code >= 128 }
+        if (last < 0) {
             // After a raw miss, either kind of match must cross a word
             // boundary. A first letter only in the last word cannot do so.
             val first = name.indexOf(term.first(), ignoreCase = true)
             if (first < 0 || first >= name.indexOfLast { !it.isLetterOrDigit() }) return false
+        } else {
+            val suffix = hanSuffix(name, last)
+            if (suffix >= 0 && (suffix until name.length).all { name[it].isLetterOrDigit() })
+                return joined(name, suffix, term)
         }
         if (name.isBlank()) return false
         val key = reading(name)
