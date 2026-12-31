@@ -67,11 +67,12 @@ internal fun PlayerSeekRail(id: Long, uri: Uri?, position: Long, duration: Long,
     }
     val ceiling = duration.coerceAtLeast(0)
     val seconds by remember(timeline, enabled) { derivedStateOf { (preview ?: display) / 1000L } }
+    val accessibilityPosition by remember(timeline,enabled) { derivedStateOf { accessibleFraction(preview ?: display,ceiling) } }
     Column(Modifier.fillMaxWidth().heightIn(min = 48.dp)
         .semantics(mergeDescendants = true) {
             contentDescription = "播放进度"
             stateDescription = formatMs(seconds * 1000) + " / " + formatMs(ceiling)
-            progressBarRangeInfo = ProgressBarRangeInfo(if (ceiling > 0) (seconds * 1000L).toFloat() / ceiling else 0f, 0f..1f)
+            progressBarRangeInfo = ProgressBarRangeInfo(accessibilityPosition, 0f..1f)
             if (!enabled) disabled() else setProgress { f ->
                 if (!f.isFinite()) false else { commit((f.coerceIn(0f, 1f).toDouble() * ceiling).toLong()); true }
             }
@@ -90,10 +91,11 @@ internal fun PlayerSeekRail(id: Long, uri: Uri?, position: Long, duration: Long,
             if (!enabled || !foreground) return@pointerInput
             awaitEachGesture {
                 val down = awaitFirstDown()
-                val width = size.width.coerceAtLeast(1).toDouble()
+                val scale = SeekScale(size.width.toFloat(),8.dp.toPx())
                 var x = down.position.x
-                var fraction = (x / width).coerceIn(0.0, 1.0)
+                var fraction = scale.fraction(x)
                 var captured = false
+                preview = (fraction * ceiling).toLong()
                 try {
                     while (true) {
                         val change = awaitPointerEvent().changes.singleOrNull()?.takeIf { it.id == down.id } ?: break
@@ -107,7 +109,7 @@ internal fun PlayerSeekRail(id: Long, uri: Uri?, position: Long, duration: Long,
                         change.consume()
                         val cancel = delta.y > 52.dp.toPx()
                         val fine = delta.y < -36.dp.toPx()
-                        if (!cancel) fraction = (fraction + (change.position.x-x)/width*(if (fine) .1 else 1.0)).coerceIn(0.0, 1.0)
+                        if (!cancel) fraction = (fraction + scale.delta(change.position.x-x)*(if (fine) .1 else 1.0)).coerceIn(0.0, 1.0)
                         x = change.position.x
                         val target = (fraction * ceiling).toLong()
                         preview = target
@@ -122,9 +124,10 @@ internal fun PlayerSeekRail(id: Long, uri: Uri?, position: Long, duration: Long,
         }, verticalArrangement = Arrangement.Center) {
         Canvas(Modifier.fillMaxWidth().height(22.dp)) {
             val r = (if (preview != null) 7.dp else 5.dp).toPx().coerceAtMost(size.width/2f)
-            val left = r; val right = size.width - r; val cy = size.height/2f
+            val scale = SeekScale(size.width,8.dp.toPx())
+            val left = scale.inset; val right = scale.rightEdge - left; val cy = size.height/2f
             val fraction = if (ceiling > 0) (preview ?: display).toDouble() / ceiling else 0.0
-            val tip = left + (right-left)*fraction.coerceIn(0.0,1.0).toFloat()
+            val tip = scale.x(fraction)
             // Optional real waveform stays in the background; progress itself is never stepped.
             peaks?.let { data ->
                 if (data.isNotEmpty()) for (i in data.indices) {

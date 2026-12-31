@@ -69,3 +69,24 @@ internal enum class SignalSize(val label: String, val chart: Int, val sleeveWidt
         fun from(key: String?) = values().firstOrNull { it.name == key } ?: STANDARD
     }
 }
+
+/** Shared pixel transform: changing the thumb radius while dragging never changes the time scale. */
+internal class SeekScale(width: Float, insetPx: Float) {
+    val rightEdge = width.coerceAtLeast(0f)
+    val inset = insetPx.coerceIn(0f, rightEdge * .2f)
+    val span = rightEdge - 2 * inset
+    fun fraction(x: Float): Double = when {
+        span <= 0f || x <= inset -> 0.0
+        x >= inset + span -> 1.0
+        else -> ((x.toDouble()-inset) / span).coerceIn(0.0,1.0)
+    }
+    fun x(fraction: Double): Float = inset + (span * fraction.coerceIn(0.0,1.0)).toFloat()
+    fun delta(dx: Float): Double = if (span <= 0f) 0.0 else dx.toDouble() / span
+}
+
+internal fun accessibleFraction(shown: Long, duration: Long): Float {
+    if (duration <= 0L || shown <= 0L) return 0f
+    if (shown >= duration) return 1f
+    val quantum = if (duration < 1000) (duration / 10).coerceAtLeast(1) else 1000L
+    return ((shown / quantum * quantum).toDouble() / duration).toFloat()
+}

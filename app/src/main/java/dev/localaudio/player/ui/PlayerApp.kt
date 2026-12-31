@@ -197,7 +197,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 
-private val LocalCovered = androidx.compose.runtime.staticCompositionLocalOf { false }
+internal val LocalCovered = androidx.compose.runtime.staticCompositionLocalOf { false }
 
 private enum class MainTab(val label: String) {
     LIBRARY("曲库"), LISTS("歌单"), PLAYER("播放"), MIX("调音台"),
@@ -671,7 +671,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
                         )
                     )
             )
-            androidx.compose.runtime.CompositionLocalProvider(LocalLook provides look.style, LocalPlayerModules provides look.modules, LocalReducedMotion provides observeReducedMotion(), LocalCovered provides (showEq || lyricsTrackId != null || showBottomNav || showTools || importing || matching != null || showAuto)) {
+            androidx.compose.runtime.CompositionLocalProvider(LocalLook provides look.style, LocalPlayerModules provides look.modules, LocalReducedMotion provides observeReducedMotion(), LocalCovered provides (showEq || lyricsTrackId != null || showBottomNav || showTools || importing || matching != null || showAuto || settingsOpen || appearanceOpen || pulseInfo || browser.isNotEmpty())) {
             val motion = pulse && !rememberReduceMotion()
             // Nova's first full-screen window covers the entire scene, not
             // just the list. Defer hidden shared transitions, bottom bars and

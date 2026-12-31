@@ -1,6 +1,8 @@
 import dev.localaudio.player.ui.PlayheadModel
 import dev.localaudio.player.ui.PlayerModule
 import dev.localaudio.player.ui.PlayerModules
+import dev.localaudio.player.ui.SeekScale
+import dev.localaudio.player.ui.accessibleFraction
 import dev.localaudio.player.ui.SignalSize
 
 /** Pure host properties; no fixtures, audio, external dependencies or machine-specific paths. */
@@ -70,5 +72,18 @@ fun main() {
     }
     expect(SignalSize.from("unknown")==SignalSize.STANDARD && SignalSize.from(null)==SignalSize.STANDARD)
     SignalSize.values().forEach { expect(SignalSize.from(it.name)==it) }
+    for (width in listOf(8f,24f,300f,1080f)) {
+        val scale=SeekScale(width,8f)
+        for (len in listOf(1L,240L,1500L,52L*60*1000)) {
+            expect(scale.fraction(scale.x(0.0))==0.0)
+            expect(scale.fraction(scale.x(1.0))==1.0)
+            expect(accessibleFraction(len,len)==1f && accessibleFraction(0,len)==0f)
+            for (i in 0..1000) {
+                val f=i/1000.0
+                expect(kotlin.math.abs((scale.fraction(scale.x(f))*len).toLong()-(f*len).toLong())<=1L)
+            }
+        }
+    }
+    expect(accessibleFraction(100,200)>.4f)
     println("PASS PlayerUiContract: $assertions assertions")
 }
