@@ -399,7 +399,7 @@ internal class LibrarySearchProbe(private val runner: Instrumentation, private v
             click("清空搜索")
             expect("全部播放 · 10000")
             ui.await("clear preserves this search editor and focus") {
-                it.isEditable && it.isFocused && it.text.isNullOrEmpty()
+                it.isEditable && it.isFocused && (it.text.isNullOrEmpty() || it.isShowingHintText)
             }
             click("退出搜索")
             click("专辑")
