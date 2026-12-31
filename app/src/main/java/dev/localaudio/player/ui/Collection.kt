@@ -460,15 +460,18 @@ internal fun LibraryScreen(
         Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
             if(compactRail) {
                 Box(Modifier.weight(1f)) { categories() }
-            } else if (tab == LibraryTab.ALBUMS && group.isEmpty()) {
-                TextButton(onClick = { openSearch() }, modifier = Modifier.weight(1f)) {
+            }
+            if (tab == LibraryTab.ALBUMS && group.isEmpty()) {
+                // A compact header keeps both its scrollable tabs and a real album-search entry.
+                val searchSlot = if (compactRail) Modifier.widthIn(max = maxWidth * .42f) else Modifier.weight(1f)
+                TextButton(onClick = { openSearch() }, modifier = searchSlot) {
                     Text(when {
                         current == null -> "查找专辑"
                         search -> "${groups.size} 张专辑"
                         else -> "找专辑 · ${groups.size}"
                     }, maxLines = 1, overflow = TextOverflow.Ellipsis, color = TextPrimary)
                 }
-            } else Text("曲库 · ${tracks.size}",Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis,color=TextPrimary,style=MaterialTheme.typography.titleMedium)
+            } else if (!compactRail) Text("曲库 · ${tracks.size}",Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis,color=TextPrimary,style=MaterialTheme.typography.titleMedium)
             if (verified != null) verified.action() else if (tab in setOf(LibraryTab.SONGS, LibraryTab.FOLDERS, LibraryTab.ARTISTS, LibraryTab.ALBUMS)) {
                 var sorting by remember(orderKey) { mutableStateOf(false) }
                 Box {
@@ -689,7 +692,9 @@ internal fun LibraryScreen(
                 IndexedPane(stops, { grid.firstVisibleItemIndex }, { grid.requestScrollToItem(it) }) {
                     BoxWithConstraints(Modifier.fillMaxSize()) {
                         val hasIndex = stops.size >= 2
-                        val count = if (wall) AlbumWallLayout.columns(maxWidth.value, LocalDensity.current.fontScale, hasIndex) else columns
+                        val scale = LocalDensity.current.fontScale
+                        val preferred = if (wall) AlbumWallLayout.columns(maxWidth.value, scale, hasIndex) else columns
+                        val count = AlbumWallLayout.visibleColumns(preferred, maxWidth.value, maxHeight.value, scale, hasIndex)
                         val compactRow = count == 1
                         androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
                             columns = GridCells.Fixed(count),

@@ -25,6 +25,16 @@ internal object AlbumWallLayout {
     const val GAP_DP = 8
     fun endDp(hasIndex: Boolean): Int = if (hasIndex) 2 else START_DP
 
+    /** A short pane may show only the square image and hide the title below the fold.
+     * Adapt the presentation, not the saved preference, order, or grid state.
+     */
+    fun visibleColumns(preferred: Int, widthDp: Float, heightDp: Float, fontScale: Float, hasIndex: Boolean): Int {
+        if (preferred <= 1 || heightDp > 300f || widthDp <= heightDp) return preferred
+        val cover = (widthDp - START_DP - endDp(hasIndex) - GAP_DP * (preferred - 1)) / preferred
+        val titleAndInsets = 24f + 22f * fontScale.coerceIn(1f, 4f)
+        return if (cover + titleAndInsets > heightDp) 1 else preferred
+    }
+
     /** paneDp is the measured width *after* the letter rail and window insets. */
     fun columns(paneDp: Float, fontScale: Float, hasIndex: Boolean): Int {
         val tile = ceil(120f * fontScale.coerceIn(1f, 3f))
