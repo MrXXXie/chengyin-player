@@ -24,6 +24,10 @@ class OfflineTraceProbe : Instrumentation() {
         val result = runCatching {
             val ctx = targetContext
             check(ctx.packageName == "dev.localaudio.player.qa.integration" && BuildConfig.DEBUG)
+            if (options.getString("playerUi") == "scrub") {
+                PlayerSeekUiProbe(this).run(report)
+                return@runCatching
+            }
             options.getString("frames")?.let { suite ->
                 check(android.os.Build.HARDWARE in setOf("ranchu", "goldfish"))
                 MixerFrameProbe(this, report).run(suite)
