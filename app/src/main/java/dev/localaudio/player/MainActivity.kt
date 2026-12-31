@@ -17,11 +17,9 @@ import androidx.core.content.ContextCompat
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.lifecycle.lifecycleScope
-import dev.localaudio.player.data.AppDatabase
 import dev.localaudio.player.data.TrackEntity
 import dev.localaudio.player.ui.LibraryLookup
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -49,30 +47,21 @@ class MainActivity : ComponentActivity() {
     private var controller by mutableStateOf<MediaController?>(null)
     private lateinit var repository: LibraryRepository
     private val library = MutableStateFlow<LibrarySnapshot?>(null)
-    private var observation: Job? = null
-
-    private fun observeLibrary() {
-        if (observation != null) return
-        observation = lifecycleScope.launch {
-            // Room and tag cleanup are upstream of flowOn(IO). Compare and
-            // index off main; cancellation on stop prevents late publication.
-            repository.tracks.collect { rows ->
-                val previous = library.value
-                library.value = withContext(Dispatchers.Default) {
-                    previous?.updated(rows) ?: LibrarySnapshot(rows)
-                }
-            }
-        }
-    }
+    private val libraryActive = MutableStateFlow(true)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Start the one subscription before configuring the window and media
         // controller. A separate first() would read the entire catalogue twice.
         repository = LibraryRepository(applicationContext)
-        observeLibrary()
-        lifecycleScope.launch(Dispatchers.Default) {
-            if (AppDatabase.get(applicationContext).trackDao().count() > 0) LibraryLookup.prepareReadings()
+        lifecycleScope.launch {
+            repository.observeLibrary(libraryActive) { rows ->
+                val previous = library.value
+                library.value = withContext(Dispatchers.Default) {
+                    if (previous == null && rows.isNotEmpty()) LibraryLookup.prepareReadings()
+                    previous?.updated(rows) ?: LibrarySnapshot(rows)
+                }
+            }
         }
         val storedLook = Look.load(this)
         val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
@@ -130,12 +119,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        observeLibrary()
+        libraryActive.value = true
     }
 
     override fun onStop() {
-        observation?.cancel()
-        observation = null
+        libraryActive.value = false
         super.onStop()
     }
 

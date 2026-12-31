@@ -90,6 +90,7 @@ internal class LibrarySearchProbe(private val runner: Instrumentation, private v
                 }
             }.first { step == 3 && it.isEmpty() }
             check(db.libraryRows { _, _ -> error("unexpected URI") }.first().isEmpty())
+            checkObservation(db, a)
         } finally {
             db.close()
         }
