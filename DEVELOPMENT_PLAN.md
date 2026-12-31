@@ -18,6 +18,13 @@
 
 ## 当前交接点
 
+**[P10-QA / M1–M4 · #8](https://github.com/MrXXXie/chengyin-player/issues/8) · [独立复核与实测](docs/P10_HOME_REVIEW.md) · [前端评审稿](docs/P10_UI_PLAN.md)**。按用户优先级，先复核 #7 及音频联合长跑，再优化默认首页；不扩产品功能。vegetablerich / Codex 独立分支 `perf/p10-home-audio-review`，基线 `74c91925c594abd0d411352a48e672726589c5a2`，冻结应用及测试 `a3d16b7182cfe8e0075302bae173547efe660286`，其后仅交接文档。未改变 #7 或 [Preview 12 整合分支 #9](https://github.com/MrXXXie/chengyin-player/pull/9)。
+
+- 先复核同速异策略的暂停重建，再查首页复用窗口、返回路径与分阶段搜索。1/3/5 万首首页共 18 轮通过可见 ≤2 秒和热搜 P95 ≤150 ms；直接曲库、首搜长尾及 M4 峰值未关闭。
+- 下轮优先分析 3 万首搜索、万首滚动与回收前的峰值，再验小屏大字。整合 #9 时保留其输出归属门禁和界面覆盖状态，按报告解决 PlayerApp 冲突并重跑；不要整体覆盖。真机、DAC、签名及发布独立保留。独立工作树可切回上述基线，不需迁移。
+
+### 前一轮 · Preview 9
+
 **[M1–M4 / P9-COLD · #5](https://github.com/MrXXXie/chengyin-player/issues/5) · [实测与复验](docs/P9_LIBRARY_COLD.md)**（vegetablerich / Codex，独立分支 `perf/p9-first-search-startup-memory`，待交叉复核）。按用户优先级先做音频联合回归与曲库性能，未认领 U1–U4 或硬件验收。基线 `f253a0d20c24db5124e1a96e362e060d8b4f9c3b`，冻结应用及测试 `3af6f8de7207b1dffa06e80e5d6b6450b188bf30`。本次交接仅文档，不改变 Preview 9 发布状态。
 
 - 先复核 Room 投影、检索等价性及过期结果，再核对两次完整联合测试和双入口 1/3/5 万首数据。直接曲库热搜回退已改善，但仍有超时，搜索后短时 PSS 未解决完。优先继续查默认首页与回收前峰值；真机、A05、签名和发布门禁保留。

@@ -33,8 +33,9 @@ def main():
     ap.add_argument("--adb", default="adb")
     ap.add_argument("--wavpack", default="wavpack")
     ap.add_argument("--suite", choices=("saf", "library", "home", "search", "all",
-                                       "library-memory", "home-memory"), default="all",
-                    help="home: Nova; library/all: original style 3; *-memory: separate 75-edit run")
+                                       "library-memory", "home-memory", "home-complete"), default="all",
+                    help="home: Nova; library/all: original style 3; *-memory: separate 75-edit run; "
+                         "home-complete: Nova title + category latency and allocation samples")
     ap.add_argument("--rounds", type=int, default=3)
     ap.add_argument("--rows", type=int, choices=(10000, 30000, 50000), default=10000,
                     help="dedicated fresh emulator per size; larger runs require --suite library or home")
@@ -105,6 +106,18 @@ def main():
             if args.suite != "saf":
                 run("seed")
                 results["surface"] = surface
+            if args.suite == "home-complete":
+                for _ in range(args.rounds):
+                    proof = run(args.suite)
+                    record = json.loads(next(s[11:] for s in proof.splitlines() if s.startswith("COMPLETION ")))
+                    songs, full, samples = record["song_us"], record["complete_us"], record["samples"]
+                    steps = ["loaded", *map(str, range(5, 76, 5)), "closed"]
+                    if (len(songs) != 75 or len(full) != 75 or not all(0 < a <= b for a, b in zip(songs, full))
+                            or [s["step"] for s in samples] != steps or min(s["pss_kib"] for s in samples) <= 0
+                            or any(a[k] > b[k] for a, b in zip(samples, samples[1:])
+                                   for k in ("allocated", "freed", "gc"))):
+                        raise SystemExit("Incomplete home song, category or memory evidence")
+                    results["rounds"].append(record)
             if args.suite.endswith("-memory"):
                 for _ in range(args.rounds):
                     proof = run("memory")
@@ -140,9 +153,10 @@ def main():
             if args.suite in ("search", "all"):
                 proof = run("search")
                 results["search"] = [s for s in proof.splitlines() if s.startswith("PASS search-")]
-                results["extra"] = [s for s in proof.splitlines() if s.startswith(("PASS queue-", "PASS scale-"))]
+                results["extra"] = [s for s in proof.splitlines() if s.startswith(("PASS queue-", "PASS scale-", "PASS exact ", "PASS foreground "))]
                 if results["extra"] != ["PASS scale-rows projection, tags, order, updates, deletion and restart",
-                                        "PASS scale-index 32768 32769 50000 65536 65537 ICU parity",
+                                        "PASS exact indexed/fallback boundaries through 131073; ICU parity",
+                                        "PASS foreground demand: trim / stale publication / coalescing / recovery",
                                         "PASS scale-browser fields, album witnesses, artist counts and trim",
                                         "PASS queue-lookup corrections, DSD exclusion, missing, duplicate and resume"]:
                     raise SystemExit("Missing library row, indexed search or system queue equivalence checks")

@@ -73,7 +73,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     // Main thread only. Never start the next route automatically if it requires another
-    // sample-rate policy. Keep the queue and position and require an explicit resume.
+    // rate, gain or transition policy. Preserve the queue and require explicit resume.
     private val routeHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var builtRouteKey: String? = null
     private var builtMixRate = 0
@@ -88,10 +88,15 @@ class PlaybackService : MediaSessionService() {
         if (gate.ticket() == null || direct.enabled || direct.active || OutputStateStore.state.value.mode != OutputMode.MIXER) return@Runnable
         val route = dev.localaudio.player.ui.outputRoute(this)
         if (route.key == builtRouteKey) return@Runnable
-        if (builtMixRate == rateFor(route)) { builtRouteKey = route.key; return@Runnable }
+        val prefs = getSharedPreferences("system_mix", 0)
+        val effects = MixerEffects.read(route.group) { prefs.getInt(it, 0) }
+        if (!needsMixerRebuild(builtMixRate, mixer?.effects, rateFor(route), effects)) {
+            builtRouteKey = route.key
+            return@Runnable
+        }
         old.pause()
         rebuildPlayer(OutputMode.MIXER, -1)
-        OutputStateStore.update { it.copy(lastMessage = "设备采样率策略已切换，已保留播放位置；点播放继续") }
+        OutputStateStore.update { it.copy(lastMessage = "设备混音策略已切换，已保留播放位置；点播放继续") }
     }
     private fun recheckRoute() {
         routeHandler.removeCallbacks(checkRateAfterRoute)

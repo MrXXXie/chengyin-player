@@ -24,9 +24,10 @@ internal class MixerTransitions(
     private val promote: (ExoPlayer) -> Unit
 ) : Player.Listener {
     private val prefs = context.getSharedPreferences("system_mix",0)
-    private val mode = prefs.getInt("$group:transition",0)
-    private val replay = prefs.getInt("$group:rg",0) == 1
-    private val fallback = prefs.getInt("$group:fallback",0)
+    val effects = MixerEffects.read(group) { prefs.getInt(it, 0) }
+    private val mode = effects.transition
+    private val replay = effects.replay
+    private val fallback = effects.fallback
     private val gains = context.getSharedPreferences("track_gain",0)
     private var ramp: Job? = null
     private var overlap: Job? = null
