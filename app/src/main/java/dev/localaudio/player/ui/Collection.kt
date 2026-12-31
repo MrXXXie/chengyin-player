@@ -443,6 +443,7 @@ internal fun LibraryScreen(
             LaunchedEffect(tab,group,search,choosing,keyboardSearch) { controls.scrollTo(0) }
             val railHeight=maxOf(48.dp,(26f*LocalDensity.current.fontScale+16f).dp)
             val compactRail=maxHeight*.43f < 56.dp+railHeight && maxWidth>=480.dp
+            val albumSearchMaxWidth = maxWidth * .42f
             val categories: @Composable () -> Unit = {
                 LibraryCategoryBar(tabOrder, tab, { item ->
                     tabName = item.id
@@ -463,7 +464,7 @@ internal fun LibraryScreen(
             }
             if (tab == LibraryTab.ALBUMS && group.isEmpty()) {
                 // A compact header keeps both its scrollable tabs and a real album-search entry.
-                val searchSlot = if (compactRail) Modifier.widthIn(max = maxWidth * .42f) else Modifier.weight(1f)
+                val searchSlot = if (compactRail) Modifier.widthIn(max = albumSearchMaxWidth) else Modifier.weight(1f)
                 TextButton(onClick = { openSearch() }, modifier = searchSlot) {
                     Text(when {
                         current == null -> "查找专辑"
