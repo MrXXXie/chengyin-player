@@ -5,25 +5,39 @@ import java.nio.ByteBuffer
 /** In-memory permission for the current USB attachment only; app restarts start read-only. */
 internal class AttachedConsent {
     data class Ticket(val key: String, val generation: Long)
-    private var attachment: String? = null
+    data class Grant(val key: String, val generation: Long)
+    private val current = kotlinx.coroutines.flow.MutableStateFlow<Grant?>(null)
+    val state: kotlinx.coroutines.flow.StateFlow<Grant?> get() = current
     private var generation = 0L
     @Synchronized fun ticket(key: String) = Ticket(key, generation)
     @Synchronized fun grant(ticket: Ticket): Boolean {
         if (ticket.generation != generation || ticket.key.isBlank()) return false
-        generation++
-        attachment = ticket.key
+        current.value = Grant(ticket.key, ++generation)
         return true
     }
-    @Synchronized fun allows(key: String): Boolean = attachment == key
-    fun <T> open(key: String, action: () -> T): T {
-        check(allows(key)) { "只读保护生效：请在声音输出中允许本次连接的硬件音量保护，再开始播放。" }
-        return action()
+    @Synchronized fun allows(key: String): Boolean = current.value?.key == key
+    @Synchronized fun allows(grant: Grant): Boolean = current.value === grant
+
+    fun <T> open(key: String, action: (Grant) -> T): T {
+        val grant = checkNotNull(current.value?.takeIf { it.key == key }) {
+            "只读保护生效：请在声音输出中允许本次连接的硬件音量保护，再开始播放。"
+        }
+        return action(grant)
     }
     @Synchronized fun revoke(key: String) {
         generation++ // Also invalidate any still-visible confirmation, even before its first grant.
-        if (attachment == key) attachment = null
+        if (current.value?.key == key) current.value = null
     }
-    @Synchronized fun revokeAll() { generation++; attachment = null }
+
+    // A late SDK LOST/close from an older claim cannot revoke a newer grant,
+    // even if Android has recycled the very same USB device path and VID/PID.
+    @Synchronized fun revoke(grant: Grant): Boolean {
+        if (current.value !== grant) return false
+        generation++
+        current.value = null
+        return true
+    }
+    @Synchronized fun revokeAll() { generation++; current.value = null }
 }
 
 /** Values below describe the opened stream, not what comes out of the DAC. */

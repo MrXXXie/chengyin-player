@@ -1309,6 +1309,7 @@ object UsbDirectPlayer {
 
         private fun checkConnected() {
             if (session?.detached == true) throw DacException(DacErrorCode.DEVICE_LOST, "USB DAC 已断开")
+            check(session?.authorized != false) { "当前 DAC 连接的音量保护授权已失效" }
         }
 
         private fun releaseSession() {
@@ -1316,6 +1317,7 @@ object UsbDirectPlayer {
             deviceLost = deviceLost || old.detached
             closeFailure = runCatching { old.close() }.exceptionOrNull()
             deviceLost = deviceLost || old.detached || (closeFailure as? DacException)?.code == DacErrorCode.DEVICE_LOST
+            if (deviceLost) old.revokeProtectionOnLost()
             session = null
             sessionMode = null
         }
@@ -1355,7 +1357,10 @@ object UsbDirectPlayer {
                 }
             } catch (t: Throwable) {
                 ended = false
-                if (t is DacException && t.code == DacErrorCode.DEVICE_LOST) deviceLost = true
+                if (t is DacException && t.code == DacErrorCode.DEVICE_LOST) {
+                    deviceLost = true
+                    session?.revokeProtectionOnLost()
+                }
                 if (!stopRequested) {
                     AudioTrace.record(AudioTrace.Event.ERROR, segmentStarted)
                     val msg = if (t is DacException) {
@@ -1624,6 +1629,7 @@ object UsbDirectPlayer {
                 // A DAC can disappear from the driver before Android delivers USB_DETACHED.
                 deviceWatch = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
                     s.state.first { it == dev.usbdac.DacState.LOST }
+                    s.revokeProtectionOnLost()
                     queueGate.withLock {
                         if (session === s) disconnect()
                     }
@@ -1634,7 +1640,7 @@ object UsbDirectPlayer {
                     if (!DirectControl.confirmVolume(
                             readDb = { volume.refresh().db.also { measuredDb = it } },
                             setDb = { volume.setDb(it) },
-                            cancelled = { !running || seeks.pending }
+                            cancelled = { !running || seeks.pending || !s.authorized }
                         )) return false
                 }
                 if (!running || seeks.pending) return false

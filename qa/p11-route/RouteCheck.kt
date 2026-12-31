@@ -61,6 +61,26 @@ fun main() {
     verify(!grant.grant(stale) && !grant.allows("/usb/reused"))
     val fresh = grant.ticket("/usb/reused")
     verify(grant.grant(fresh) && !grant.grant(fresh))
+    // SDK state LOST may arrive after Android has already recycled the same path.
+    val oldSession = grant.open("/usb/reused") { it }
+    repeat(20) { // Same attachment, keep the same grant across track / seek / reopen.
+        verify(grant.open("/usb/reused") { it } === oldSession)
+        verify(grant.state.value === oldSession && grant.allows(oldSession))
+    }
+    grant.revoke("/unrelated/device")
+    verify(grant.allows(oldSession))   // unrelated detach invalidates prompts, not valid sessions
+    verify(grant.revoke(oldSession) && grant.state.value == null)
+    verify(!grant.revoke(oldSession))
+    verify(!grant.allows("/usb/reused") && !grant.allows(oldSession))
+    verify(grant.grant(grant.ticket("/usb/reused")))
+    val freshSession = grant.open("/usb/reused") { it }
+    verify(freshSession !== oldSession && !grant.revoke(oldSession) && grant.allows(freshSession))
+    verify(grant.state.value === freshSession)
+    verify(grant.grant(grant.ticket("/usb/other")))
+    val otherSession = grant.open("/usb/other") { it }
+    verify(!grant.revoke(oldSession) && !grant.revoke(freshSession) && grant.state.value === otherSession)
+    val pending = grant.ticket("/usb/other")
+    verify(grant.revoke(otherSession) && !grant.grant(pending) && grant.state.value == null)
     grant.revokeAll()
     var current: String? = null
     val ids = listOf("/usb/a/1/2","/usb/b/1/2","/usb/a/4/5")
