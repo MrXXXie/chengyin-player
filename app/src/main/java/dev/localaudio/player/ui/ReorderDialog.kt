@@ -15,10 +15,11 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun ReorderDialog(label: String, ids: List<Long>, tracks: List<TrackEntity>,
-    close: () -> Unit, apply: (List<Long>) -> Unit) {
+    close: () -> Unit, apply: (List<Long>) -> Boolean) {
     var order by remember { mutableStateOf(BrowseOrder(SortField.TITLE)) }
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
     val latestIds by rememberUpdatedState(ids)
     val latestTracks by rememberUpdatedState(tracks)
     val latestApply by rememberUpdatedState(apply)
@@ -49,6 +50,9 @@ internal fun ReorderDialog(label: String, ids: List<Long>, tracks: List<TrackEnt
                 Text("${index + 1}. ${trackById[id]?.title ?: "失效引用"}", maxLines = 1)
             }
             if (preview.size > 8) Text("… 共 ${preview.size} 首", color=TextSecondary)
+            if (error.isNotEmpty()) {
+                Text(error, color = Danger, style = MaterialTheme.typography.bodySmall)
+            }
             Text("只改变${label}顺序，可撤销。失效引用保留原位。")
         }
     },confirmButton={
@@ -56,8 +60,15 @@ internal fun ReorderDialog(label: String, ids: List<Long>, tracks: List<TrackEnt
             busy=true
             scope.launch {
                 val next = withContext(Dispatchers.Default) { orderedIds(ids,tracks,order) }
-                if (ids == latestIds && tracks == latestTracks) latestApply(next)
-                close()
+                if (ids == latestIds && tracks == latestTracks) {
+                    if (latestApply(next)) close() else {
+                        error = "未能应用：$label 已变化或当前不可排序，请取消后重试。"
+                        busy = false
+                    }
+                } else {
+                    error = "${label}已变化，未应用排序。请取消后重新打开。"
+                    busy = false
+                }
             }
         }) { Text("应用排序") }
     },dismissButton={ TextButton(close) { Text("取消") } })

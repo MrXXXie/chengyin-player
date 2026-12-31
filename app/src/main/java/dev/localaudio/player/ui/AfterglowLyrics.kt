@@ -66,7 +66,7 @@ internal fun AfterglowLyrics(title:String, artist:String, lines:List<LyricLine>,
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically) {
                 IconButton(close) { Icon(Icons.Rounded.KeyboardArrowDown,"收起歌词",tint=TextPrimary) }
-                Text(if(focused) title else "沉浸歌词",Modifier.weight(1f),fontWeight=FontWeight.Bold,
+                Text(if(focused || compact) title else "沉浸歌词",Modifier.weight(1f),fontWeight=FontWeight.Bold,
                     overflow=TextOverflow.Ellipsis,color=TextPrimary,maxLines=1)
                 if(lines.isNotEmpty() || plain.isNotEmpty()) IconButton({drag=null;focus=!focus}) {
                     Icon(if(focused) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
@@ -142,7 +142,7 @@ internal fun AfterglowLyrics(title:String, artist:String, lines:List<LyricLine>,
                                 .then(if(seek!=null) Modifier.clickable(onClickLabel="跳转到这行歌词") {
                                     following=true
                                     seek(lyricTarget(line.timeMs,offsetMs,duration))
-                                } else Modifier).padding(vertical=6.dp)) {
+                                } else Modifier).heightIn(min = 48.dp).padding(vertical=6.dp)) {
                                 if(active && words && line.text.length <= 64) {
                                     Box(Modifier.semantics { contentDescription = line.text }) {
                                         KaraokeLine(line,lyricClock,line.voice,highlight=bright,modifier=Modifier.fillMaxWidth())

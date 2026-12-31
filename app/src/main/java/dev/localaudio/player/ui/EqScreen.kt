@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -95,6 +96,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import dev.localaudio.player.ui.theme.Amber
 import dev.localaudio.player.ui.theme.Obsidian
+import dev.localaudio.player.ui.theme.OnAccent
 import dev.localaudio.player.ui.theme.Surface1
 import dev.localaudio.player.ui.theme.Surface2
 import dev.localaudio.player.ui.theme.Surface3
@@ -205,7 +207,7 @@ fun EqScreen(onDismiss: () -> Unit) {
                         checked = state.enabled,
                         onCheckedChange = { DspStore.setEnabled(it) },
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color(0xFF1A1205),
+                            checkedThumbColor = OnAccent,
                             checkedTrackColor = Amber,
                             uncheckedThumbColor = TextSecondary,
                             uncheckedTrackColor = Surface3,
@@ -257,6 +259,7 @@ fun EqScreen(onDismiss: () -> Unit) {
                         Box(
                             modifier = Modifier
                                 .weight(1f)
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(if (selected) Surface3 else Color.Transparent)
                                 .clickable { tab = idx }
@@ -364,13 +367,13 @@ private fun EqCurveCard(
                 // vertical grid (50Hz, 100Hz, 200Hz, 500Hz, 1k, 2k, 5k, 10k)
                 for (f in listOf(50f, 100f, 200f, 500f, 1000f, 2000f, 5000f, 10000f)) {
                     val x = xOf(f)
-                    drawLine(Color.White.copy(alpha = 0.055f), Offset(x, 0f), Offset(x, h), strokeWidth = 1f)
+                    drawLine(TextTertiary.copy(alpha = 0.28f), Offset(x, 0f), Offset(x, h), strokeWidth = 1f)
                 }
-                drawLine(Color.White.copy(alpha = 0.10f), Offset(0f, midY), Offset(w, midY), strokeWidth = 1f)
+                drawLine(TextTertiary.copy(alpha = 0.42f), Offset(0f, midY), Offset(w, midY), strokeWidth = 1f)
                 // ±6 dB guides
                 for (db in listOf(-6f, 6f)) {
                     val y = yOf(db)
-                    drawLine(Color.White.copy(alpha = 0.045f), Offset(0f, y), Offset(w, y), strokeWidth = 1f)
+                    drawLine(TextTertiary.copy(alpha = 0.24f), Offset(0f, y), Offset(w, y), strokeWidth = 1f)
                 }
                 if (bands.isNotEmpty() || preampDb != 0f) {
                     val points = 140
@@ -467,8 +470,7 @@ private fun GraphicTab(state: dev.localaudio.player.audio.DspSnapshot, onDismiss
                         text = formatGain(gains.getOrElse(i) { 0f }),
                         style = MaterialTheme.typography.labelSmall,
                         color = if ((gains.getOrElse(i) { 0f }) != 0f) Amber else TextTertiary,
-                        maxLines = 1,
-                        fontSize = 9.sp
+                        maxLines = 1
                     )
                     BoxWithConstraints(
                         modifier = Modifier
@@ -482,7 +484,7 @@ private fun GraphicTab(state: dev.localaudio.player.audio.DspSnapshot, onDismiss
                             val next = gains.toMutableList()
                             next[i] = v
                             gains = next
-                            DspStore.applyGraphic(next, state.preampDb, enabled = true)
+                            DspStore.applyGraphic(next, state.preampDb, enabled = state.enabled)
                         }
                         fun yToGain(y: Float): Float {
                             val frac = 1f - (y / heightPx).coerceIn(0f, 1f)
@@ -509,20 +511,20 @@ private fun GraphicTab(state: dev.localaudio.player.audio.DspSnapshot, onDismiss
                             val trackW = 3.dp.toPx()
                             val thumbR = 7.dp.toPx()
                             drawLine(
-                                color = Color.White.copy(alpha = 0.10f),
+                                color = TextTertiary.copy(alpha = 0.28f),
                                 start = Offset(cx, 6.dp.toPx()),
                                 end = Offset(cx, h - 6.dp.toPx()),
                                 strokeWidth = trackW,
                                 cap = StrokeCap.Round
                             )
                             drawLine(
-                                color = Color.White.copy(alpha = 0.16f),
+                                color = TextTertiary.copy(alpha = 0.42f),
                                 start = Offset(0f, midY),
                                 end = Offset(w, midY),
                                 strokeWidth = 1.dp.toPx()
                             )
                             drawLine(
-                                color = if (currentGain == 0f) Color.White.copy(alpha = 0.30f) else Amber,
+                                color = if (currentGain == 0f) TextTertiary.copy(alpha = 0.62f) else Amber,
                                 start = Offset(cx, midY),
                                 end = Offset(cx, thumbY),
                                 strokeWidth = trackW,
@@ -544,8 +546,7 @@ private fun GraphicTab(state: dev.localaudio.player.audio.DspSnapshot, onDismiss
                         text = GRAPHIC_LABELS.getOrElse(i) { "" },
                         style = MaterialTheme.typography.labelSmall,
                         color = TextTertiary,
-                        maxLines = 1,
-                        fontSize = 9.sp
+                        maxLines = 1
                     )
                 }
             }
@@ -576,11 +577,14 @@ private fun GraphicTab(state: dev.localaudio.player.audio.DspSnapshot, onDismiss
                     )
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    EqActionButton("全部归零", onClick = { DspStore.applyGraphic(List(GRAPHIC_FREQS.size) { 0f }, 0f, enabled = true, label = "自定义 10 段") })
+                    EqActionButton("全部归零", onClick = {
+                        gains = List(GRAPHIC_FREQS.size) { 0f }
+                        DspStore.applyGraphic(List(GRAPHIC_FREQS.size) { 0f }, 0f, enabled = state.enabled, label = "自定义 10 段")
+                    })
                     EqActionButton("自动前级", onClick = {
                         val maxBoost = gains.maxOrNull()?.coerceAtLeast(0f) ?: 0f
                         val auto = -(0.6f * maxBoost).coerceIn(0f, 24f)
-                        DspStore.applyGraphic(gains, auto, enabled = true, label = "自定义 10 段")
+                        DspStore.applyGraphic(gains, auto, enabled = state.enabled, label = "自定义 10 段")
                     })
                     EqActionButton("平直 / 关闭 DSP", onClick = { DspStore.resetFlat() })
                 }
@@ -659,10 +663,12 @@ private fun HeadphoneTab(
                     val sel = category == cat
                     Box(
                         modifier = Modifier
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(50))
                             .background(if (sel) Amber.copy(alpha = 0.16f) else Surface1)
                             .clickable { onCategoryChange(cat) }
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center
                     ) {
                         Text(
                             cat,
@@ -684,7 +690,7 @@ private fun HeadphoneTab(
                                 Text(if (state.bands != selected.bands || state.preampDb != selected.preampDb) "已修改" else "已选耳机", style = MaterialTheme.typography.labelSmall, color = TextTertiary)
                                 Text(selected.name, style = MaterialTheme.typography.titleSmall, color = TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 Text(
-                                    "${selected.kind} · ${selected.bands.size} 段 PEQ · 原前级 ${formatGain(state.preampDb)} dB · ${selected.note}",
+                                    "${selected.kind} · ${selected.bands.size} 段 PEQ · 原前级 ${formatGain(selected.preampDb)} dB · ${selected.note}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextTertiary
                                 )
@@ -803,7 +809,7 @@ private fun HeadphoneTab(
                         Text(if (matchesId(favorites, preset.id)) "取消收藏" else "收藏")
                     }
                     TextButton(onClick = { imported = toggle("imports", imported) }) {
-                        Text(if (matchesId(imported, preset.id)) "删除" else "导入")
+                        Text(if (matchesId(imported, preset.id)) "取消导入" else "导入")
                     }
                 }
                 if (isSelected) Text("使用中", style = MaterialTheme.typography.labelSmall, color = Amber)
@@ -877,10 +883,12 @@ private fun StylesTab(state: dev.localaudio.player.audio.DspSnapshot) {
 private fun EqActionButton(text: String, onClick: () -> Unit) {
     Box(
         modifier = Modifier
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(50))
             .background(Surface1)
             .clickable(onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 6.dp)
+            .padding(horizontal = 11.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center
     ) {
         Text(text, style = MaterialTheme.typography.labelSmall, color = TextSecondary, fontWeight = FontWeight.Medium)
     }

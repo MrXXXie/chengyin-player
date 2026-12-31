@@ -354,6 +354,7 @@ internal fun LibraryScreen(
     }
     if (sortingList) ReorderDialog("歌单",lists[group].orEmpty(),data,{ sortingList=false }) {
         if (it != lists[group]) save(group,it)
+        true
     }
     val albumView = tab == LibraryTab.ALBUMS && !root
     val albumKey = remember(group) { AlbumKey.decode(group) }
