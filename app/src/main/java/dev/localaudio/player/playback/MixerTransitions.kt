@@ -42,6 +42,7 @@ internal class MixerTransitions(
     private var closed = false
     private var handoff = false // manual switch while playing, survives a buffering interval
     private var pausing = false
+    private var pauseIntent = false
     val pausePending get() = pausing
 
     private fun settlePause(): Boolean {
@@ -86,14 +87,19 @@ internal class MixerTransitions(
 
     private fun fade(from: Float, to: Float, ms: Int, end: () -> Unit = {}) {
         ramp?.cancel()
+        val tail = lease?.takeIf { pausing && it.started }
+        val tailGain = tail?.other?.volume ?: 0f
         p.volume = from
         val start = android.os.SystemClock.uptimeMillis()
         ramp = scope.launch {
             while (owns()) {
                 val elapsed = (android.os.SystemClock.uptimeMillis() - start).coerceIn(0, ms.toLong())
-                if (elapsed == ms.toLong()) { p.volume = to; end(); return@launch }
-                if (elapsed > 0) p.volume = from + (to - from) * elapsed / ms
-                delay(minOf(20L, ms - elapsed))
+                val fraction = elapsed.toFloat() / ms
+                val t = fraction * fraction * (3f - 2f * fraction)
+                if (tail != null && lease === tail) tail.other.volume = tailGain * (1f - t)
+                p.volume = if (elapsed == ms.toLong()) to else from + (to - from) * t
+                if (elapsed == ms.toLong()) { end(); return@launch }
+                delay(minOf(12L, ms - elapsed))
             }
         }
     }
@@ -101,27 +107,43 @@ internal class MixerTransitions(
     fun toggle() {
         gap?.cancel()
         handoff = false
-        if (!p.playWhenReady) p.play()
-        else if (mode == 0 || !p.isPlaying) p.pause()
-        else if (pausing) {
+        if (!p.playWhenReady) {
+            pauseIntent = false
+            p.play()
+        } else if (mode == 0 || !p.isPlaying) {
+            pauseIntent = true
+            p.pause()
+        } else if (pausing) {
+            pauseIntent = false
+            cancelOverlap()
             pausing = false
             fade(p.volume,target(p.currentMediaItem),360)
+            watch()
         } else {
+            pauseIntent = true
             pausing = true
-            cancelOverlap()
-            fade(p.volume,0f,360) { pausing = false; p.pause() }
+            // The ramp owns both gains until silence. Losing the route or focus
+            // still retires the shadow immediately, never on a delayed timer.
+            if (lease?.started != true) cancelOverlap()
+            fade(p.volume,0f,360) {
+                cancelOverlap()
+                pausing = false
+                p.pause()
+            }
         }
     }
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
         gap?.cancel()
+        if (playWhenReady) pauseIntent = false
+        else if (reason != Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) pauseIntent = true
         if (!playWhenReady) {
             if (settlePause()) { cancelOverlap(); return }
             handoff = false
             if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM && finishOverlap(false)) return
             cancelOverlap()
         }
-        if (mode != 3 || !owns() || playWhenReady || MediaEndPolicy.sleeping(p) ||
+        if (mode != 3 || pauseIntent || !owns() || playWhenReady || MediaEndPolicy.sleeping(p) ||
             reason != Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM ||
             p.nextMediaItemIndex == -1 || p.repeatMode == Player.REPEAT_MODE_ONE) return
         val timeline = p.currentTimeline
@@ -132,7 +154,7 @@ internal class MixerTransitions(
         gap = scope.launch {
             delay(500)
             val usb = dev.localaudio.player.audio.UsbDirectStore.snapshot()
-            if (!owns() || p.playWhenReady || MediaEndPolicy.sleeping(p) || MediaEndPolicy.interruption(p) !== interruption ||
+            if (pauseIntent || !owns() || p.playWhenReady || MediaEndPolicy.sleeping(p) || MediaEndPolicy.interruption(p) !== interruption ||
                 p.playbackState == Player.STATE_IDLE ||
                 usb.enabled || usb.active || p.currentTimeline !== timeline ||
                 p.currentMediaItemIndex != index || p.nextMediaItemIndex != next ||
@@ -304,7 +326,12 @@ internal class MixerTransitions(
                 other.prepare()
                 val base = target(p.currentMediaItem)
                 val gain = target(p.getMediaItemAt(next))
-                while (lease === l && allowed(l) && other.playerError == null) {
+                while (lease === l && other.playerError == null) {
+                    if (pausing && l.started && owns() && p.isPlaying) {
+                        delay(12)
+                        continue
+                    }
+                    if (!allowed(l)) break
                     // Media3 can publish the EOS state before delivering its listener callback.
                     // Hold B, the gate and its cursor; cancellation callbacks still own cleanup.
                     if (l.started && (!p.playWhenReady || p.currentMediaItemIndex != index ||
@@ -323,11 +350,16 @@ internal class MixerTransitions(
                                 report("OVERLAP_NOT_READY_SINGLE_OWNER")
                                 break
                             }
+                            if (ramp?.isActive == true) {
+                                delay(12)
+                                continue
+                            }
                             MediaEndPolicy.overlap(p, true)
                             l.started = true
                             other.play()
                         }
-                        val factor = (1f - left / 1000f).coerceIn(0f,1f)
+                        val phase = (1f - left / 1000f).coerceIn(0f,1f)
+                        val factor = phase * phase * (3f - 2f * phase)
                         p.volume = base * (1f - factor)
                         other.volume = gain * factor
                     }
