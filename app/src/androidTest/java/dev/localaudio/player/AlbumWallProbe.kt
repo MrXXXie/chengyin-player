@@ -51,10 +51,17 @@ internal class AlbumWallProbe(private val runner: Instrumentation, private val r
                 val args = Bundle().apply { putCharSequence(Node.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "Series 247") }
                 check(edit.performAction(Node.ACTION_SET_TEXT, args))
                 fun albumCard() = ui.await("specific album from active search") {
-                    it.text?.toString() == "Series 247" ||
-                        it.contentDescription?.toString()?.startsWith("专辑：Series 247；") == true
+                    !it.isEditable && it.contentDescription?.toString()?.startsWith("专辑：Series 247；") == true
                 }
-                ui.click(albumCard())
+                val target = albumCard()
+                // A full name search may recall other titles via track metadata, but the exact
+                // album must be in the first visible row, not the editable query field.
+                val firstAlbum = ui.await("first distinct album card") {
+                    !it.isEditable && it.contentDescription?.toString()?.startsWith("专辑：") == true
+                }
+                check(firstAlbum.contentDescription == target.contentDescription)
+                ui.click(target)
+                visible("专辑内定位")
                 click("返回")
                 albumCard()
                 check(ui.await("retained album query") { it.isEditable }.text?.toString() == "Series 247")

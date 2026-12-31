@@ -707,7 +707,9 @@ internal fun LibraryScreen(
                                         title = title,
                                         subtitle = "$artist · ${groupMembers.size} 首",
                                         onClick = { if (onOpenAlbum != null) onOpenAlbum(key) else group = encoded },
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {
+                                            contentDescription = "专辑：$title；艺人：$artist；共 ${groupMembers.size} 首"
+                                        },
                                         leading = {
                                             TrackArtwork(
                                                 cover.id,
@@ -1093,8 +1095,11 @@ private class BrowseSnapshot(val data: List<TrackEntity>, val tab:LibraryTab, va
             val c = ordering.text(x, y)
             if (c != 0) c else a.first.compareTo(b.first)
         }
-        val letters = if (indexed) ordered.associate { it.first to lookup.section(names.getValue(it.first)) }
+        // Search relevance is an explicit prefix, not a change to stored sorting or membership.
+        val ranked = if (albums && terms.isNotEmpty()) exactAlbumFirst(ordered, query) { context.ensureActive(); names.getValue(it.first) } else ordered
+        // A relevance-ranked prefix may no longer be contiguous in A–Z. Never show a misleading rail.
+        val letters = if (indexed && ranked == ordered) ordered.associate { it.first to lookup.section(names.getValue(it.first)) }
             else emptyMap()
-        return BrowseResult(query, ordered, songs, letters, songIndex.map { LetterStop(it.key, it.value) })
+        return BrowseResult(query, ranked, songs, letters, songIndex.map { LetterStop(it.key, it.value) })
     }
 }

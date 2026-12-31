@@ -1,6 +1,22 @@
 package dev.localaudio.player.ui
 
+import java.text.Normalizer
+import java.util.Locale
 import kotlin.math.ceil
+
+/** A full-name hit must not be buried among track metadata witnesses.
+ * Keep both partitions internally ordered by the user's sort, with no row membership change.
+ */
+internal fun <T> exactAlbumFirst(ordered: List<T>, query: String, title: (T) -> String): List<T> {
+    val spaces = Regex("\\s+")
+    fun normalized(v: String) = Normalizer.normalize(v, Normalizer.Form.NFKC)
+        .trim().lowercase(Locale.ROOT).replace(spaces, " ")
+    val term = normalized(query)
+    if (term.isEmpty()) return ordered
+    val (exact, remaining) = ordered.partition { normalized(title(it)) == term }
+    if (exact.isEmpty() || remaining.isEmpty()) return ordered
+    return exact + remaining
+}
 
 /** The cover wall fills rows in playlist-independent browse order; letter stops still index albums. */
 internal object AlbumWallLayout {

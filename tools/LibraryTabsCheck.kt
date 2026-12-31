@@ -1,5 +1,6 @@
 import dev.localaudio.player.ui.AlbumWallLayout
 import dev.localaudio.player.ui.LibraryTab
+import dev.localaudio.player.ui.exactAlbumFirst
 
 /** Pure JVM checks for stable library tab identities and persisted display order. */
 fun main() {
@@ -51,6 +52,20 @@ fun main() {
         check(LibraryTab.entry(null, raw) == order.first())
         check(LibraryTab.entry("unknown", raw) == order.first())
         for (target in LibraryTab.entries) check(LibraryTab.entry(target.id, raw) == target)
+    }
+    // Keep loose album witnesses, but make the typed full title immediately usable.
+    val albums = listOf(1 to "Series 12", 2 to "Series 247", 3 to "Series 324", 4 to "Series 247")
+    check(exactAlbumFirst(albums, "  Ｓｅｒｉｅｓ  247 ") { it.second }.map { it.first } == listOf(2,4,1,3))
+    check(exactAlbumFirst(albums.reversed(), "series 247") { it.second }.map { it.first } == listOf(4,2,3,1))
+    for (term in listOf("", "247","ser 247", "Series 247 2024"))
+        check(exactAlbumFirst(albums, term) { it.second } === albums)
+    val random = kotlin.random.Random(32)
+    repeat(5000) {
+        val rows = List(random.nextInt(120)) { id -> id to if (random.nextBoolean()) "Ａ" else "B" }
+        val ranked = exactAlbumFirst(rows, "a") { it.second }
+        check(ranked.filter { it.second == "Ａ" } == rows.filter { it.second == "Ａ" })
+        check(ranked.filter { it.second != "Ａ" } == rows.filter { it.second != "Ａ" })
+        check(ranked.toSet() == rows.toSet() && ranked.size == rows.size)
     }
     var widths = 0
     for (indexed in listOf(true, false)) for (font in listOf(.85f, 1f, 1.15f, 1.3f, 1.55f, 2f, 3f)) {
