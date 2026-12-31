@@ -203,7 +203,8 @@ internal class MixerTransitions(
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
-        if (!owns()) return
+        if (!owns() || closed) return
+        if (isPlaying && (pausing || lease?.started == true)) return
         if (!isPlaying) {
             if (settlePause()) { cancelOverlap(); return }
             // isPlaying=false may precede the explicit END reason. Pause is handled in

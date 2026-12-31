@@ -79,6 +79,7 @@ import dev.localaudio.player.data.backup.MergeResult
 import dev.localaudio.player.data.backup.PlaylistBackup
 import dev.localaudio.player.data.backup.RestoreMode
 import dev.localaudio.player.data.backup.RestoreOptions
+import kotlinx.coroutines.sync.withLock
 import dev.localaudio.player.data.maintenance.DuplicateConfidence
 import dev.localaudio.player.data.maintenance.DuplicateFinder
 import dev.localaudio.player.data.maintenance.DuplicateGroup
@@ -1254,9 +1255,11 @@ private fun BackupRestoreSection(
     var refresh by remember { mutableIntStateOf(0) }
     val snapshotReady by produceState<Boolean?>(null, refresh) {
         value = withContext(Dispatchers.IO) {
-            val guard = runCatching { AtomicFiles.readLimited(undoGuard, 128) }.getOrNull().orEmpty()
-            guard.matches(Regex("(B:)?[0-9a-f]{64}")) &&
-                (if (guard.startsWith("B:")) alternate else snapshotFile).isFile
+            restoreWriter.withLock {
+                val guard = runCatching { AtomicFiles.readLimited(undoGuard, 128) }.getOrNull().orEmpty()
+                guard.matches(Regex("(B:)?[0-9a-f]{64}")) &&
+                    (if (guard.startsWith("B:")) alternate else snapshotFile).isFile
+            }
         }
     }
 
@@ -1735,7 +1738,7 @@ private fun computeRestoreCounts(
     )
 }
 
-/** 把合并后的歌单写回 playlists prefs。MERGE 只写变更项；REPLACE 先删除本地非收藏且不在 merged 中的歌单。 */
+/** Bind the undo slot to the complete post-restore state, including favorites. */
 private fun restoreIdentity(snapshot: String, lists: Map<String, List<Long>>,
                             corrections: Map<Long, TrackEnrichment>): String {
     val digest = java.security.MessageDigest.getInstance("SHA-256")

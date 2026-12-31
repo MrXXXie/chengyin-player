@@ -289,7 +289,7 @@ internal class TrackSearch(
             // published table at a slot boundary, without waiting, restarting
             // the scan or revisiting members of a completed slot.
             if (selected == null && slot % 64 == 0) selected = index?.let(::candidates)
-            slot = selected?.nextSetBit(slot) ?: slot
+            if (selected != null) slot = selected.nextSetBit(slot)
             if (slot < 0) break
             val start = slot * stride
             for (i in start until start + minOf(stride, data.size - start)) {

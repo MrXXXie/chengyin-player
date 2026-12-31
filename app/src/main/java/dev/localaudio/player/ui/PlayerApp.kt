@@ -459,8 +459,7 @@ internal fun PlayerApp(controller: MediaController?, repository: LibraryReposito
         val trackSearch = remember(libraryLookup) {
             val manager = context.applicationContext.getSystemService(android.app.ActivityManager::class.java)
             TrackSearch(resolvedData, libraryLookup) {
-                // Only the recovery worker asks, once per attempt. Remain usable by
-                // exact scanning while Android still reports low memory or is unavailable.
+                // Only the recovery worker asks. Low memory suppresses the full index.
                 manager != null && try {
                     val info = android.app.ActivityManager.MemoryInfo()
                     manager.getMemoryInfo(info)
