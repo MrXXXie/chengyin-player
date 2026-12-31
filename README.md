@@ -3,7 +3,7 @@
   <h1>澄音 · CHENGYIN</h1>
   <p><b>专注本地音乐的 Android 高保真播放器</b></p>
   <p>简洁的日常曲库，透明的专业音频链路。</p>
-  <p><a href="https://github.com/MrXXXie/chengyin-player/releases/latest">下载稳定版</a> · <a href="https://github.com/MrXXXie/chengyin-player/releases/tag/v1.5.0-rc.5">RC5 独立验收版</a> · <a href="https://github.com/MrXXXie/chengyin-player/issues">问题反馈</a> · <a href="https://github.com/MrXXXie">MrXXXie</a></p>
+  <p><a href="https://github.com/MrXXXie/chengyin-player/releases/latest">下载稳定版</a> · <a href="https://github.com/MrXXXie/chengyin-player/releases/tag/v1.6.0-preview.13">Preview 13 独立验收版</a> · <a href="https://github.com/MrXXXie/chengyin-player/issues">问题反馈</a> · <a href="https://github.com/MrXXXie">MrXXXie</a></p>
 </div>
 
 > **开发者与 AI 接手必读**　请先阅读 [长期开发计划与接手指南](DEVELOPMENT_PLAN.md)，核对当前交接点和任务编号，完成后更新进度与下一步。
@@ -12,7 +12,7 @@
 
 ## 当前开发版
 
-**1.6.0-preview.10 / 42** 改进曲库启动与检索，增加设备均衡预设、CUE 分轨、歌词解析、曲目增益与系统混音选项。当前为独立预览包，真机与物理输出仍待验证。
+**1.6.0-preview.13 / 45** 改进曲库启动与检索，增加设备均衡预设、CUE 分轨、歌词解析、曲目增益与系统混音选项。当前为独立预览包，真机与物理输出仍待验证。
 
 [项目文档](docs/README.md) · [预览版变更](docs/preview/README.md) · [独立验收](qa/preview9/README.md) · [待办清单](qa/preview9/TODO.md) · [协作流程](CONTRIBUTING.md)
 
@@ -21,6 +21,7 @@
 | 版本 | 用途 | 获取方式 |
 |---|---|---|
 | **v1.2.4 稳定版** | 日常使用，Android 14+ / ARM64 | [下载 APK](https://github.com/MrXXXie/chengyin-player/releases/download/v1.2.4/chengyin-v1.2.4-release.apk) · [SHA-256](https://github.com/MrXXXie/chengyin-player/releases/download/v1.2.4/SHA256SUMS.txt) |
+| **1.6.0 Preview 13** | 最新整合验收包，Android 14+ / ARM64 | [下载及校验](https://github.com/MrXXXie/chengyin-player/releases/tag/v1.6.0-preview.13) |
 | **1.6.0 Preview 10** | 独立验收包，Android 14+ / ARM64 | [下载及校验](https://github.com/MrXXXie/chengyin-player/releases/tag/v1.6.0-preview.10) |
 | **v1.5.0-rc.5** | 仅供验收，独立 Debug 包，Android 14+ / ARM64 | [下载 QA APK](https://github.com/MrXXXie/chengyin-player/releases/download/v1.5.0-rc.5/chengyin-1.5.0-rc.5-qa-arm64.apk) · [说明与校验](https://github.com/MrXXXie/chengyin-player/releases/tag/v1.5.0-rc.5) |
 | 历史版本 | 早期正式版与源码版本 | [全部 Releases](https://github.com/MrXXXie/chengyin-player/releases) |
