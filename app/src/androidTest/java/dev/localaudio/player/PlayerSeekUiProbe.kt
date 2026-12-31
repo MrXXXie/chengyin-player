@@ -88,8 +88,16 @@ internal class PlayerSeekUiProbe(private val runner: Instrumentation) {
             report.appendLine("PASS touch cancellation and track replacement in mid-drag")
 
             val args=Bundle().apply { putFloat(Node.ACTION_ARGUMENT_PROGRESS_VALUE,.25f) }
-            check(rail().performAction(Node.AccessibilityAction.ACTION_SET_PROGRESS.id,args))
+            val node=rail()
+            report.appendLine("Accessibility before: callbacks=${count.get()} last=${last.get()} range=${node.rangeInfo?.current} enabled=${node.isEnabled} actions=${node.actionList.map { it.id }}")
+            check(node.performAction(Node.AccessibilityAction.ACTION_SET_PROGRESS.id,args))
+            // Accessibility bridge dispatches actions across Binder. Wait for the callback, not just
+            // the instrumentation thread waking up; then allow any duplicate dispatch to surface.
+            val deadline=SystemClock.uptimeMillis()+1500
+            while(count.get()<4 && SystemClock.uptimeMillis()<deadline) SystemClock.sleep(20)
             settle()
+            SystemClock.sleep(100)
+            report.appendLine("Accessibility after: callbacks=${count.get()} last=${last.get()} expected=${total/4}")
             check(count.get()==4 && abs(last.get()-total/4)<=1)
             report.appendLine("PASS accessibility set-progress emits one correctly scaled seek")
         } finally { runner.runOnMainSync { activity.finishAndRemoveTask() } }
