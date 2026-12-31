@@ -28,24 +28,27 @@ import kotlin.math.abs
 /** One rail for system/USB and all skins; the audio boundary is the caller's single seek callback. */
 @Composable
 internal fun PlayerSeekRail(id: Long, uri: Uri?, position: Long, duration: Long, playing: Boolean,
-    canSeek: Boolean, color: Color, secondary: Color, seek: (Long) -> Unit, visible: Boolean = true) {
-    val timeline = remember(id, uri, duration) { PlayheadModel(duration) }
+    canSeek: Boolean, color: Color, secondary: Color, seek: (Long) -> Unit, visible: Boolean = true, occurrence: Int = -1) {
+    val timeline = remember(id, uri, duration, occurrence) { PlayheadModel(duration) }
     val enabled = canSeek && duration > 0
     val latestSeek by rememberUpdatedState(seek)
     val resume by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val foreground = resume.isAtLeast(Lifecycle.State.RESUMED) && visible && !LocalCovered.current
+    val currentOwner by rememberUpdatedState(timeline)
+    val currentEnabled by rememberUpdatedState(enabled && foreground)
     val smooth = !rememberReduceMotion()
     var display by remember(timeline) { mutableLongStateOf(position.coerceIn(0, duration.coerceAtLeast(0))) }
     var preview by remember(timeline, enabled) { mutableStateOf<Long?>(null) }
     var hint by remember(timeline, enabled) { mutableStateOf("") }
     var generation by remember(timeline) { mutableIntStateOf(0) }
-    fun commit(target: Long) {
-        if (!enabled) return
+    fun commit(target: Long): Boolean {
+        if (!currentSeekOwner(timeline,currentOwner,currentEnabled)) return false
         val clamped = target.coerceIn(0, duration)
         timeline.requested(clamped, SystemClock.elapsedRealtime())
         display = clamped
         generation++
         latestSeek(clamped)
+        return true
     }
     LaunchedEffect(timeline, position, playing, foreground, smooth, generation) {
         val now = SystemClock.elapsedRealtime()
@@ -73,8 +76,8 @@ internal fun PlayerSeekRail(id: Long, uri: Uri?, position: Long, duration: Long,
             contentDescription = "播放进度"
             stateDescription = formatMs(seconds * 1000) + " / " + formatMs(ceiling)
             progressBarRangeInfo = ProgressBarRangeInfo(accessibilityPosition, 0f..1f)
-            if (!enabled) disabled() else setProgress { f ->
-                if (!f.isFinite()) false else { commit((f.coerceIn(0f, 1f).toDouble() * ceiling).toLong()); true }
+            if (!enabled || !foreground) disabled() else setProgress { f ->
+                if (!f.isFinite()) false else commit((f.coerceIn(0f, 1f).toDouble() * ceiling).toLong())
             }
         }.onKeyEvent {
             val delta = when (it.key) {
@@ -86,7 +89,7 @@ internal fun PlayerSeekRail(id: Long, uri: Uri?, position: Long, duration: Long,
                 if (it.type == KeyEventType.KeyUp) commit((preview ?: display) + delta)
                 true
             }
-        }.focusable(enabled)
+        }.focusable(enabled && foreground)
         .pointerInput(timeline, enabled, foreground) {
             if (!enabled || !foreground) return@pointerInput
             awaitEachGesture {

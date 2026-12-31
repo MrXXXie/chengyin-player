@@ -256,6 +256,6 @@ private fun PulseTimeline(modifier: Modifier, t: Transport, id: Long, uri: Uri?,
             PulseKey(Icons.Rounded.SkipNext, "下一首",t.next,disc=48.dp)
             PulseKey(Icons.Rounded.Forward10, "前进十秒", if (enabled) ({ seek((position+10000).coerceAtMost(duration)) }) else null,disc=42.dp)
         }
-        PlayerSeekRail(id,uri,position,duration,advancing,enabled,glow,Snow,seek,visible)
+        PlayerSeekRail(id,uri,position,duration,advancing,enabled,glow,Snow,seek,visible,t.index)
     }
 }

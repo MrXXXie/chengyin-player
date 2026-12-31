@@ -90,3 +90,8 @@ internal fun accessibleFraction(shown: Long, duration: Long): Float {
     val quantum = if (duration < 1000) (duration / 10).coerceAtLeast(1) else 1000L
     return ((shown / quantum * quantum).toDouble() / duration).toFloat()
 }
+
+
+/** Rejects work started by an old rail, even before Compose cancels the old pointer coroutine. */
+internal fun currentSeekOwner(captured: PlayheadModel, current: PlayheadModel, enabled: Boolean): Boolean =
+    captured === current && enabled

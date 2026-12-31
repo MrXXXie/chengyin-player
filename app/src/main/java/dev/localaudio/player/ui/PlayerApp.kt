@@ -1034,10 +1034,15 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
                                             canSeek = if (useUacTrack) usbState.active else snapshot.hasItem && controller != null,
                                             seek = { ms ->
                                                 val live = UsbDirectStore.snapshot()
-                                                if (useUacTrack && live.enabled && live.active && live.trackId == activeId)
+                                                val queue = UsbDirectPlayer.queue.value
+                                                if (useUacTrack && live.enabled && live.active && live.trackId == activeId &&
+                                                    live.durationMs==playbackDuration && queue.items.indexOf(queue.selected)==transport.index)
                                                     UsbDirectPlayer.seekTo(ms)
-                                                else if (!useUacTrack && !live.enabled &&
-                                                    controller?.currentMediaItem?.mediaId == snapshot.mediaId) controller?.seekTo(ms)
+                                                else if (!useUacTrack && !live.enabled && controller!=null &&
+                                                    controller.currentMediaItem?.mediaId == snapshot.mediaId &&
+                                                    controller.currentMediaItem?.localConfiguration?.uri==snapshot.uri &&
+                                                    controller.currentMediaItemIndex==transport.index &&
+                                                    controller.duration==playbackDuration) controller.seekTo(ms)
                                             },
                                             back = { leavePlayer() },
                                             albumLink = item?.takeIf { album.isNotBlank() }?.let { song ->
@@ -1845,9 +1850,11 @@ private fun PlayerScreen(
         Spacer(Modifier.height(14.dp))
         PlayerSeekRail(snapshot.mediaId.toLongOrNull() ?: -1L,snapshot.uri,snapshot.positionMs,
             snapshot.durationMs,isPlaying,snapshot.hasItem,accent,TextSecondary,{ target ->
-                if (!UsbDirectStore.snapshot().enabled && controller.currentMediaItem?.mediaId==snapshot.mediaId)
+                if (!UsbDirectStore.snapshot().enabled && controller.currentMediaItem?.mediaId==snapshot.mediaId &&
+                    controller.currentMediaItem?.localConfiguration?.uri==snapshot.uri &&
+                    controller.currentMediaItemIndex==transport.index && controller.duration==snapshot.durationMs)
                     controller.seekTo(target)
-            },visible=signal?.open!=true)
+            },visible=signal?.open!=true,occurrence=transport.index)
         Spacer(Modifier.height(8.dp))
         TransportBar(transport)
         TransportCaption(transport)
@@ -2056,8 +2063,10 @@ private fun UsbDirectPlayerScreen(
         PlayerSeekRail(state.trackId,artworkUri,state.positionMs,state.durationMs,advancing,
             state.active,Teal,TextSecondary,{ target ->
                 val live = UsbDirectStore.snapshot()
-                if(live.enabled && live.active && live.trackId==state.trackId) UsbDirectPlayer.seekTo(target)
-            },visible=signal?.open!=true)
+                val queue=UsbDirectPlayer.queue.value
+                if(live.enabled && live.active && live.trackId==state.trackId && live.durationMs==state.durationMs &&
+                    queue.items.indexOf(queue.selected)==transport.index) UsbDirectPlayer.seekTo(target)
+            },visible=signal?.open!=true,occurrence=transport.index)
         Spacer(Modifier.height(14.dp))
         TransportBar(transport)
         Row(verticalAlignment = Alignment.CenterVertically) {

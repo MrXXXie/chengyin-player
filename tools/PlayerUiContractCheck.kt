@@ -3,6 +3,7 @@ import dev.localaudio.player.ui.PlayerModule
 import dev.localaudio.player.ui.PlayerModules
 import dev.localaudio.player.ui.SeekScale
 import dev.localaudio.player.ui.accessibleFraction
+import dev.localaudio.player.ui.currentSeekOwner
 import dev.localaudio.player.ui.SignalSize
 
 /** Pure host properties; no fixtures, audio, external dependencies or machine-specific paths. */
@@ -85,5 +86,11 @@ fun main() {
         }
     }
     expect(accessibleFraction(100,200)>.4f)
+    val oldRail=PlayheadModel(5000L)
+    val sameTrackNextOccurrence=PlayheadModel(5000L)
+    expect(currentSeekOwner(oldRail,oldRail,true))
+    expect(!currentSeekOwner(oldRail,oldRail,false))
+    expect(!currentSeekOwner(oldRail,sameTrackNextOccurrence,true))
+    expect(currentSeekOwner(sameTrackNextOccurrence,sameTrackNextOccurrence,true))
     println("PASS PlayerUiContract: $assertions assertions")
 }

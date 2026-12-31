@@ -9,6 +9,7 @@ import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo as Node
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,6 +28,7 @@ internal class PlayerSeekUiProbe(private val runner: Instrumentation) {
         val count=AtomicInteger()
         val last=AtomicLong(-1L)
         val item=mutableLongStateOf(701L)
+        val occurrence=mutableIntStateOf(4)
         val total=52L*60*1000
         val activity=ui.start() as MainActivity
         try {
@@ -35,7 +37,7 @@ internal class PlayerSeekUiProbe(private val runner: Instrumentation) {
                     Box(Modifier.fillMaxSize().padding(horizontal=20.dp),contentAlignment=Alignment.Center) {
                         PlayerSeekRail(item.longValue,null,75000L,total,false,true,Color.White,Color.Gray,{
                             last.set(it); count.incrementAndGet()
-                        })
+                        },occurrence=occurrence.intValue)
                     }
                 }
             }
@@ -86,6 +88,15 @@ internal class PlayerSeekUiProbe(private val runner: Instrumentation) {
             inject(t,MotionEvent.ACTION_UP,x(.7f)); settle()
             check(count.get()==3) { "Seek leaked to the replacement track" }
             report.appendLine("PASS touch cancellation and track replacement in mid-drag")
+
+            t=SystemClock.uptimeMillis()
+            inject(t,MotionEvent.ACTION_DOWN,x(.2f)); inject(t,MotionEvent.ACTION_MOVE,x(.5f))
+            runner.runOnMainSync { occurrence.intValue++ }
+            settle()
+            SystemClock.sleep(100)
+            inject(t,MotionEvent.ACTION_UP,x(.7f)); settle()
+            check(count.get()==3) { "Seek leaked to a repeated occurrence of the same track" }
+            report.appendLine("PASS identical track id and duration, different queue occurrence cancels old drag")
 
             val args=Bundle().apply { putFloat(Node.ACTION_ARGUMENT_PROGRESS_VALUE,.25f) }
             val node=rail()
