@@ -60,7 +60,8 @@ internal class Transport(
 
 @Composable
 internal fun rememberTransport(
-    controller: MediaController?, usb: UsbDirectState, metadata: Map<Long, TrackEnrichment>, library: Map<Long, TrackEntity>
+    controller: MediaController?, usb: UsbDirectState, metadata: Map<Long, TrackEnrichment>, library: Map<Long, TrackEntity>,
+    onBrowse: () -> Unit = {}
 ): Transport {
     val context = LocalContext.current.applicationContext
     val prefs = remember { context.getSharedPreferences("transport", Context.MODE_PRIVATE) }
@@ -226,7 +227,7 @@ internal fun rememberTransport(
             }
             return true
         }
-        QueueSheet(transport,library,metadata,::reorder) { visible = false }
+        QueueSheet(transport,library,metadata,::reorder,onBrowse) { visible = false }
     }
     return transport
 }
@@ -282,7 +283,7 @@ internal fun TransportBar(t: Transport, compact: Boolean = false) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun QueueSheet(t: Transport, library:Map<Long,TrackEntity>, metadata:Map<Long,TrackEnrichment>,
-    reorder:(List<Long>)->Boolean, dismiss: () -> Unit) {
+    reorder:(List<Long>)->Boolean, onBrowse: () -> Unit, dismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     val state = rememberLazyListState(initialFirstVisibleItemIndex = t.index.coerceAtLeast(0))
     val latest by rememberUpdatedState(t)
@@ -329,12 +330,17 @@ private fun QueueSheet(t: Transport, library:Map<Long,TrackEntity>, metadata:Map
             val ids = remember(t.rows) { t.rows.map { it.id.toLong() } }
             val tracks = remember(ids,library,metadata) { ids.map { library.getValue(it).resolved(metadata[it]) } }
             ReorderDialog("队列",ids,tracks,{sorting=false}) { next ->
-            if (next != ids && reorder(next)) {
-                undoText="已按指定顺序排列"
-                undo={
-                    if(latest.rows.size!=next.size || next.indices.any { latest.rows[it].id.toLongOrNull()!=next[it] }) false
-                    else reorder(ids)
+            when {
+                next == ids -> true
+                reorder(next) -> {
+                    undoText="已按指定顺序排列"
+                    undo={
+                        if(latest.rows.size!=next.size || next.indices.any { latest.rows[it].id.toLongOrNull()!=next[it] }) false
+                        else reorder(ids)
+                    }
+                    true
                 }
+                else -> false
             }
             }
         }
@@ -416,6 +422,8 @@ private fun QueueSheet(t: Transport, library:Map<Long,TrackEntity>, metadata:Map
                         Spacer(Modifier.height(6.dp))
                         Text("从曲库选择歌曲开始播放", color = TextSecondary,
                             style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                        Spacer(Modifier.height(16.dp))
+                        Button(onClick = { dismiss(); onBrowse() }) { Text("去曲库选歌") }
                     }
                 }
             }

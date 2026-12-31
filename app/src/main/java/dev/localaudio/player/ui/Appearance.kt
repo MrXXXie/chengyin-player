@@ -99,8 +99,8 @@ internal fun Wallpaper(look: Look) {
 private val AppearanceMaxWidth = 640.dp
 private val AppearanceCardShape = RoundedCornerShape(14.dp)
 private val AppearanceSegmentShape = RoundedCornerShape(12.dp)
-private val AppearanceStyleLabels = listOf("曜石黄铜", "纯净极简", "沉浸氛围", "律动", "余晖")
-private val AppearanceStyleHints = listOf(
+internal val LookStyleLabels = listOf("曜石黄铜", "纯净极简", "沉浸氛围", "律动", "余晖")
+internal val LookStyleHints = listOf(
     "黄铜强调色 · 居中布局",
     "黑白极简 · 圆润控件",
     "封面氛围 · 左对齐布局",
@@ -226,12 +226,12 @@ internal fun AppearanceScreen(original: Look, apply: (Look) -> Unit, close: () -
                         AppearanceCaption("跟随系统会随系统深浅色自动切换")
 
                         AppearanceSectionHeader("播放页面外观")
-                        AppearanceStyleLabels.mapIndexed { i, label -> i to label }.chunked(3).forEach { row ->
+    LookStyleLabels.mapIndexed { i, label -> i to label }.chunked(3).forEach { row ->
                             AppearanceSegmented(row, draft.style) { index -> draft = draft.copy(style = index) }
                             Spacer(Modifier.height(6.dp))
                         }
                         AppearanceCaption(
-                            AppearanceStyleHints.getOrElse(draft.style) { AppearanceStyleHints[0] }
+    LookStyleHints.getOrElse(draft.style) { LookStyleHints[0] }
                         )
                         AppearanceCaption("播放页会随专辑封面动态取色；界面风格决定控制页与背景的呈现方式。")
 
