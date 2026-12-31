@@ -992,32 +992,33 @@ private class BrowseSnapshot(val data: List<TrackEntity>, val tab:LibraryTab, va
     val albumIndex: Lazy<AlbumIndex>, val flat:Boolean, val recursive:Boolean, val lookup: LibraryLookup,
     val trackSearch: TrackSearch, val pages: RootPages) {
     private var unfiltered = if (group.isEmpty()) pages.get(tab, sort) else null
-    var result by mutableStateOf(unfiltered)
-        private set
+    private var slot by mutableStateOf(mutableStateOf(unfiltered), referentialEqualityPolicy())
+    val result get() = slot.value
     private var requested: String? = null
     private var pending: Job? = null
 
     fun cancel() { pending?.cancel() }
 
-    // Requests and publication are confined to the composition's main dispatcher.
+    // The main thread owns the active slot and the unfiltered page cache.
+    // Only the request's own slot may be written by its worker. Even A→B→A
+    // cannot let a late result replace the last edit, irrespective of timing.
     fun request(scope: CoroutineScope, query: String) {
         if (query == requested) return
         requested = query
         cancel()
-        if (query.isEmpty() && unfiltered != null) {
-            result = unfiltered
-            return
-        }
-        pending = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-            val next = withContext(Dispatchers.Default) { build(query) }
+        val target = mutableStateOf(if (query.isEmpty()) unfiltered else null)
+        slot = target
+        if (target.value != null) return
+        pending = scope.launch(Dispatchers.Default) {
+            val next = build(query)
             ensureActive()
-            if (requested == query) {
-                if (query.isEmpty()) {
+            if (query.isEmpty()) withContext(Dispatchers.Main.immediate) {
+                if (slot === target) {
                     unfiltered = next
                     if (group.isEmpty()) pages.put(tab, sort, next)
                 }
-                result = next
             }
+            target.value = next
         }
     }
 
