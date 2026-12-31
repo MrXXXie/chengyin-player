@@ -311,7 +311,8 @@ object EnrichmentStore {
      * 封面绝对路径只接受本地已有且有效的路径（备份本身不携带 coverFile），不接受外部绝对路径。
      */
     suspend fun applyBackup(items: Map<Long, TrackEnrichment>, expected: Map<Long, TrackEnrichment>,
-                            onApplied: (Map<Long, TrackEnrichment>) -> Unit = {}): Int {
+                            beforeSave: () -> Unit, rollback: () -> Unit,
+                            onApplied: (Map<Long, TrackEnrichment>) -> Unit): Int {
         awaitReady()
         val clean = items.values.mapNotNull { raw ->
             if (raw.trackId <= 0L) return@mapNotNull null
@@ -340,9 +341,16 @@ object EnrichmentStore {
         return mutex.withLock {
             check(_items.value == expected) { "本地资料已更新，请重新预览" }
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-                dao.saveAlbumArt(clean)
-                _items.value = expected + clean.associateBy { it.trackId }
-                onApplied(_items.value)
+                val next = expected + clean.associateBy { it.trackId }
+                beforeSave()
+                try {
+                    dao.saveAlbumArt(clean)
+                } catch (failure: Exception) {
+                    rollback()
+                    throw failure
+                }
+                _items.value = next
+                onApplied(next)
             }
             clean.size
         }

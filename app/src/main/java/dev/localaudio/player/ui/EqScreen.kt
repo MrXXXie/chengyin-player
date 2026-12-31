@@ -3,6 +3,7 @@
 package dev.localaudio.player.ui
 
 import androidx.compose.ui.semantics.*
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -17,7 +18,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -454,119 +454,126 @@ private fun GraphicTab(state: dev.localaudio.player.audio.DspSnapshot, onDismiss
             )
         }
         Spacer(Modifier.height(8.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(236.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(Surface2)
-                .padding(horizontal = 6.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            for (i in GRAPHIC_FREQS.indices) {
-                Column(
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = formatGain(gains.getOrElse(i) { 0f }),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if ((gains.getOrElse(i) { 0f }) != 0f) Amber else TextTertiary,
-                        maxLines = 1
-                    )
-                    BoxWithConstraints(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+            val bandWidth = maxOf(48.dp, (maxWidth - 30.dp) / 10, (38 * scale).dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(maxOf(236.dp, (150 * scale).dp))
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Surface2)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 6.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                for (i in GRAPHIC_FREQS.indices) {
+                    Column(
+                        modifier = Modifier.width(bandWidth).fillMaxHeight(),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        val heightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
-                        val currentGain by rememberUpdatedState(gains.getOrElse(i) { 0f })
-                        val currentOnChange by rememberUpdatedState<(Float) -> Unit> { v ->
-                            val next = gains.toMutableList()
-                            next[i] = v
-                            gains = next
-                            DspStore.applyGraphic(next, state.preampDb, enabled = state.enabled)
-                        }
-                        fun yToGain(y: Float): Float {
-                            val frac = 1f - (y / heightPx).coerceIn(0f, 1f)
-                            return ((frac * 24f - 12f).coerceIn(-12f, 12f) * 10f).toInt() / 10f
-                        }
-                        Canvas(
+                        Text(
+                            modifier = Modifier.clearAndSetSemantics {},
+                            text = formatGain(gains.getOrElse(i) { 0f }),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if ((gains.getOrElse(i) { 0f }) != 0f) Amber else TextTertiary,
+                            maxLines = 1
+                        )
+                        BoxWithConstraints(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .semantics {
-                                    contentDescription = "第${i+1}段 ${GRAPHIC_LABELS[i]} 赫兹"
-                                    stateDescription = formatGain(currentGain) + " 分贝"
-                                    progressBarRangeInfo = ProgressBarRangeInfo(currentGain.coerceIn(-12f,12f), -12f..12f)
-                                    fun adjust(value: Float): Boolean {
-                                        if (!value.isFinite()) return false
-                                        val v = value.coerceIn(-12f, 12f)
-                                        if (v == currentGain) return false
-                                        currentOnChange(v)
-                                        return true
-                                    }
-                                    setProgress { adjust(it) }
-                                    customActions = listOf(
-                                        CustomAccessibilityAction("降低 0.5 分贝") { adjust(currentGain - .5f) },
-                                        CustomAccessibilityAction("提高 0.5 分贝") { adjust(currentGain + .5f) }
-                                    )
-                                }
-                                .pointerInput(heightPx) {
-                                    detectTapGestures { off -> currentOnChange(yToGain(off.y)) }
-                                }
-                                .pointerInput(heightPx) {
-                                    detectDragGestures { change, _ ->
-                                        change.consume()
-                                        currentOnChange(yToGain(change.position.y))
-                                    }
-                                }
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp)
                         ) {
-                            val w = size.width
-                            val h = size.height
-                            val cx = w / 2f
-                            val midY = h / 2f
-                            val thumbY = midY - (currentGain / 12f) * (h / 2f - 7f)
-                            val trackW = 3.dp.toPx()
-                            val thumbR = 7.dp.toPx()
-                            drawLine(
-                                color = TextTertiary.copy(alpha = 0.28f),
-                                start = Offset(cx, 6.dp.toPx()),
-                                end = Offset(cx, h - 6.dp.toPx()),
-                                strokeWidth = trackW,
-                                cap = StrokeCap.Round
-                            )
-                            drawLine(
-                                color = TextTertiary.copy(alpha = 0.42f),
-                                start = Offset(0f, midY),
-                                end = Offset(w, midY),
-                                strokeWidth = 1.dp.toPx()
-                            )
-                            drawLine(
-                                color = if (currentGain == 0f) TextTertiary.copy(alpha = 0.62f) else Amber,
-                                start = Offset(cx, midY),
-                                end = Offset(cx, thumbY),
-                                strokeWidth = trackW,
-                                cap = StrokeCap.Round
-                            )
-                            drawCircle(
-                                color = if (currentGain == 0f) TextSecondary else Amber,
-                                radius = thumbR,
-                                center = Offset(cx, thumbY)
-                            )
-                            drawCircle(
-                                color = Obsidian,
-                                radius = 2.4.dp.toPx(),
-                                center = Offset(cx, thumbY)
-                            )
+                            val heightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+                            val currentGain by rememberUpdatedState(gains.getOrElse(i) { 0f })
+                            val currentOnChange by rememberUpdatedState<(Float) -> Unit> { v ->
+                                val next = gains.toMutableList()
+                                next[i] = v
+                                gains = next
+                                DspStore.applyGraphic(next, state.preampDb, enabled = state.enabled)
+                            }
+                            fun yToGain(y: Float): Float {
+                                val frac = 1f - (y / heightPx).coerceIn(0f, 1f)
+                                return ((frac * 24f - 12f).coerceIn(-12f, 12f) * 10f).toInt() / 10f
+                            }
+                            Canvas(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .semantics {
+                                        contentDescription = "第${i+1}段 ${GRAPHIC_FREQS[i].toInt()} 赫兹"
+                                        stateDescription = formatGain(currentGain) + " 分贝"
+                                        progressBarRangeInfo = ProgressBarRangeInfo(currentGain.coerceIn(-12f,12f), -12f..12f)
+                                        fun adjust(value: Float): Boolean {
+                                            if (!value.isFinite()) return false
+                                            val v = value.coerceIn(-12f, 12f)
+                                            if (v == currentGain) return false
+                                            currentOnChange(v)
+                                            return true
+                                        }
+                                        setProgress { adjust(it) }
+                                        customActions = listOf(
+                                            CustomAccessibilityAction("降低 0.5 分贝") { adjust(currentGain - .5f) },
+                                            CustomAccessibilityAction("提高 0.5 分贝") { adjust(currentGain + .5f) }
+                                        )
+                                    }
+                                    .pointerInput(heightPx) {
+                                        detectTapGestures { off -> currentOnChange(yToGain(off.y)) }
+                                    }
+                                    .pointerInput(heightPx) {
+                                        detectVerticalDragGestures { change, _ ->
+                                            change.consume()
+                                            currentOnChange(yToGain(change.position.y))
+                                        }
+                                    }
+                            ) {
+                                val w = size.width
+                                val h = size.height
+                                val cx = w / 2f
+                                val midY = h / 2f
+                                val thumbY = midY - (currentGain / 12f) * (h / 2f - 7f)
+                                val trackW = 3.dp.toPx()
+                                val thumbR = 7.dp.toPx()
+                                drawLine(
+                                    color = TextTertiary.copy(alpha = 0.28f),
+                                    start = Offset(cx, 6.dp.toPx()),
+                                    end = Offset(cx, h - 6.dp.toPx()),
+                                    strokeWidth = trackW,
+                                    cap = StrokeCap.Round
+                                )
+                                drawLine(
+                                    color = TextTertiary.copy(alpha = 0.42f),
+                                    start = Offset(0f, midY),
+                                    end = Offset(w, midY),
+                                    strokeWidth = 1.dp.toPx()
+                                )
+                                drawLine(
+                                    color = if (currentGain == 0f) TextTertiary.copy(alpha = 0.62f) else Amber,
+                                    start = Offset(cx, midY),
+                                    end = Offset(cx, thumbY),
+                                    strokeWidth = trackW,
+                                    cap = StrokeCap.Round
+                                )
+                                drawCircle(
+                                    color = if (currentGain == 0f) TextSecondary else Amber,
+                                    radius = thumbR,
+                                    center = Offset(cx, thumbY)
+                                )
+                                drawCircle(
+                                    color = Obsidian,
+                                    radius = 2.4.dp.toPx(),
+                                    center = Offset(cx, thumbY)
+                                )
+                            }
                         }
+                        Text(
+                            modifier = Modifier.clearAndSetSemantics {},
+                            text = GRAPHIC_LABELS.getOrElse(i) { "" },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextTertiary,
+                            maxLines = 1
+                        )
                     }
-                    Text(
-                        text = GRAPHIC_LABELS.getOrElse(i) { "" },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextTertiary,
-                        maxLines = 1
-                    )
                 }
             }
         }

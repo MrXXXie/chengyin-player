@@ -1238,6 +1238,7 @@ private fun BackupRestoreSection(
         File(File(context.filesDir, "state"), "pre_restore_backup.json")
     }
 
+    val alternate = remember(snapshotFile) { File(snapshotFile.parentFile, "pre_restore_backup_alt.json") }
     val undoGuard = remember(snapshotFile) { File(snapshotFile.parentFile, "pre_restore_guard.sha256") }
     var backupMessage by remember { mutableStateOf<String?>(null) }
     var backupTone by remember { mutableStateOf(NoticeTone.NEUTRAL) }
@@ -1252,7 +1253,11 @@ private fun BackupRestoreSection(
     var confirmUndo by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
     val snapshotReady by produceState<Boolean?>(null, refresh) {
-        value = withContext(Dispatchers.IO) { snapshotFile.isFile }
+        value = withContext(Dispatchers.IO) {
+            val guard = runCatching { AtomicFiles.readLimited(undoGuard, 128) }.getOrNull().orEmpty()
+            guard.matches(Regex("(B:)?[0-9a-f]{64}")) &&
+                (if (guard.startsWith("B:")) alternate else snapshotFile).isFile
+        }
     }
 
     fun sayBackup(text: String, tone: NoticeTone) {
@@ -1330,19 +1335,27 @@ private fun BackupRestoreSection(
                                 is BackupDecodeResult.Ok -> {
                                     val localPlaylists = PlaylistStore.readAll(prefs)
                                     val existingIds = tracks.mapTo(HashSet()) { it.id }
+                                    // Only the current library can establish that an old ID moved.
+                                    val linked = MaintenanceApplier.loadRelinkMap(context).filter { (old, new) ->
+                                        old !in existingIds && new in existingIds &&
+                                            (decoded.backup.relinkMapping[old] ?: new) == new
+                                    }
+                                    val destinations = linked.values.groupingBy { it }.eachCount()
+                                    val incoming = decoded.backup.corrections.mapTo(HashSet()) { it.trackId }
+                                    val resolved = linked.filterValues { destinations[it] == 1 && it !in incoming }
                                     val mergedMerge = BackupMerger.merge(
                                         localPlaylists,
                                         enrichments,
                                         decoded.backup,
                                         existingIds = existingIds,
-                                        options = RestoreOptions(mode = RestoreMode.MERGE)
+                                        options = RestoreOptions(mode = RestoreMode.MERGE, resolveIds = resolved)
                                     )
                                     val mergedReplace = BackupMerger.merge(
                                         localPlaylists,
                                         enrichments,
                                         decoded.backup,
                                         existingIds = existingIds,
-                                        options = RestoreOptions(mode = RestoreMode.REPLACE_PLAYLISTS)
+                                        options = RestoreOptions(mode = RestoreMode.REPLACE_PLAYLISTS, resolveIds = resolved)
                                     )
                                     BackupLoadOutcome.Ready(
                                         BackupImportPreview(
@@ -1398,12 +1411,40 @@ private fun BackupRestoreSection(
         }
     }
 
+    suspend fun commitRestore(
+        local: Map<String, List<Long>>, desired: Map<String, List<Long>>, mode: RestoreMode,
+        expected: Map<Long, TrackEnrichment>, changes: Map<Long, TrackEnrichment>,
+        guardFor: (Map<String, List<Long>>, Map<Long, TrackEnrichment>) -> String,
+        message: String
+    ): RestoreOutcome {
+        lateinit var post: Map<String, List<Long>>
+        lateinit var applied: PlaylistApplyOutcome
+        var saved = false
+        val count = EnrichmentStore.applyBackup(changes, expected,
+            beforeSave = {
+                synchronized(PlaylistStore) {
+                    applied = applyMergedPlaylists(prefs, local, desired, mode)
+                    check(applied.failed == 0)
+                    post = PlaylistStore.readAll(prefs)
+                }
+            },
+            rollback = {
+                // A newer edit wins even if the database write failed.
+                check(applyMergedPlaylists(prefs, post, local, RestoreMode.REPLACE_PLAYLISTS).failed == 0)
+            },
+            onApplied = { next ->
+                saved = runCatching { AtomicFiles.write(undoGuard, guardFor(post, next)) }.isSuccess
+            })
+        if (!saved) return RestoreOutcome(false, "资料已写入，但撤销凭据写入失败，请先导出备份")
+        return RestoreOutcome(true, "$message · 写入歌单 ${applied.written} 个 · 移除 ${applied.removed} 个 · 人工校正 $count 条")
+    }
+
     fun runRestore(target: BackupImportPreview, mode: RestoreMode) {
         if (restoreBusy) return
         scope.launch {
             restoreBusy = true
             val merged = if (mode == RestoreMode.REPLACE_PLAYLISTS) target.mergedReplace else target.mergedMerge
-            val outcome = withContext(Dispatchers.IO) {
+            val outcome = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
                 if (!restoreWriter.tryLock()) return@withContext RestoreOutcome(false, "已有恢复操作正在进行")
                 try {
                     val localPlaylists = PlaylistStore.readAll(prefs)
@@ -1420,47 +1461,17 @@ private fun BackupRestoreSection(
                         relinkMapping = MaintenanceApplier.loadRelinkMap(context)
                     )
                     val snapshotText = BackupCodec.encode(snapshotDoc)
-                    val snapshotOk = runCatching {
-                        AtomicFiles.write(undoGuard, "pending")
-                        AtomicFiles.write(snapshotFile, snapshotText)
-                    }.isSuccess
-                    if (!snapshotOk) {
-                        RestoreOutcome(false, "恢复已中止：无法保存恢复前快照，请检查可用存储空间")
-                    } else {
-                        val (appliedPlaylists, postState) = synchronized(PlaylistStore) {
-                            val result = applyMergedPlaylists(prefs, localPlaylists, merged.playlists, mode)
-                            result to PlaylistStore.readAll(prefs)
-                        }
-                        if (appliedPlaylists.failed > 0) return@withContext RestoreOutcome(false, "歌单有变更或无法保存，请重新预览；未写入校正")
-                        val guard = restoreIdentity(snapshotText, postState, target.localCorrections)
-                        if (runCatching { AtomicFiles.write(undoGuard, guard) }.isFailure)
-                            return@withContext RestoreOutcome(false, "歌单已写入，但未能保存撤销凭据。已保留快照，未写入校正")
-                        var appliedCorrections = target.localCorrections
-                        val applyResult = runCatching {
-                            EnrichmentStore.applyBackup(merged.corrections, target.localCorrections) { appliedCorrections = it }
-                        }
-                        if (applyResult.isSuccess && appliedCorrections != target.localCorrections &&
-                            runCatching { AtomicFiles.write(undoGuard, restoreIdentity(snapshotText, postState, appliedCorrections)) }.isFailure)
-                            return@withContext RestoreOutcome(false, "资料已恢复，未能保存撤销凭据。请保留备份")
-                        applyResult.fold(
-                            onSuccess = { count ->
-                                val modeText = if (mode == RestoreMode.REPLACE_PLAYLISTS) "替换歌单" else "合并歌单"
-                                val failedText = if (appliedPlaylists.failed > 0) "，失败 ${appliedPlaylists.failed} 个" else ""
-                                val removedText = if (appliedPlaylists.removed > 0) "，删除本地歌单 ${appliedPlaylists.removed} 个" else ""
-                                RestoreOutcome(
-                                    true,
-                                    "恢复完成（$modeText）：写入歌单 ${appliedPlaylists.written} 个$failedText$removedText · 人工校正 $count 条；恢复前快照已保存"
-                                )
-                            },
-                            onFailure = {
-                                RestoreOutcome(false, "歌单已写入，但人工校正恢复失败；可点击「撤销上次恢复」还原")
-                            }
-                        )
-                    }
+                    // Publish the inactive slot only after both stores have accepted the change.
+                    val useAlternate = AtomicFiles.readLimited(undoGuard, 128)?.startsWith("B:") != true
+                    AtomicFiles.write(if (useAlternate) alternate else snapshotFile, snapshotText)
+                    commitRestore(localPlaylists, merged.playlists, mode, target.localCorrections,
+                        merged.corrections, { post, corrections ->
+                            (if (useAlternate) "B:" else "") + restoreIdentity(snapshotText, post, corrections)
+                        }, "已恢复并保存撤销快照")
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    RestoreOutcome(false, "恢复失败：无法写入歌单或人工校正；可尝试「撤销上次恢复」还原")
+                    RestoreOutcome(false, "恢复失败，资料可能已变化或存储不可用。请核对歌单与校正后重新预览")
                 } finally {
                     restoreWriter.unlock()
                 }
@@ -1476,10 +1487,11 @@ private fun BackupRestoreSection(
         if (restoreBusy) return
         scope.launch {
             restoreBusy = true
-            val outcome = withContext(Dispatchers.IO) {
+            val outcome = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
                 if (!restoreWriter.tryLock()) return@withContext RestoreOutcome(false, "已有恢复操作正在进行")
                 try {
-                    val text = AtomicFiles.read(snapshotFile)
+                    val guard = AtomicFiles.readLimited(undoGuard, 128).orEmpty()
+                    val text = AtomicFiles.read(if (guard.startsWith("B:")) alternate else snapshotFile)
                     if (text == null) {
                         RestoreOutcome(false, "未找到恢复前快照，无法撤销")
                     } else {
@@ -1492,23 +1504,11 @@ private fun BackupRestoreSection(
                             val localPlaylists = PlaylistStore.readAll(prefs)
                             // Keep the expected-map check at commit too: another editor may win after this read.
                             val currentCorrections = EnrichmentStore.items.value
-                            if (AtomicFiles.readLimited(undoGuard, 128) != restoreIdentity(text, localPlaylists, currentCorrections))
+                            if (guard.removePrefix("B:") != restoreIdentity(text, localPlaylists, currentCorrections))
                                 return@withContext RestoreOutcome(false, "恢复后歌单、收藏或校正已变化，或缺少撤销凭据。已保留当前资料，请先导出备份")
-                            val appliedPlaylists = applyMergedPlaylists(
-                                prefs, localPlaylists, snapPlaylists, RestoreMode.REPLACE_PLAYLISTS
-                            )
-                            if (appliedPlaylists.failed > 0) return@withContext RestoreOutcome(false, "撤销未完成，请先检查歌单")
-                            val snapCorrections = snap.corrections.associate { it.trackId to it.toEnrichment() }
-                            val applyResult = runCatching { EnrichmentStore.applyBackup(snapCorrections, currentCorrections) }
-                            applyResult.fold(
-                                onSuccess = { count ->
-                                    AtomicFiles.write(undoGuard, "used")
-                                    RestoreOutcome(true, "已写回快照（保留新增校正与本地封面）：歌单 ${appliedPlaylists.written} 个 · 人工校正 $count 条")
-                                },
-                                onFailure = {
-                                    RestoreOutcome(false, "歌单已还原，但人工校正还原失败，请重试或手动核对")
-                                }
-                            )
+                            commitRestore(localPlaylists, snapPlaylists, RestoreMode.REPLACE_PLAYLISTS,
+                                currentCorrections, snap.corrections.associate { it.trackId to it.toEnrichment() },
+                                { _, _ -> "used" }, "已撤销恢复，保留新增校正与本地封面")
                         }
                     }
                 } catch (e: CancellationException) {

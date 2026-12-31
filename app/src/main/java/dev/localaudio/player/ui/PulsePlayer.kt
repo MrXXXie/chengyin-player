@@ -264,14 +264,15 @@ private fun PulseTimeline(modifier: Modifier, t: Transport, id: Long, uri: Uri?,
                           duration: Long, canSeek: Boolean, seek: (Long) -> Unit, glow:Color, advancing:Boolean, visible:Boolean) {
     val enabled = canSeek && duration > 0
     Column(modifier,verticalArrangement=Arrangement.SpaceEvenly,horizontalAlignment=Alignment.CenterHorizontally) {
-        Row(Modifier.fillMaxWidth(),Arrangement.SpaceEvenly,Alignment.CenterVertically) {
-            PulseKey(Icons.Rounded.Replay10, "后退十秒", if (enabled) ({ seek((position-10000).coerceAtLeast(0)) }) else null, disc=42.dp)
-            PulseKey(Icons.Rounded.SkipPrevious, "上一首", t.previous, disc=48.dp)
-            PulseKey(if(t.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                if(t.playing) "暂停" else "播放",t.toggle.takeIf { t.rows.isNotEmpty() },60.dp,60.dp)
-            PulseKey(Icons.Rounded.SkipNext, "下一首",t.next,disc=48.dp)
-            PulseKey(Icons.Rounded.Forward10, "前进十秒", if (enabled) ({ seek((position+10000).coerceAtMost(duration)) }) else null,disc=42.dp)
+        PlayerSeekRail(id,uri,position,duration,advancing,enabled,glow,Snow,seek,visible,t.index) { step ->
+            Row(Modifier.fillMaxWidth(),Arrangement.SpaceEvenly,Alignment.CenterVertically) {
+                PulseKey(Icons.Rounded.Replay10, "后退十秒", if (enabled) ({ step(-10000L) }) else null, disc=42.dp)
+                PulseKey(Icons.Rounded.SkipPrevious, "上一首", t.previous, disc=48.dp)
+                PulseKey(if(t.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    if(t.playing) "暂停" else "播放",t.toggle.takeIf { t.rows.isNotEmpty() },60.dp,60.dp)
+                PulseKey(Icons.Rounded.SkipNext, "下一首",t.next,disc=48.dp)
+                PulseKey(Icons.Rounded.Forward10, "前进十秒", if (enabled) ({ step(10000L) }) else null,disc=42.dp)
+            }
         }
-        PlayerSeekRail(id,uri,position,duration,advancing,enabled,glow,Snow,seek,visible,t.index)
     }
 }

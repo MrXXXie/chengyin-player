@@ -28,7 +28,8 @@ import kotlin.math.abs
 /** One rail for system/USB and all skins; the audio boundary is the caller's single seek callback. */
 @Composable
 internal fun PlayerSeekRail(id: Long, uri: Uri?, position: Long, duration: Long, playing: Boolean,
-    canSeek: Boolean, color: Color, secondary: Color, seek: (Long) -> Unit, visible: Boolean = true, occurrence: Int = -1, showSteps: Boolean = false) {
+    canSeek: Boolean, color: Color, secondary: Color, seek: (Long) -> Unit, visible: Boolean = true, occurrence: Int = -1, showSteps: Boolean = false,
+    controls: (@Composable ((Long) -> Unit) -> Unit)? = null) {
     val timeline = remember(id, uri, duration, occurrence) { PlayheadModel(duration) }
     val enabled = canSeek && duration > 0
     val latestSeek by rememberUpdatedState(seek)
@@ -44,6 +45,7 @@ internal fun PlayerSeekRail(id: Long, uri: Uri?, position: Long, duration: Long,
     fun commit(target: Long): Boolean {
         if (!currentSeekOwner(timeline,currentOwner,currentEnabled)) return false
         val clamped = target.coerceIn(0, duration)
+        if (clamped == display && (clamped == 0L || clamped == duration)) return false
         timeline.requested(clamped, SystemClock.elapsedRealtime())
         display = clamped
         generation++
@@ -73,6 +75,12 @@ internal fun PlayerSeekRail(id: Long, uri: Uri?, position: Long, duration: Long,
     val spokenMs by remember(timeline, enabled, ceiling, playing) { derivedStateOf {
         preview ?: if (!playing || display >= ceiling) display else display / 10000L * 10000L
     } }
+    controls?.invoke { delta ->
+        if (enabled && duration > 0L) {
+            val next = (display + delta).coerceIn(0L, duration)
+            if (next != display) commit(next)
+        }
+    }
     Column(Modifier.fillMaxWidth().heightIn(min = 48.dp)
         .onKeyEvent {
             val delta = when (it.key) {
