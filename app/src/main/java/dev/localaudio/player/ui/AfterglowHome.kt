@@ -32,14 +32,14 @@ import kotlinx.coroutines.*
 private data class Shelf(val duration:Long, val recent:List<TrackEntity>, val artists:Int, val albums:Int)
 
 @Composable
-internal fun AfterglowHome(tracks:List<TrackEntity>, index:Lazy<AlbumIndex>, artists:Lazy<List<ArtistCount>>,
+internal fun AfterglowHome(loaded: Boolean, tracks:List<TrackEntity>, index:Lazy<AlbumIndex>, artists:Lazy<List<ArtistCount>>,
     tags:Map<Long,TrackEnrichment>,
     current:TrackEntity?, t:Transport, position:Long, duration:Long,
     library:()->Unit, category:(LibraryTab)->Unit, search:()->Unit, settings:()->Unit, addMusic:()->Unit,
     player:()->Unit, lyrics:()->Unit, openAlbum:(TrackEntity)->Unit, play:(List<TrackEntity>,Int)->Unit) {
-    val shelf by key(index) {
+    val shelf by key(index, loaded) {
         produceState<Shelf?>(null) {
-            value = withContext(Dispatchers.Default) {
+            if (loaded) value = withContext(Dispatchers.Default) {
                 val albums = index.value
                 Shelf(tracks.sumOf { it.durationMs.coerceAtLeast(0) },
                     tracks.asReversed().asSequence().distinctBy { albums.keyOf(it.id) }.take(14).toList(),
@@ -51,9 +51,9 @@ internal fun AfterglowHome(tracks:List<TrackEntity>, index:Lazy<AlbumIndex>, art
     val recentIds=remember(current?.id,t.playing) {
         historyPrefs.getString("ids","").orEmpty().split(',').mapNotNull(String::toLongOrNull).distinct()
     }
-    val listened by key(index, recentIds) {
+    val listened by key(index, recentIds, loaded) {
         produceState<List<TrackEntity>>(emptyList()) {
-            if (recentIds.isNotEmpty()) value=withContext(Dispatchers.Default) {
+            if (loaded && recentIds.isNotEmpty()) value=withContext(Dispatchers.Default) {
                 val albums = index.value
                 val wanted = recentIds.toHashSet()
                 val byId = tracks.asSequence().filter { it.id in wanted }.associateBy { it.id }
@@ -78,10 +78,13 @@ internal fun AfterglowHome(tracks:List<TrackEntity>, index:Lazy<AlbumIndex>, art
     val fav = playlistSnapshot()[PlaylistStore.FAVORITES].orEmpty()
     val results by produceState<Pair<Int,List<TrackEntity>>?>(null, tracks, mask, fav) {
         val selected = mask
-        val favoriteIds = fav
+        if (selected == 0) {
+            value = null
+            return@produceState
+        }
         value = selected to withContext(Dispatchers.Default) {
-            val favorites = favoriteIds.toHashSet()
-            if (selected == 0) emptyList() else tracks.filter { song ->
+            val favorites = if (selected and 16 == 0) emptySet() else fav.toHashSet()
+            tracks.filter { song ->
                 (selected and 1 == 0 || song.looksLikeDsd()) &&
                 (selected and 2 == 0 || !song.looksLikeDsd() && song.bitDepth >= 24) &&
                 (selected and 4 == 0 || song.sampleRate >= 96000) &&
@@ -106,6 +109,12 @@ internal fun AfterglowHome(tracks:List<TrackEntity>, index:Lazy<AlbumIndex>, art
             IconButton(search) { Icon(Icons.Rounded.Search,"搜索曲库",tint=TextPrimary) }
             IconButton(settings) { Icon(Icons.Rounded.Settings,"设置",tint=TextPrimary) }
             IconButton(library) { Icon(Icons.Rounded.Close,"返回曲库",tint=TextSecondary) }
+        }
+        // A pending Room snapshot isn't an empty library. Keep the header
+        // interactive without laying out the import card and zero totals.
+        if (!loaded) {
+            Text("正在读取曲库…", Modifier.padding(18.dp), color = TextSecondary)
+            return@Column
         }
         LazyColumn(Modifier.weight(1f),contentPadding=PaddingValues(bottom=22.dp)) {
             item {

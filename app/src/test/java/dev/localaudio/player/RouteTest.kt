@@ -2,9 +2,29 @@ package dev.localaudio.player
 
 import dev.localaudio.player.ui.routeKey
 import dev.localaudio.player.ui.samePreset
+import dev.localaudio.player.playback.MixerEffects
+import dev.localaudio.player.playback.needsMixerRebuild
 import org.junit.Test
 
 class RouteTest {
+    @Test fun switchingOutputsComparesAppliedGroupPolicyEvenAtTheSameRate() {
+        val values = mutableMapOf("a:transition" to 2, "a:rg" to 1, "a:fallback" to -6)
+        fun read(group: String) = MixerEffects.read(group) { values[it] ?: 0 }
+        val active = read("a")
+        check(active == MixerEffects(2, true, -6))
+        values.clear() // pending edits must not rewrite the applied snapshot
+        for (rate in listOf(0, 48000)) {
+            check(needsMixerRebuild(rate, active, rate, read("b")))
+            check(needsMixerRebuild(rate, active, rate, active.copy(transition = 0)))
+            check(needsMixerRebuild(rate, active, rate, active.copy(replay = false)))
+            check(needsMixerRebuild(rate, active, rate, active.copy(fallback = -9)))
+            check(needsMixerRebuild(rate, active, 48000 - rate, active))
+            check(!needsMixerRebuild(rate, active, rate, active))
+        }
+        values["b:fallback"] = -12
+        check(!needsMixerRebuild(0, read("a"), 0, read("b")))
+    }
+
     @Test fun identity() {
         val first = routeKey("USB DAC","123:456")
         check(first == routeKey("USB DAC","123:456"))

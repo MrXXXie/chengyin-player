@@ -51,6 +51,7 @@ class OfflineTraceProbe : Instrumentation() {
                         }
                     }
                     "search" -> LibrarySearchProbe(this, report).run()
+                    "home-complete" -> HomeCompletionProbe(this).run(report)
                     "memory" -> SearchMemoryProbe(this).measure(options.getString("surface").orEmpty(), report)
                     else -> error("Unknown suite")
                 }

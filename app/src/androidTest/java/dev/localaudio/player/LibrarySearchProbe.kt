@@ -99,7 +99,16 @@ internal class LibrarySearchProbe(private val runner: Instrumentation, private v
             song.copy(id = 53L, mimeType = "audio/x-dsd-iso"), song.copy(id = 54L, codec = "DSD128"),
             song.copy(id = 55L, durationMs = -1), song.copy(id = 56L))
         val correction = mapOf(51L to TrackEnrichment(51L, title = "Corrected"))
-        val indexed = library.associateBy { it.id }
+        val snapshot = LibrarySnapshot(library)
+        val indexed = snapshot.byId
+        check(indexed == library.associateBy { it.id })
+        check(snapshot.updated(library.map { it.copy() }) === snapshot)
+        val changed = snapshot.updated(library.map { it.copy(title = "new") })
+        check(changed.byId[51L]?.title == "new" && indexed[51L]?.title == "Original")
+        check(snapshot.updated(library.reversed()).rows.first().id == 56L)
+        val ids = listOf(Long.MIN_VALUE, -1, 0, 1, 1L shl 32, Long.MAX_VALUE, -1)
+        val edge = ids.mapIndexed { i, id -> song.copy(id = id, title = i.toString()) }
+        check(LibrarySnapshot(edge).byId == edge.associateBy { it.id })
         val lazy = SystemQueueLookup(indexed, correction)
         val original = library.filterNot { it.looksLikeDsd() }.associate { t ->
             val info = t.resolved(correction[t.id])
@@ -311,6 +320,9 @@ internal class LibrarySearchProbe(private val runner: Instrumentation, private v
         ) + List(260) { sample.copy(id = 100L + it, album = "Other", artist = "Bob") }
         val index = AlbumGrouping.index(tracks)
         val counts = ArtistIndex.counts(tracks)
+        check(ArtistIndex.counts(tracks, uniqueIds = true) == counts)
+        val aliases = tracks + sample.copy(id = -77, artist = "Alice & ALICE & Alice")
+        check(ArtistIndex.counts(aliases, uniqueIds = true) == ArtistIndex.counts(aliases + aliases))
         check(counts.map { it.name to it.count } == ArtistIndex.build(tracks, index).map { it.name to it.trackIds.size })
         check(counts.single { it.name == "Alice" }.count == 3)
         val lookup = LibraryLookup()

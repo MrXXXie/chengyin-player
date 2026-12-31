@@ -76,7 +76,7 @@ internal object ArtistIndex {
         memberIds = members.map { it.id }
     )
 
-    private fun credits(tracks: List<TrackEntity>): Map<String, Credit> {
+    private fun credits(tracks: List<TrackEntity>, countOnly: Boolean = false): Map<String, Credit> {
         // fold -> 展示名 / 曲目 ID 集合（保持首次出现顺序）
         val names = LinkedHashMap<String, Credit>()
         val repeated = HashMap<String, List<Credit>>()
@@ -85,17 +85,27 @@ internal object ArtistIndex {
                 artistsOf(track).mapNotNull { raw ->
                     val fold = AlbumGrouping.fold(raw)
                     if (fold.isEmpty()) null else names.getOrPut(fold) { Credit(raw.trim()) }
-                }
+                }.distinct() // one folded name per track, even for repeated or aliased tags
             }
-            for (credit in credits) credit.ids.add(track.id)
+            for (i in credits.indices) {
+                val credit = credits[i]
+                if (countOnly) credit.count++ else credit.ids.add(track.id)
+            }
         }
         return names
     }
 
-    private class Credit(val name: String) { val ids = LinkedHashSet<Long>() }
+    private class Credit(val name: String) {
+        var count = 0
+        val ids = LinkedHashSet<Long>()
+    }
 
-    fun counts(tracks: List<TrackEntity>): List<ArtistCount> =
-        credits(tracks).entries.sortedBy { it.key }.map { ArtistCount(it.value.name, it.value.ids.size) }
+    // Only the Room projection (one row per primary key) can count without
+    // materializing every artist's ordered set of boxed track IDs.
+    fun counts(tracks: List<TrackEntity>, uniqueIds: Boolean = false): List<ArtistCount> =
+        credits(tracks, uniqueIds).entries.sortedBy { it.key }.map {
+            ArtistCount(it.value.name, if (uniqueIds) it.value.count else it.value.ids.size)
+        }
 
     /**
      * 构建歌手列表。只包含在曲库曲目 artist 字段中实际出现的歌手；
