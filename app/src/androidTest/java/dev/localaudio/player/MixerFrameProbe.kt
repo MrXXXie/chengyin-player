@@ -18,6 +18,7 @@ import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import dev.localaudio.player.audio.AcceptedPcm
 import dev.localaudio.player.audio.AnalysisSink
 import dev.localaudio.player.playback.MixerTransitions
+import dev.localaudio.player.playback.MixerEffects
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -167,7 +168,7 @@ internal class MixerFrameProbe(private val ins: Instrumentation, private val rep
                     return p
                 }
                 val p=build(if(mode==2) clips.take(1) else clips);owner=p
-                mx=MixerTransitions(testContext,"probe",scope,p,{owner===p},{build(clips.drop(1))},{cues+=it}) { q->
+                mx=MixerTransitions(testContext,MixerEffects.read("probe"){ testContext.getSharedPreferences("system_mix", 0).getInt(it, 0) },scope,p,{owner===p},{build(clips.drop(1))},{cues+=it}) { q->
                     promoted++;promotedId=ids.getValue(q);lives[promotedId].mark("promoted");owner=q;p.release()
                     // No more overlaps are possible in this two-item case.
                 }.also{it.attach()}

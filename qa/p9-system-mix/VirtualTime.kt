@@ -22,7 +22,7 @@ internal class VTime:CoroutineDispatcher(),Delay{
 internal class Rig(mode:Int,n:Int=2,first:Long=5200,second:Long=5500,replay:Boolean=false,val rate:Float=1f){
  val time=VTime();val scope=CoroutineScope(time+SupervisorJob());val c=Context();val main=ExoPlayer{time.t};val children=mutableListOf<ExoPlayer>();var owns=true;var promoted:ExoPlayer?=null;var at=-1L;val mx:MixerTransitions
  init{android.os.SystemClock.now={time.t};val pref=c.getSharedPreferences("system_mix",0);pref.values["speaker:transition"]=mode;pref.values["speaker:rg"]=if(replay)1 else 0;pref.values["speaker:fallback"]=-9;c.getSharedPreferences("track_gain",0).values["0"]=-12f; main.setMediaItems(List(n){MediaItem(it.toString(),if(it==0)first else second)},0,0);main.playbackParameters.speed=rate
- mx=MixerTransitions(c,"speaker",scope,main,{owns},{ExoPlayer{time.t}.also{children+=it}}, {}, {promoted=it;at=time.t;owns=false;main.release()});mx.attach()}
+ mx=MixerTransitions(c,MixerEffects.read("speaker"){pref.getInt(it,0)},scope,main,{owns},{ExoPlayer{time.t}.also{children+=it}}, {}, {promoted=it;at=time.t;owns=false;main.release()});mx.attach()}
  fun start(){main.play();time.until(time.t)}
  fun close(){mx.close();scope.cancel();time.until(time.t)}
 }
