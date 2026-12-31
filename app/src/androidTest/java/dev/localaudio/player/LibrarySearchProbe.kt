@@ -410,6 +410,39 @@ internal class LibrarySearchProbe(private val runner: Instrumentation, private v
             ui.await("matching album") { it.contentDescription?.startsWith("专辑：Series 0") == true }
             click("退出搜索")
             expect("找专辑 · 500")
+            // At large type the selected album tab is in a horizontal viewport.
+            // Reach the Songs category using the same swipe a user would, then
+            // retain the original exact destination and count assertions.
+            val selectedTab = ui.await("selected album category") {
+                it.text?.toString() == "专辑" && it.isSelected
+            }
+            val categoryRail = generateSequence(selectedTab.parent) { it.parent }.firstOrNull {
+                it.className?.toString() == "android.widget.HorizontalScrollView" && it.isScrollable
+            }
+            if (categoryRail != null) {
+                val rect = android.graphics.Rect().also(categoryRail::getBoundsInScreen)
+                check(rect.width() > 144 && rect.height() > 0)
+                val downTime = SystemClock.uptimeMillis()
+                val y = rect.exactCenterY()
+                fun send(action: Int, x: Float) {
+                    val motion = android.view.MotionEvent.obtain(
+                        downTime, SystemClock.uptimeMillis(), action, x, y, 0)
+                    try {
+                        motion.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                        check(ui.automation.injectInputEvent(motion, true))
+                    } finally { motion.recycle() }
+                }
+                val start = rect.left + rect.width() * .15f
+                val end = rect.right - rect.width() * .12f
+                val distance = end - start
+                send(android.view.MotionEvent.ACTION_DOWN, start)
+                for (step in 1..12) {
+                    SystemClock.sleep(28)
+                    send(android.view.MotionEvent.ACTION_MOVE, start + distance * step / 12)
+                }
+                send(android.view.MotionEvent.ACTION_UP, end)
+                report.appendLine("category rail swipe bounds=$rect; select Songs next")
+            }
             click("歌曲")
             expect("全部播放 · 10000")
             report.appendLine("PASS search-latest-clear-albums")
