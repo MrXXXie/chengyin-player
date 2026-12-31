@@ -185,13 +185,17 @@ internal class MixerTransitions(
     fun continueOverlap() { if (p.isPlaying) watch() }
 
     private fun allowed(l: Lease, checkRoute: Boolean = false): Boolean {
-        val usb = dev.localaudio.player.audio.UsbDirectStore.snapshot()
-        return !closed && owns() && !pausing && !usb.enabled && !usb.active &&
-            !MediaEndPolicy.sleeping(p) && MediaEndPolicy.interruption(p) === l.interruption &&
+        return canPrepareShadow() && MediaEndPolicy.interruption(p) === l.interruption &&
             p.currentTimeline === l.timeline && !p.shuffleModeEnabled &&
             p.repeatMode != Player.REPEAT_MODE_ONE && p.playbackParameters.speed == 1f &&
-            p.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
             (!checkRoute || dev.localaudio.player.ui.outputRoute(context).key == l.route)
+    }
+
+    private fun canPrepareShadow(): Boolean {
+        val usb = dev.localaudio.player.audio.UsbDirectStore.snapshot()
+        return !closed && owns() && !pausing && !usb.enabled && !usb.active &&
+            !MediaEndPolicy.sleeping(p) &&
+            p.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
     }
 
     private fun discard(l: Lease) {
@@ -244,6 +248,13 @@ internal class MixerTransitions(
 
     private fun watch() {
         if (mode != 2 || closed || !owns()) return
+        // A continuing owner may receive multiple observations of the same item. Keep
+        // its pending watcher / prepared B, including B's cursor once it is running.
+        // Explicit seek, queue transition, pause and close invalidate before watch().
+        val current = lease
+        if (overlap?.isActive == true && (current == null ||
+                (p.currentMediaItemIndex == current.index && p.nextMediaItemIndex == current.next &&
+                    allowed(current, true)))) return
         cancelOverlap()
         overlap = scope.launch {
             yield()
@@ -255,7 +266,7 @@ internal class MixerTransitions(
                 p.repeatMode != Player.REPEAT_MODE_ONE
             while (eligible() && !p.pauseAtEndOfMediaItems &&
                 (p.duration <= 0 || p.duration - p.currentPosition > 2600)) delay(200)
-            if (!eligible() || p.pauseAtEndOfMediaItems || p.duration < 4000 ||
+            if (!eligible() || !canPrepareShadow() || p.pauseAtEndOfMediaItems || p.duration < 4000 ||
                 p.duration - p.currentPosition < 1100) return@launch
             val other = create()
             val l = Lease(other, index, next, p.currentTimeline, MediaEndPolicy.interruption(p),

@@ -9,6 +9,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -62,6 +63,23 @@ internal class MixerFrameProbe(private val ins: Instrumentation, private val rep
         val expected get()=source.sumOf{it.data.size}
     }
 
+    // Probe only. A call to play and an AudioSink clock are not an acoustic observation.
+    // The real AudioTrack below is forcibly muted even when the requested mix gain is > 0.
+    private class Life {
+        var plays=0;var pauses=0;var resets=0;var armed=false;var requestedGain=0f
+        var firstPositionUs:Long?=null;var lastPositionUs:Long?=null
+        val events=ArrayList<String>()
+        fun mark(s:String) {
+            if (events.size<40) events.add(s+"@"+android.os.SystemClock.elapsedRealtime())
+        }
+        fun clock(us:Long) {
+            if (armed && requestedGain>0f && us>=0) {
+                if (firstPositionUs==null) firstPositionUs=us
+                lastPositionUs=us
+            }
+        }
+    }
+
     fun run(which:String) {
         check(which in setOf("all","same","rate","short","overlap"))
         val cases=listOf(
@@ -90,6 +108,7 @@ internal class MixerFrameProbe(private val ins: Instrumentation, private val rep
         }
         val files=ArrayList<File>(); val counts=ArrayList<Ordered>()
         val end=CountDownLatch(1); val cues=mutableListOf<String>()
+        val lives=ArrayList<Life>();val ids=java.util.IdentityHashMap<ExoPlayer,Int>();var promotedId=-1
         var error:String?=null; var promoted=0; var owner:ExoPlayer?=null;var mx:MixerTransitions?=null
         try {
             clips.forEachIndexed { i,c -> val f=File(dir,"$i.wav");files+=f;c.write(f) }
@@ -97,19 +116,47 @@ internal class MixerFrameProbe(private val ins: Instrumentation, private val rep
             ins.runOnMainSync {
                 fun build(expect:List<Clip>):ExoPlayer {
                     val sinkAudit=Ordered(expect);counts+=sinkAudit
+                    val id=counts.lastIndex;val life=Life();lives+=life
                     val renderers=object:DefaultRenderersFactory(ctx) {
                         override fun buildAudioSink(context:Context, enableFloatOutput:Boolean,
                             enableAudioTrackPlaybackParams:Boolean):AudioSink {
                             val real=checkNotNull(super.buildAudioSink(context,enableFloatOutput,enableAudioTrackPlaybackParams))
                             real.setVolume(0f)
                             val silent=object:ForwardingAudioSink(real) {
-                                override fun setVolume(volume:Float) = super.setVolume(0f)
+                                override fun setVolume(volume:Float) {
+                                    life.requestedGain=volume;super.setVolume(0f)
+                                }
+                                override fun play() {
+                                    super.play();life.armed=true;life.plays++
+                                }
+                                override fun pause() {
+                                    super.pause();life.armed=false;life.pauses++
+                                }
+                                override fun reset() {
+                                    super.reset();life.armed=false;life.resets++
+                                }
+                                override fun getCurrentPositionUs(sourceEnded:Boolean):Long =
+                                    super.getCurrentPositionUs(sourceEnded).also(life::clock)
                             }
                             return AnalysisSink(silent,sinkAudit)
                         }
                     }
                     val p=ExoPlayer.Builder(ctx,renderers).build()
+                    ids[p]=id;life.mark("created")
                     p.addListener(object:Player.Listener {
+                        override fun onTimelineChanged(timeline:Timeline,reason:Int) {
+                            life.mark("timeline/"+reason+"/index="+p.currentMediaItemIndex)
+                        }
+                        override fun onPositionDiscontinuity(oldPosition:Player.PositionInfo,
+                            newPosition:Player.PositionInfo,reason:Int) {
+                            life.mark("discontinuity/"+reason+"/index="+newPosition.mediaItemIndex)
+                        }
+                        override fun onIsPlayingChanged(isPlaying:Boolean) {
+                            life.mark("playing="+isPlaying+"/state="+p.playbackState)
+                        }
+                        override fun onPlayWhenReadyChanged(playWhenReady:Boolean,reason:Int) {
+                            life.mark("intent="+playWhenReady+"/reason="+reason)
+                        }
                         override fun onPlaybackStateChanged(playbackState:Int) {
                             if(owner===p && playbackState==Player.STATE_ENDED) end.countDown()
                         }
@@ -121,7 +168,7 @@ internal class MixerFrameProbe(private val ins: Instrumentation, private val rep
                 }
                 val p=build(if(mode==2) clips.take(1) else clips);owner=p
                 mx=MixerTransitions(testContext,"probe",scope,p,{owner===p},{build(clips.drop(1))},{cues+=it}) { q->
-                    promoted++;owner=q;p.release()
+                    promoted++;promotedId=ids.getValue(q);lives[promotedId].mark("promoted");owner=q;p.release()
                     // No more overlaps are possible in this two-item case.
                 }.also{it.attach()}
                 p.setMediaItems(files.map {MediaItem.fromUri(Uri.fromFile(it))});p.prepare();p.play()
@@ -134,6 +181,11 @@ internal class MixerFrameProbe(private val ins: Instrumentation, private val rep
         }
         require(counts.isNotEmpty())
         counts.forEachIndexed { i,o ->
+            val life=lives[i]
+            report.appendLine("$name generation=$i promoted="+(i==promotedId)+
+                " sinkPlay="+life.plays+" sinkPause="+life.pauses+" sinkReset="+life.resets+
+                " positiveRequestedGainClockUs="+life.firstPositionUs+".."+life.lastPositionUs+
+                " playerEvents="+life.events)
             report.appendLine("$name sink=$i acceptedFrames="+o.bytes/4+" expectedFrames="+o.expected/4+
                 " firstMismatch="+(o.first ?: "none")+" promotions="+promoted+" cues="+cues)
         }

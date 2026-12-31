@@ -58,6 +58,44 @@ internal fun ownershipChecks() {
                 else q.currentMediaItemIndex==2 && q.playWhenReady && q.seeks.size==1)) { "n=$n" }
         r.close()
     }
+    // Main-looper observers can report the same live transport more than once. A
+    // re-observation is not a seek, queue replacement, route change or new output owner.
+    for (at in listOf(2700L,3900L,4210L,4700L,5170L)) for (n in listOf(1,4,11)) {
+        val r=Rig(2);r.start();r.time.until(at)
+        val q=r.children.single()
+        repeat(n) { r.mx.continueOverlap();r.time.until(r.time.t) }
+        r.time.until(5199);r.main.endItem()
+        verify("handoff/reobserving the same transaction never reopens B or drops its cursor",
+            r.children.size==1 && r.promoted===q && q.plays==1 && !q.released && q.seeks.isEmpty()) {
+            "at=$at observations=$n generations="+r.children.size+" firstReleased="+q.released }
+        r.close()
+    }
+    // A genuine seek, even within the same track, must revoke the old generation.
+    // Following callbacks for that seek may only reobserve the new one.
+    for (at in listOf(3000L,4210L,4900L)) {
+        val r=Rig(2);r.start();r.time.until(at)
+        val old=r.children.single()
+        r.main.seekCurrent(2700);r.time.until(at)
+        repeat(3) { r.mx.continueOverlap();r.time.until(at) }
+        r.time.until(at+2499);r.main.endItem()
+        verify("handoff/seek invalidates old generation without revoking new lease",
+            old.releases==1 && r.children.size==2 && r.promoted===r.children.last() &&
+            r.promoted!==old && r.promoted?.plays==1){"at=$at children="+r.children.size}
+        r.close()
+    }
+    for (at in listOf(0L, 2500L)) for (boundary in listOf("usb","sleep","suppress","owner")) {
+        val r=Rig(2);r.start();r.time.until(at)
+        when(boundary) {
+            "usb"->UsbDirectStore.state=UsbDirectStore.S(true,false)
+            "sleep"->MediaEndPolicy.sleep(r.main,true)
+            "suppress"->r.main.playbackSuppressionReason=1
+            "owner"->r.owns=false
+        }
+        r.time.until(5100)
+        verify("handoff/invalid owner never creates a prebuffering second sink",
+            r.children.isEmpty() && r.promoted==null){"at=$at boundary=$boundary children="+r.children.size}
+        UsbDirectStore.state=UsbDirectStore.S();r.close()
+    }
     for(n in listOf(0L,1L,999L,3001L,3999L)) {
         val r=Rig(2,first=n);r.start();r.time.until(6000)
         verify("handoff/short or unknown duration retains single owner",r.children.isEmpty() && !r.main.pauseAtEndOfMediaItems){"length=$n"}
