@@ -273,6 +273,18 @@ private fun FullScreenOverlay(onDismiss: () -> Unit, content: @Composable () -> 
     }
 }
 
+// Before the library has been opened there is nothing underneath to preserve.
+// Use the activity's window and IME instead of allocating a second full screen.
+@Composable
+private fun BrowserSurface(root: Boolean, close: () -> Unit, content: @Composable () -> Unit) {
+    if (root) {
+        BackHandler(onBack = close)
+        Box(Modifier.fillMaxSize().background(Obsidian)) { content() }
+    } else {
+        FullScreenOverlay(close, content)
+    }
+}
+
 private fun iconForTab(tab: MainTab): ImageVector = when (tab) {
     MainTab.LIBRARY -> Icons.Rounded.LibraryMusic
     MainTab.PLAYER -> Icons.Rounded.Headphones
@@ -361,8 +373,8 @@ internal fun formatDurationLong(ms: Long): String {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
-              library: kotlinx.coroutines.flow.StateFlow<List<TrackEntity>?>) {
+internal fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
+              library: kotlinx.coroutines.flow.StateFlow<dev.localaudio.player.LibrarySnapshot?>) {
     AppTheme {
         val context = LocalContext.current
         var look by remember { mutableStateOf(Look.load(context)) }
@@ -389,14 +401,14 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
         fun selectTab(next: MainTab) { tabName = next.name }
         // A restored detail route must not be dismissed before Room emits its first snapshot.
         val librarySnapshot by library.collectAsStateWithLifecycle()
-        val tracks = librarySnapshot.orEmpty()
+        val tracks = librarySnapshot?.rows.orEmpty()
         LaunchedEffect(repository) { repository.refreshLegacySacd() }
         val outputState by OutputStateStore.state.collectAsStateWithLifecycle()
         val usbState by UsbDirectStore.state.collectAsStateWithLifecycle()
         val snapshot = rememberPlayerSnapshot(controller)
         val corrections by EnrichmentStore.items.collectAsStateWithLifecycle()
         // The queue, corrections and mini-player all use the same Room snapshot.
-        val byId = remember(tracks) { tracks.associateBy { it.id } }
+        val byId = librarySnapshot?.byId.orEmpty()
         LaunchedEffect(tracks) { dev.localaudio.player.data.AutoMatch.restore(context, byId) }
         val enrichments = remember(tracks, corrections) {
             if (corrections.isEmpty()) return@remember corrections
@@ -442,7 +454,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
             onDispose { app.unregisterComponentCallbacks(listener) }
         }
         val resolvedAlbumIndex = remember(resolvedData) { lazy { AlbumGrouping.index(resolvedData) } }
-        val artistCounts = remember(resolvedData) { lazy { ArtistIndex.counts(resolvedData) } }
+        val artistCounts = remember(resolvedData) { lazy { ArtistIndex.counts(resolvedData, uniqueIds = true) } }
         val snackbar = remember { SnackbarHostState() }
         val playbackSource = if (usbState.enabled) PlaybackSource.USB else PlaybackSource.SYSTEM
         val playbackPosition = if (usbState.enabled) usbState.positionMs else snapshot.positionMs
@@ -517,8 +529,6 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
         val accent = rememberArtworkColor(activeId, activeUri, activeCover)
         val inPlayer = tab == MainTab.PLAYER
         val wall = look.photo.isNotBlank() && (inPlayer && look.scope != 0 || tab == MainTab.LIBRARY && look.scope != 1)
-        val backdrop = if (!wall && look.style != 1)
-            rememberArtworkBitmap(activeId, activeUri, coverFile = activeCover) else null
         val uacActive = usbState.enabled && usbState.active
         val libraryQuery = rememberSaveable { mutableStateOf("") }
         val systemDarkNow = isSystemInDarkTheme()
@@ -530,10 +540,11 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
         var browser by rememberSaveable {
             mutableStateOf(if (nova && tabs == DEFAULT_BOTTOM_TABS) "home" else "")
         }
-        // A fresh Nova process starts inside a full-screen dialog. Don't sort
-        // and lay out an invisible library underneath it. Once visited, keep
-        // the library composed just as before (selection, scroll and query).
+        // Keep the library and its selection, scroll and query once visited.
         var libraryOpened by rememberSaveable { mutableStateOf(browser.isEmpty()) }
+        val browserRoot = !libraryOpened && browser.isNotEmpty() && tab == MainTab.LIBRARY && detail == null
+        val backdrop = if (!browserRoot && !wall && look.style != 1)
+            rememberArtworkBitmap(activeId, activeUri, coverFile = activeCover) else null
         var pulseQuery by rememberSaveable { mutableStateOf("") }
         val browserState=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
         var searchParent by rememberSaveable { mutableStateOf("") }
@@ -625,57 +636,57 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
                 .fillMaxSize()
                 .background(Obsidian)
         ) {
-            if (wall) Wallpaper(look)
-            else if (look.style == 1 && inPlayer) Box(Modifier.fillMaxSize().background(Surface1))
-            else if (backdrop != null) {
-                Image(
-                    bitmap = backdrop.asImageBitmap(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    filterQuality = FilterQuality.Low,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .blur(56.dp, BlurredEdgeTreatment.Unbounded)
-                        .graphicsLayer {
-                            alpha = if (pulse) .93f else if (look.style == 2) .78f else .38f
-                            scaleX = 1.35f
-                            scaleY = 1.35f
-                        }
-                )
-            } else {
+            if (!browserRoot) {
+                if (wall) Wallpaper(look)
+                else if (look.style == 1 && inPlayer) Box(Modifier.fillMaxSize().background(Surface1))
+                else if (backdrop != null) {
+                    Image(
+                        bitmap = backdrop.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        filterQuality = FilterQuality.Low,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .blur(56.dp, BlurredEdgeTreatment.Unbounded)
+                            .graphicsLayer {
+                                alpha = if (pulse) .93f else if (look.style == 2) .78f else .38f
+                                scaleX = 1.35f
+                                scaleY = 1.35f
+                            }
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        accent.copy(alpha = if(look.light) .1f else if(look.style==2) .65f else .22f),
+                                        Surface1,
+                                        Obsidian
+                                    )
+                                )
+                            )
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
                                 listOf(
-                                    accent.copy(alpha = if(look.light) .1f else if(look.style==2) .65f else .22f),
-                                    Surface1,
-                                    Obsidian
+                                    Obsidian.copy(alpha = if(look.light) .84f else if(wall) .62f else .34f),
+                                    Obsidian.copy(alpha = if (pulse && inPlayer) .32f else .80f),
+                                    Obsidian.copy(alpha = if (pulse && inPlayer) .5f else 1f)
                                 )
                             )
                         )
                 )
             }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                Obsidian.copy(alpha = if(look.light) .84f else if(wall) .62f else .34f),
-                                Obsidian.copy(alpha = if (pulse && inPlayer) .32f else .80f),
-                                Obsidian.copy(alpha = if (pulse && inPlayer) .5f else 1f)
-                            )
-                        )
-                    )
-            )
             androidx.compose.runtime.CompositionLocalProvider(LocalLook provides look.style, LocalReducedMotion provides observeReducedMotion(), LocalCovered provides (showEq || lyricsTrackId != null || showBottomNav || showTools || importing || matching != null || showAuto)) {
             val motion = pulse && !rememberReduceMotion()
-            // Nova's first full-screen window covers the entire scene, not
-            // just the list. Defer hidden shared transitions, bottom bars and
-            // loading UI too. Keep the snackbar host so messages still expire.
-            if (!libraryOpened && browser.isNotEmpty() && tab == MainTab.LIBRARY && detail == null) {
+            // Defer hidden transitions and bars. Keep the snackbar lifecycle.
+            if (browserRoot) {
                 SnackbarHost(snackbar)
             } else SharedTransitionLayout {
                 val shared = this
@@ -1112,7 +1123,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
                         onOpenEq = { pulseInfo = false; showEq = true })
                 }
             }
-            if (browser.isNotEmpty()) FullScreenOverlay({ closeOverlay() }) {
+            if (browser.isNotEmpty()) BrowserSurface(browserRoot, { closeOverlay() }) {
               browserState.SaveableStateProvider(browser) {
                 val categoryAction: (LibraryTab) -> Unit = { page ->
                         playerOrigin=""
@@ -1141,15 +1152,18 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
                         }
                 }
                 if (browser == "home" && nova) {
-                    AfterglowHome(resolvedData, resolvedAlbumIndex, artistCounts, enrichments,
-                        remember(resolvedData,activeId) { resolvedData.firstOrNull { it.id == activeId } }, transport, playbackPosition, playbackDuration,
+                    AfterglowHome(librarySnapshot != null, resolvedData, resolvedAlbumIndex, artistCounts, enrichments,
+                        remember(resolvedData,activeId) {
+                            if (resolvedData === tracks) byId[activeId]
+                            else resolvedData.firstOrNull { it.id == activeId }
+                        }, transport, playbackPosition, playbackDuration,
                         library = { browser = "" }, category = categoryAction,
                         search = { openSearchOverlay() }, settings = { browser = ""; settingsOpen = true },
                         addMusic = { browser = ""; scanNow() },
                         player = { playerOrigin=browser; browser = ""; selectTab(MainTab.PLAYER) },
                         lyrics = { browser = ""; if (activeId >= 0) lyricsTrackId = activeId },
                         openAlbum = albumAction, play = playAction)
-                } else PulseBrowser(browser == "search", pulseQuery, { pulseQuery = it },
+                } else PulseBrowser(browser == "search", librarySnapshot != null, pulseQuery, { pulseQuery = it },
                     resolvedData, resolvedAlbumIndex, artistCounts, libraryLookup, trackSearch, enrichments,
                     close = { closeOverlay() }, search = { openSearchOverlay() },
                     category = categoryAction, queue = { browser = ""; transport.show() },

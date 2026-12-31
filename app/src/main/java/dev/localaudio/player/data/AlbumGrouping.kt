@@ -137,22 +137,27 @@ internal object AlbumGrouping {
             val artist = artistOf(t)
             if (artist.isNotEmpty()) owners.getOrPut(album) { linkedSetOf() }.add(artist)
         }
-        val keyById = LinkedHashMap<Long, AlbumKey>()
+        // Only byKey is ordered. The ID lookup is never iterated.
+        val keyById = HashMap<Long, AlbumKey>(data.size + data.size / 3 + 1)
         val grouped = LinkedHashMap<AlbumKey, MutableList<TrackEntity>>()
         val keys = HashMap<Pair<String, String>, AlbumKey>()
+        var lastKey: AlbumKey? = null
         for (t in data) {
             val album = normalized(t.album)
             val key = when {
                 isPlaceholderFolded(album) -> AlbumKey.UNKNOWN
                 else -> {
                     val artist = artistOf(t).ifEmpty { owners[album]?.singleOrNull().orEmpty() }
-                    keys.getOrPut(album to artist) { AlbumKey(album, artist) }
+                    lastKey?.takeIf { it.album == album && it.albumArtist == artist }
+                        ?: keys.getOrPut(album to artist) { AlbumKey(album, artist) }
                 }
             }
+            lastKey = key
             keyById[t.id] = key
             grouped.getOrPut(key) { mutableListOf() }.add(t)
         }
-        return AlbumIndex(keyById, grouped.mapValues { it.value.toList() })
+        // Nothing else retains the builder. The read-only index owns these lists.
+        return AlbumIndex(keyById, grouped)
     }
 
     /** Display title derived from members: first non-empty original album, else "未知专辑". */

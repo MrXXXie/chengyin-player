@@ -24,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.google.common.util.concurrent.ListenableFuture
 import dev.localaudio.player.data.LibraryRepository
 import dev.localaudio.player.data.EnrichmentStore
@@ -33,18 +34,34 @@ import dev.localaudio.player.ui.Look
 import dev.localaudio.player.ui.trimArtworkCaches
 import dev.localaudio.player.audio.UsbDirectPlayer
 
+// Publish the lookup and the ordered rows as a single snapshot. Point lookups
+// need no linked entries; display and playback order come from the lists.
+internal class LibrarySnapshot(val rows: List<TrackEntity>) {
+    val byId: Map<Long, TrackEntity> =
+        rows.associateByTo(HashMap(rows.size + rows.size / 3 + 1)) { it.id }
+
+    // A resumed collector can read equal rows in new objects. Keep the
+    // existing map and search indexes, but never reuse by ID or count alone.
+    fun updated(next: List<TrackEntity>) = if (rows == next) this else LibrarySnapshot(next)
+}
+
 class MainActivity : ComponentActivity() {
     private var controller by mutableStateOf<MediaController?>(null)
     private lateinit var repository: LibraryRepository
-    private val library = MutableStateFlow<List<TrackEntity>?>(null)
+    private val library = MutableStateFlow<LibrarySnapshot?>(null)
     private var observation: Job? = null
 
     private fun observeLibrary() {
         if (observation != null) return
         observation = lifecycleScope.launch {
-            // Room and tag cleanup are upstream of flowOn(IO). Deliver on
-            // main, so stopping the activity cannot publish a late snapshot.
-            repository.tracks.collect { library.value = it }
+            // Room and tag cleanup are upstream of flowOn(IO). Compare and
+            // index off main; cancellation on stop prevents late publication.
+            repository.tracks.collect { rows ->
+                val previous = library.value
+                library.value = withContext(Dispatchers.Default) {
+                    previous?.updated(rows) ?: LibrarySnapshot(rows)
+                }
+            }
         }
     }
 
