@@ -400,9 +400,9 @@ fun trimArtworkCaches(level: Int) {
         bgCache.evictAll()
         colorCache.evictAll()
     } else if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
-        artCache.trimToSize(minOf(artCache.size()/2,4096))
+        // Going home is not a pressure signal. Retain a bounded set of thumbnails.
+        artCache.trimToSize(minOf(artCache.size() * 3 / 4, 8192))
         bgCache.evictAll()
-        colorCache.evictAll()
     } else if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
         artCache.trimToSize(artCache.size() / 2)
         bgCache.evictAll()

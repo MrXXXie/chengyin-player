@@ -115,7 +115,7 @@ internal fun AlbumCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = if (compact) 6.dp else 10.dp, end = if (compact) 6.dp else 10.dp,
-                    top = 2.dp, bottom = if (compact) 6.dp else 10.dp)
+                    top = if (compact) 6.dp else 5.dp, bottom = if (compact) 10.dp else 12.dp)
         ) {
             Text(
                 text = title,
@@ -124,14 +124,18 @@ internal fun AlbumCard(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = "$artist · $count 首",
-                color = TextSecondary,
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Spacer(Modifier.height(4.dp))
+            val large = LocalDensity.current.fontScale >= 1.4f
+            val subtitle = MaterialTheme.typography.bodySmall
+            if (large) {
+                Text(artist, color = TextSecondary, style = subtitle,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text("$count 首", color = TextSecondary, style = subtitle)
+            } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(artist, Modifier.weight(1f), color = TextSecondary, style = subtitle,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("$count 首", Modifier.padding(start = 4.dp), color = TextSecondary, style = subtitle)
+            }
         }
     }
 }

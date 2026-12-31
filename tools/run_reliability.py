@@ -16,6 +16,7 @@ import xml.etree.ElementTree as ET
 sys.dont_write_bytecode = True
 from analyze_audio_trace import analyze, render
 from probe_direct_android import PACKAGE
+from probe_reliability import EXPECTED_LIBRARY_CHECKS
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools"
@@ -181,7 +182,7 @@ def main():
             summary["library"] = summarize(data["rounds"])
             require(len(data["search"]) == 2, "Missing search correctness checks")
             summary["search"] = data["search"]
-            require(len(data["extra"]) == 4, "Missing library row, browser, queue or size checks")
+            require(data["extra"] == EXPECTED_LIBRARY_CHECKS, "Incomplete or unexpected library checks")
             summary["extra"] = data["extra"]
             summary["performance"] = ("OVER_TARGET" if summary["library"]["observed_p95_over_target"]
                                       or summary["library"]["observed_row_over_target"] else "WITHIN_TARGET")

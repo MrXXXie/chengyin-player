@@ -72,6 +72,7 @@ private class DsfSource(
     private val closeables: List<Closeable>,
     private val baseOffset: Long,
     private val dataStart: Long,
+    private val dataSize: Long,
     private val blockSize: Int,
     private val reverseBits: Boolean,
     override val channels: Int,
@@ -95,7 +96,9 @@ private class DsfSource(
         val remaining = (totalByteFrames - 1) / blockSize + 1 - block
         val count = minOf(groups.toLong(), remaining).toInt()
         window.clear()
-        window.limit(count * groupBytes)
+        // A writer may omit padding after the last channel only. Never let
+        // the read extend into metadata or reuse uninitialized samples.
+        window.limit(minOf(count.toLong() * groupBytes, dataSize - block * groupBytes).toInt())
         val offset = baseOffset + dataStart + block * groupBytes
         while (window.hasRemaining()) {
             if (channel.read(window, offset + window.position()) <= 0) throw EOFException("DSF 块读取不完整")
@@ -199,12 +202,13 @@ internal fun parseDsf(ch: FileChannel, closeables: List<Closeable>, base: Long, 
     val header=ByteArray(28)
     dsdReadFullyAt(ch,base,header,0,28)
     require(String(header,0,4,Charsets.US_ASCII)=="DSD " &&
-        dsdLe64(header,4)==28L && dsdLe64(header,12)==fileLen) { "DSF 头或文件长度异常" }
+        dsdLe64(header,4)==28L && dsdLe64(header,12) in 28L..fileLen) { "DSF 头或文件长度异常" }
     var off = 28L
     var channels = 0
     var dsdRate = 0
     var blockSize = 0
     var sampleCount = 0L
+    var inferredDataSize = false
     var fmtSeen = false
     var reverseBits = true
     var dataStart = -1L
@@ -215,7 +219,11 @@ internal fun parseDsf(ch: FileChannel, closeables: List<Closeable>, base: Long, 
         require(++chunks <= 65536) { "DSD 容器块数超限" }
         dsdReadFullyAt(ch, base + off, hdr, 0, 12)
         val id = String(hdr, 0, 4, Charsets.US_ASCII)
-        val csize = dsdLe64(hdr, 4)
+        val sizeField = dsdLe64(hdr, 4)
+        val declaredEnd = dsdLe64(header, 12)
+        val csize = if (id == "data" && (sizeField == 0L || sizeField == 12L) &&
+            declaredEnd < fileLen && declaredEnd > off + 12L) declaredEnd - off else sizeField
+        if (sizeField != csize) inferredDataSize = true
         if (csize < 12 || csize > fileLen - off) throw IllegalStateException("DSF chunk 长度异常")
         val payloadLen = csize - 12
         val payload = off + 12
@@ -256,11 +264,32 @@ internal fun parseDsf(ch: FileChannel, closeables: List<Closeable>, base: Long, 
     }
     if (!fmtSeen || dataStart < 0) throw IllegalStateException("DSF 缺少 fmt/data 块")
     val blockBytes = blockSize.toLong() * channels
-    val blocks = dataSize / blockBytes
-    require(dataSize % blockBytes == 0L && sampleCount / 8 <= blocks * blockSize) { "DSF 数据块截断" }
+    val declared = dsdLe64(header, 12)
+    if (declared != fileLen) {
+        // A missing pointer is safe only when the audio boundary independently matches.
+        val pointer = dsdLe64(header, 20)
+        require(declared == dataStart + dataSize && (pointer == 0L || pointer == declared) &&
+            fileLen - declared >= 10) { "DSF 声明长度与数据区不一致" }
+        dsdReadFullyAt(ch, base + declared, hdr, 0, 10)
+        require(String(hdr, 0, 3, Charsets.US_ASCII) == "ID3") { "DSF 尾部不是标签" }
+        if (pointer == 0L || inferredDataSize) {
+            require(hdr[3].toInt() in 2..4) { "DSF 尾部标签版本异常" }
+            var tagLength = 0L
+            for (pos in 6..9) {
+                require(hdr[pos] >= 0) { "DSF 标签长度无效" }
+                tagLength = (tagLength shl 7) + hdr[pos].toLong()
+            }
+            val footer = if (hdr[3].toInt() == 4 && (hdr[5].toInt() and 16) != 0) 10 else 0
+            require(tagLength + footer == fileLen - declared - 10L) { "DSF 标签边界不确定" }
+        }
+    }
     val byteFrames = sampleCount / 8
+    val lastGroup = (byteFrames - 1) / blockSize
+    val lastStride = (channels - 1L) * blockSize + (byteFrames - 1) % blockSize + 1
+    require(lastGroup <= dataSize / blockBytes &&
+        dataSize - lastGroup * blockBytes >= lastStride) { "DSF 数据块截断" }
     if (byteFrames <= 0) throw IllegalStateException("DSF 没有可播放的 DSD 数据")
-    return DsfSource(ch, closeables, base, dataStart, blockSize, reverseBits, channels, dsdRate, byteFrames)
+    return DsfSource(ch, closeables, base, dataStart, dataSize, blockSize, reverseBits, channels, dsdRate, byteFrames)
 }
 
 internal fun parseDff(ch: FileChannel, closeables: List<Closeable>, base: Long, fileLen: Long): DsdSource {

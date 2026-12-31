@@ -12,9 +12,11 @@
 
 ## 当前开发版
 
-**1.6.0-preview.13 / 45** 改进曲库启动与检索，增加设备均衡预设、CUE 分轨、歌词解析、曲目增益与系统混音选项。当前为独立预览包，真机与物理输出仍待验证。
+**Preview 16 / 48 · 源码候选，待独立验收。** 本轮集中优化 FLAC 定位、播放连续性、备份撤销和搜索内存。构建、性能、真机和音质结论待补。已发布的预览安装包仍为 Preview 13。
 
-[项目文档](docs/README.md) · [预览版变更](docs/preview/README.md) · [独立验收](qa/preview9/README.md) · [待办清单](qa/preview9/TODO.md) · [协作流程](CONTRIBUTING.md)
+[Preview 16 验收矩阵](docs/P16_HANDOFF.md) · [性能协作任务](docs/P16_PERFORMANCE.md) · [开发进度](CHENGYIN_PROGRESS.md)
+
+[项目文档](docs/README.md) · [预览版变更](docs/preview/README.md) · [Preview 9 历史验收](qa/preview9/README.md) · [协作流程](CONTRIBUTING.md)
 
 ## 下载与版本
 

@@ -29,14 +29,14 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun OrderHandle(title: String, up: Boolean, down: Boolean, move: (Int) -> Boolean) {
+internal fun OrderHandle(title: String, up: Boolean, down: Boolean, parentDrag: Boolean = false, move: (Int) -> Boolean) {
     val latest by rememberUpdatedState(move)
     Icon(Icons.Rounded.DragHandle, "拖动排序 · $title", Modifier.size(48.dp).semantics {
         customActions = buildList {
             if (up) add(CustomAccessibilityAction("上移") { latest(-1) })
             if (down) add(CustomAccessibilityAction("下移") { latest(1) })
         }
-    }.pointerInput(Unit) {
+    }.then(if (parentDrag) Modifier else Modifier.pointerInput(Unit) {
         var delta = 0f
         val step = 56.dp.toPx()
         detectDragGestures(onDragStart = { delta = 0f }) { change, amount ->
@@ -48,7 +48,7 @@ internal fun OrderHandle(title: String, up: Boolean, down: Boolean, move: (Int) 
                 delta -= step * dir
             }
         }
-    }.padding(12.dp), tint = TextSecondary)
+    }).padding(12.dp), tint = TextSecondary)
 }
 
 @Composable
@@ -58,12 +58,26 @@ internal fun PlaylistOrderDialog(ids: List<Long>, tracks: List<TrackEntity>, dis
     val index = remember(tracks) { tracks.associateBy { it.id } }
     val scroll = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val order = remember(scroll, draft) { LiftOrder(scroll) }
+    val reduced = rememberReduceMotion()
     AlertDialog(onDismissRequest=dismiss,title={Text("调整歌单顺序")},text={
-        LazyColumn(Modifier.heightIn(max=440.dp),state=scroll) {
-            itemsIndexed(draft, key={_,id -> id}) { position, id ->
+        val drag = order.gestures(draft.size > 1, reduced) { id, from, to ->
+            if (draft.getOrNull(from) == id && to in draft.indices) draft.add(to, draft.removeAt(from))
+        }
+        LazyColumn(Modifier.heightIn(max=440.dp).then(drag), state=scroll) {
+            val source = order.mapping()
+            val rows = draft.toList()
+            items(count = rows.size, key = { rows[source(it)] }) { slot ->
+                val position = source(slot)
+                val id = rows[position]
                 val title = index[id]?.title ?: "失效引用"
-                Row(Modifier.height(56.dp),verticalAlignment=Alignment.CenterVertically) {
-                    OrderHandle(title, position > 0, position < draft.lastIndex) { dir ->
+                val placement = if (reduced || order.from == position) Modifier else Modifier.animateItem(
+                    fadeInSpec = null, placementSpec = androidx.compose.animation.core.spring(
+                        dampingRatio = .91f, stiffness = 680f), fadeOutSpec = null)
+                Row(placement.then(order.row(id, reduced)).fillMaxWidth().heightIn(min = 56.dp)
+                    .background(if (order.from == position) Surface2 else androidx.compose.ui.graphics.Color.Transparent),
+                    verticalAlignment=Alignment.CenterVertically) {
+                    OrderHandle(title, position > 0, position < draft.lastIndex, parentDrag = true) { dir ->
                         val from = draft.indexOf(id)
                         val to = from + dir
                         if (from < 0 || to !in draft.indices) false else {
@@ -74,7 +88,7 @@ internal fun PlaylistOrderDialog(ids: List<Long>, tracks: List<TrackEntity>, dis
                             true
                         }
                     }
-                    Text("${position + 1} · $title", Modifier.weight(1f), maxLines=2,overflow=TextOverflow.Ellipsis)
+                    Text("${slot + 1} · $title", Modifier.weight(1f), maxLines=2,overflow=TextOverflow.Ellipsis)
                     IconButton({
                         if (draft.remove(id)) {
                             draft.add(0,id)

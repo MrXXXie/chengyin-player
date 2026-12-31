@@ -1,5 +1,19 @@
 # 澄音 CHENGYIN 长期开发计划与接手指南
 
+## 当前交接点
+
+**Preview 16 / 48** · 源码 `f7d3517c3fe56f80642522f0c1492b20d17ae36b` · 分支 `fix/preview16-continuity`。独立 QA 复核冻结源码，性能协作者另开分支按 [P16-PERF](docs/P16_PERFORMANCE.md) 推进。代码进入主线前需评审，公开下载仍以 Releases 为准。
+
+优先恢复编译和回归门禁，再对比 FLAC 定位与供数、恢复撤销和内存。原失败用例必须保留，独立报告返回前不升正式版。 [独立验收交接 · f7d3517](docs/P16_HANDOFF.md)
+
+## 1.6.0 Preview 15 · 47 · 可靠性候选
+
+从 Preview 14 的 04a2bdf 独立推进。按用户优先级先处理 P13 三项 P1、音频可靠性和恢复数据保护。下一步由独立验收方对照原失败证据逐条复测，未等待或改变 P14 验收。 [独立验收交接](docs/P15_HANDOFF.md)
+
+## 1.6.0 Preview 14 · 46 · 源码待验收
+
+按用户优先级先做原生交互与歌单修复。P14-01 歌单管理，P14-02 拖拽排序，P14-03 播放页手势，P14-04 专辑和歌曲排版。下一步交独立验收，保留历史性能与音频门槛。 [验收交接](docs/P14_HANDOFF.md)
+
 ## 1.6.0 Preview 13 · 45 · 独立预览包
 
 下一轮以整合版独立复测。优先检查同采样率切设备时的增益及转场、首页窗口覆盖与返回、低内存重建和分类结果完整性。 [性能报告](docs/P10_HOME_REVIEW.md) · [交互与音频整合](docs/P12_HANDOFF.md)
@@ -20,7 +34,7 @@
 
 **开发者和 AI 接手时先读本文件。** 这里维护下一项任务、阶段顺序和进入下一阶段的条件。每次交接更新本页顶部。具体断言在[路线图](ROADMAP.md)，完成证据在[进度台账](CHENGYIN_PROGRESS.md)，发布条件在[发布清单](docs/RELEASE_CHECKLIST.md)。
 
-## 当前交接点
+## 历史交接 · Preview 10
 
 **[P10-QA / M1–M4 · #8](https://github.com/MrXXXie/chengyin-player/issues/8) · [独立复核与实测](docs/P10_HOME_REVIEW.md) · [前端评审稿](docs/P10_UI_PLAN.md)**。按用户优先级，先复核 #7 及音频联合长跑，再优化默认首页；不扩产品功能。vegetablerich / Codex 独立分支 `perf/p10-home-audio-review`，基线 `74c91925c594abd0d411352a48e672726589c5a2`，冻结应用及测试 `a3d16b7182cfe8e0075302bae173547efe660286`，其后仅交接文档。未改变 #7 或 [Preview 12 整合分支 #9](https://github.com/MrXXXie/chengyin-player/pull/9)。
 

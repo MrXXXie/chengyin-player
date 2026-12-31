@@ -77,19 +77,31 @@ class PlaybackService : MediaSessionService() {
     private val routeHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var builtRouteKey: String? = null
     private var builtMixRate = 0
+    private var builtEffects = MixerEffects(0, false, 0)
+    private fun effectsFor(group: String): MixerEffects {
+        val prefs = getSharedPreferences("system_mix", 0)
+        return MixerEffects.read(group) { prefs.getInt(it, 0) }
+    }
     private fun rateFor(route: dev.localaudio.player.ui.OutputRoute): Int {
         if (!route.isKnown) return 0
         val settings = getSharedPreferences("system_mix", 0)
         return systemMixRate(route.preferenceKeys) { k -> if (settings.contains(k)) settings.getInt(k, 0) else null }
     }
-    private val checkRateAfterRoute = Runnable {
+    private var routeRetries = 0
+    private val checkRateAfterRoute: Runnable = Runnable {
         val old = player ?: return@Runnable
         val direct = dev.localaudio.player.audio.UsbDirectStore.snapshot()
         if (gate.ticket() == null || direct.enabled || direct.active || OutputStateStore.state.value.mode != OutputMode.MIXER) return@Runnable
         val route = dev.localaudio.player.ui.outputRoute(this)
+        if (!route.isKnown) {
+            if (routeRetries > 0) {
+                routeRetries--
+                scheduleRouteCheck()
+            }
+            return@Runnable
+        }
         if (route.key == builtRouteKey) return@Runnable
-        val prefs = getSharedPreferences("system_mix", 0)
-        val effects = MixerEffects.read(route.group) { prefs.getInt(it, 0) }
+        val effects = effectsFor(route.group)
         if (!needsMixerRebuild(builtMixRate, mixer?.effects, rateFor(route), effects)) {
             builtRouteKey = route.key
             return@Runnable
@@ -99,6 +111,10 @@ class PlaybackService : MediaSessionService() {
         OutputStateStore.update { it.copy(lastMessage = "设备混音策略已切换，已保留播放位置；点播放继续") }
     }
     private fun recheckRoute() {
+        routeRetries = 3
+        scheduleRouteCheck()
+    }
+    private fun scheduleRouteCheck() {
         routeHandler.removeCallbacks(checkRateAfterRoute)
         routeHandler.postDelayed(checkRateAfterRoute, 180)
     }
@@ -180,7 +196,7 @@ class PlaybackService : MediaSessionService() {
                     val route = dev.localaudio.player.ui.outputRoute(this@PlaybackService)
                     if (!applyMixerSettings(OutputStateStore.state.value.mode == OutputMode.MIXER,
                             direct.enabled || direct.active, route.key.takeIf { route.isKnown },
-                            args.getString(EXTRA_ROUTE_KEY), { player?.pause() }, { rebuildPlayer(OutputMode.MIXER, -1) }))
+                            args.getString(EXTRA_ROUTE_KEY), { player?.pause() }, { rebuildPlayer(OutputMode.MIXER, -1, applySettings = true) }))
                         return Futures.immediateFuture(SessionResult(SessionError.ERROR_BAD_VALUE))
                     OutputStateStore.update { it.copy(lastMessage = "混音策略已应用，已保留播放位置；点播放继续") }
                 }
@@ -307,9 +323,8 @@ class PlaybackService : MediaSessionService() {
     private fun attachMixer(p: ExoPlayer, mode: OutputMode) {
         mixer = null
         if (mode != OutputMode.MIXER || gate.ticket() == null) return
-        val group = dev.localaudio.player.ui.outputGroup(this)
         val stamp = gate.ticket() ?: return
-        mixer = MixerTransitions(this, group, scope, p, { player === p && gate.admits(stamp) },
+        mixer = MixerTransitions(this, builtEffects, scope, p, { player === p && gate.admits(stamp) },
             { buildPlayer(OutputMode.MIXER, -1, false) },
             { boundary ->
                 android.util.Log.i("ChengyinMixer", boundary)
@@ -326,6 +341,7 @@ class PlaybackService : MediaSessionService() {
             player = next
             CommandReceiver.followMixerHandoff(p, next)
             commandPlayer = next
+            p.pause()
             p.release()
             next.setAudioAttributes(audioAttributes(), true)
             attachMixer(next,OutputMode.MIXER)
@@ -333,14 +349,20 @@ class PlaybackService : MediaSessionService() {
         }.also { it.attach() }
     }
 
-    private fun buildPlayer(mode: OutputMode, deviceId: Int, focus: Boolean = true): ExoPlayer {
+    private fun buildPlayer(mode: OutputMode, deviceId: Int, focus: Boolean = true, applySettings: Boolean = false): ExoPlayer {
         val renderers = if (mode == OutputMode.EXCLUSIVE) {
             OboeRenderersFactory(this, OboeAudioOutputProvider(deviceId))
         } else {
-            val route = dev.localaudio.player.ui.outputRoute(this)
-            val rate = rateFor(route)
-            if (focus) { builtRouteKey = route.key; builtMixRate = rate }
-            dev.localaudio.player.audio.MeteredRenderers(this,rate)
+            // A shadow and its promoted owner must render with the same applied policy.
+            if (focus) {
+                val route = dev.localaudio.player.ui.outputRoute(this)
+                if (route.isKnown && (applySettings || route.key != builtRouteKey)) {
+                    builtMixRate = rateFor(route)
+                    builtEffects = effectsFor(route.group)
+                    builtRouteKey = route.key
+                }
+            }
+            dev.localaudio.player.audio.MeteredRenderers(this, builtMixRate)
         }
         val p = ExoPlayer.Builder(this, renderers)
             .setAudioAttributes(audioAttributes(), focus)
@@ -376,9 +398,14 @@ class PlaybackService : MediaSessionService() {
         return p
     }
 
-    private fun rebuildPlayer(newMode: OutputMode, newDeviceId: Int, resume: Boolean = true) {
+    private fun rebuildPlayer(newMode: OutputMode, newDeviceId: Int, resume: Boolean = true,
+                              applySettings: Boolean = false) {
+        val pendingPause = mixer?.pausePending == true
         mixer?.close()
         val old = player
+        val playWhenReady = resume && !pendingPause && old?.playWhenReady == true
+        // Stop the retiring sink before copying a possibly large queue or preparing its successor.
+        old?.let { it.volume = 0f; it.pause() }
         val items: List<MediaItem> = if (old == null) {
             emptyList()
         } else {
@@ -389,10 +416,9 @@ class PlaybackService : MediaSessionService() {
         val index = old?.currentMediaItemIndex ?: 0
         val position = old?.currentPosition?.coerceAtLeast(0L) ?: 0L
         val system = gate.ticket() != null
-        val playWhenReady = system && resume && old?.playWhenReady == true
         val repeatMode = old?.repeatMode ?: Player.REPEAT_MODE_OFF
         val shuffle = old?.shuffleModeEnabled ?: false
-        val newPlayer = buildPlayer(newMode, newDeviceId)
+        val newPlayer = buildPlayer(newMode, newDeviceId, applySettings = applySettings)
         if (items.isNotEmpty()) {
             newPlayer.setMediaItems(items, index.coerceIn(0, items.size - 1), position)
             newPlayer.repeatMode = repeatMode
@@ -402,10 +428,10 @@ class PlaybackService : MediaSessionService() {
         session?.setPlayer(sessionPlayer(newPlayer))
         commandPlayer = newPlayer
         old?.release()
-        if (items.isNotEmpty() && system) newPlayer.prepare()
-        newPlayer.playWhenReady = playWhenReady
         attachMixer(newPlayer,newMode)
         mixer?.onMediaItemTransition(newPlayer.currentMediaItem, Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED)
+        if (items.isNotEmpty() && system) newPlayer.prepare()
+        newPlayer.playWhenReady = system && playWhenReady
     }
 
     private fun handlePlaybackError(error: PlaybackException) {
@@ -524,6 +550,8 @@ class PlaybackService : MediaSessionService() {
         if (commandPlayer === player) commandPlayer = null
         scope.cancel()
         session?.run {
+            player.volume = 0f
+            player.pause()
             player.release()
             release()
         }

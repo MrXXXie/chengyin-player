@@ -170,16 +170,26 @@ internal fun AfterglowHome(loaded: Boolean, tracks:List<TrackEntity>, index:Lazy
                     ms < 3600000 -> formatMs(ms)
                     else -> "${ms/3600000}h ${ms/60000%60}m"
                 }
-                Row(Modifier.fillMaxWidth().padding(horizontal=17.dp, vertical=10.dp),Arrangement.SpaceBetween) {
-                    listOf("歌曲" to tracks.size.toString(),"专辑" to (shelf?.albums?.toString() ?: "—"),
-                        "歌手" to (shelf?.artists?.toString() ?: "—"), "总时长" to time).forEachIndexed { i, stat ->
-                        Column(Modifier.weight(if(i==3) 1.6f else 1f)) {
-                            Row(verticalAlignment=Alignment.CenterVertically) {
-                                Box(Modifier.size(6.dp).background(listOf(ink.primary,ink.second,ink.third,highlight)[i],CircleShape))
-                                Text(stat.first,Modifier.padding(start=4.dp),color=TextSecondary,fontSize=11.sp)
+                BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=17.dp, vertical=10.dp)) {
+                    val stats = listOf("歌曲" to tracks.size.toString(), "专辑" to (shelf?.albums?.toString() ?: "—"),
+                        "歌手" to (shelf?.artists?.toString() ?: "—"), "总时长" to time)
+                    val dots = listOf(ink.primary, ink.second, ink.third, highlight)
+                    val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+                    val columns = if (maxWidth < (334 * scale).dp || time.length > 9) 2 else 4
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        repeat(stats.size / columns) { line ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                repeat(columns) { col ->
+                                    val i = line * columns + col
+                                    Column(Modifier.weight(if (columns == 4 && i == 3) 1.6f else 1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Box(Modifier.size(6.dp).background(dots[i], CircleShape))
+                                            Text(stats[i].first, Modifier.padding(start=4.dp), color=TextSecondary, fontSize=11.sp)
+                                        }
+                                        Text(stats[i].second, color=TextPrimary, fontSize=19.sp, fontWeight=FontWeight.Bold)
+                                    }
+                                }
                             }
-                            Text(stat.second,color=TextPrimary,fontSize=19.sp,fontWeight=FontWeight.Bold,
-                                maxLines=1,overflow=TextOverflow.Ellipsis)
                         }
                     }
                 }

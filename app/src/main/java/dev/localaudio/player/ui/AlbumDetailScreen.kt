@@ -53,6 +53,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.State
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.ui.semantics.Role
@@ -182,7 +185,9 @@ internal fun AlbumDetailScreen(
     val coverFile = coverTrack?.let { enrichments[it.id]?.coverFile }
     val reduced=rememberReduceMotion()
     val ink=rememberSleeveInk(rememberArtworkBitmap(coverId,coverUri,coverFile=coverFile))
-    val accent by animateColorAsState(rememberArtworkColor(coverId, coverUri, coverFile),label="albumTint")
+    val reveal = LocalAlbumReveal.current
+    val accent by animateColorAsState(rememberArtworkColor(coverId, coverUri, coverFile),
+        animationSpec = tween(if (reduced) 0 else 290, easing = AlbumEase), label="albumTint")
     val scope=rememberCoroutineScope()
     val activeRow=remember(entries,currentMediaId) {
         entries.indexOfFirst { it is AlbumEntry.Song && it.track.id.toString()==currentMediaId }
@@ -214,6 +219,7 @@ internal fun AlbumDetailScreen(
                 AlbumHero(
                     title = title,
                     coverSize = coverSize,
+                    caption = albumEntrance(reveal, .06f),
                     sharedArt = LocalAlbumMotion.current(albumKey.encode()),
                     artist = artist,
                     artistClickable = artistClickable,
@@ -330,7 +336,7 @@ internal fun AlbumDetailScreen(
                                 is AlbumEntry.Song -> "song-$index-${entry.track.id}"
                             }
                         }
-                    ) { _, entry ->
+                    ) { slot, entry ->
                         when (entry) {
                             is AlbumEntry.DiscHeader -> SectionHeader(
                                 title = "碟 ${entry.number}",
@@ -340,6 +346,7 @@ internal fun AlbumDetailScreen(
                                 val track = entry.track
                                 val isCurrent = currentMediaId == track.id.toString()
                                 AlbumTrackRow(
+                                    modifier = if (slot < 6) albumEntrance(reveal, .16f + slot * .046f) else Modifier,
                                     track = track,
                                     enrichment = enrichments[track.id],
                                     number = entry.number,
@@ -417,8 +424,20 @@ private fun buildAlbumEntries(ordered: List<TrackEntity>): List<AlbumEntry> {
     return entries
 }
 
+internal val LocalAlbumReveal = staticCompositionLocalOf<State<Float>?> { null }
+
+private fun albumEntrance(progress: State<Float>?, start: Float): Modifier {
+    if (progress == null) return Modifier
+    return Modifier.graphicsLayer {
+        val t = AlbumEase.transform(((progress.value - start) / .60f).coerceIn(0f, 1f))
+        alpha = .28f + .72f * t
+        translationY = 10.dp.toPx() * (1f - t)
+    }
+}
+
 @Composable
 private fun AlbumHero(
+    caption: Modifier,
     title: String,
     coverSize: Dp,
     artist: String,
@@ -492,77 +511,79 @@ private fun AlbumHero(
             }
         }
         }
-        Spacer(Modifier.height(if (coverSize < 160.dp) 8.dp else 15.dp))
-        Text(
-            text = "专辑",
-            style = MaterialTheme.typography.labelMedium,
-            color = Amber
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = title,
-            modifier = Modifier.semantics { heading() },
-            style = MaterialTheme.typography.headlineSmall,
-            color = TextPrimary,
-            textAlign = TextAlign.Center,
-            maxLines = 3,
-            overflow = TextOverflow.Ellipsis
-        )
-        Spacer(Modifier.height(8.dp))
-        val artistModifier = Modifier
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(50))
-            .then(
-                if (artistClickable) {
-                    Modifier.clickable(role = Role.Button, onClick = { onOpenArtist(artist) })
-                } else {
-                    Modifier
-                }
+        Column(caption.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Spacer(Modifier.height(if (coverSize < 160.dp) 8.dp else 16.dp))
+            Text(
+                text = "专辑",
+                style = MaterialTheme.typography.labelMedium,
+                color = Amber
             )
-            .padding(horizontal = 12.dp)
-        Box(modifier = artistModifier, contentAlignment = Alignment.Center) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = artist,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = if (artistClickable) Amber else TextSecondary,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (artistClickable) {
-                    Spacer(Modifier.width(2.dp))
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = null,
-                        tint = Amber,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
-        }
-        Spacer(Modifier.height(2.dp))
-        val meta = buildList {
-            if (year > 0) add(year.toString())
-            add("$count 首")
-            if (durationText.isNotBlank()) add(durationText)
-        }.joinToString(" · ")
-        Text(
-            text = meta,
-            color = TextSecondary,
-            style = MaterialTheme.typography.labelMedium,
-            textAlign = TextAlign.Center
-        )
-        if (formats.isNotEmpty()) {
             Spacer(Modifier.height(4.dp))
             Text(
-                text = formats.joinToString(" · "),
-                color = Amber,
-                style = MaterialTheme.typography.labelMedium,
+                text = title,
+                modifier = Modifier.semantics { heading() },
+                style = MaterialTheme.typography.headlineSmall,
+                color = TextPrimary,
                 textAlign = TextAlign.Center,
-                maxLines = 1,
+                maxLines = 3,
                 overflow = TextOverflow.Ellipsis
             )
+            Spacer(Modifier.height(8.dp))
+            val artistModifier = Modifier
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(50))
+                .then(
+                    if (artistClickable) {
+                        Modifier.clickable(role = Role.Button, onClick = { onOpenArtist(artist) })
+                    } else {
+                        Modifier
+                    }
+                )
+                .padding(horizontal = 12.dp)
+            Box(modifier = artistModifier, contentAlignment = Alignment.Center) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = artist,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = if (artistClickable) Amber else TextSecondary,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (artistClickable) {
+                        Spacer(Modifier.width(2.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = Amber,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(2.dp))
+            val meta = buildList {
+                if (year > 0) add(year.toString())
+                add("$count 首")
+                if (durationText.isNotBlank()) add(durationText)
+            }.joinToString(" · ")
+            Text(
+                text = meta,
+                color = TextSecondary,
+                style = MaterialTheme.typography.labelMedium,
+                textAlign = TextAlign.Center
+            )
+            if (formats.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = formats.joinToString(" · "),
+                    color = Amber,
+                    style = MaterialTheme.typography.labelMedium,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -642,6 +663,7 @@ private fun AlbumVerifyRow(
 
 @Composable
 private fun AlbumTrackRow(
+    modifier: Modifier,
     track: TrackEntity,
     enrichment: TrackEnrichment?,
     number: Int,
@@ -654,12 +676,12 @@ private fun AlbumTrackRow(
     val title = displayTrackTitle(track, enrichment)
     val artist = displayTrackArtist(track, enrichment)
     val durationText = if (track.durationMs > 0L) formatMs(track.durationMs) else "—"
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp)
-                .heightIn(min = 56.dp)
+                .heightIn(min = 64.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(when {
                     located -> Teal.copy(alpha=.17f)
@@ -676,7 +698,7 @@ private fun AlbumTrackRow(
                     }
                 )
                 .clickable(role = Role.Button, onClick = onClick)
-                .padding(start = 8.dp, end = 0.dp, top = 4.dp, bottom = 4.dp),
+                .padding(start = 8.dp, end = 0.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(Modifier.width(30.dp), contentAlignment = Alignment.Center) {
@@ -692,7 +714,7 @@ private fun AlbumTrackRow(
                     text = title,
                     style = MaterialTheme.typography.titleSmall,
                     color = if (isCurrent) Amber else TextPrimary,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 if (artist.isNotBlank()) {

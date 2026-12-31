@@ -28,7 +28,8 @@ import kotlin.math.abs
 /** One rail for system/USB and all skins; the audio boundary is the caller's single seek callback. */
 @Composable
 internal fun PlayerSeekRail(id: Long, uri: Uri?, position: Long, duration: Long, playing: Boolean,
-    canSeek: Boolean, color: Color, secondary: Color, seek: (Long) -> Unit, visible: Boolean = true, occurrence: Int = -1) {
+    canSeek: Boolean, color: Color, secondary: Color, seek: (Long) -> Unit, visible: Boolean = true, occurrence: Int = -1, showSteps: Boolean = false,
+    controls: (@Composable ((Long) -> Unit) -> Unit)? = null) {
     val timeline = remember(id, uri, duration, occurrence) { PlayheadModel(duration) }
     val enabled = canSeek && duration > 0
     val latestSeek by rememberUpdatedState(seek)
@@ -44,6 +45,7 @@ internal fun PlayerSeekRail(id: Long, uri: Uri?, position: Long, duration: Long,
     fun commit(target: Long): Boolean {
         if (!currentSeekOwner(timeline,currentOwner,currentEnabled)) return false
         val clamped = target.coerceIn(0, duration)
+        if (clamped == display && (clamped == 0L || clamped == duration)) return false
         timeline.requested(clamped, SystemClock.elapsedRealtime())
         display = clamped
         generation++
@@ -70,7 +72,15 @@ internal fun PlayerSeekRail(id: Long, uri: Uri?, position: Long, duration: Long,
     }
     val ceiling = duration.coerceAtLeast(0)
     val seconds by remember(timeline, enabled) { derivedStateOf { (preview ?: display) / 1000L } }
-    val accessibilityPosition by remember(timeline,enabled) { derivedStateOf { accessibleFraction(preview ?: display,ceiling) } }
+    val spokenMs by remember(timeline, enabled, ceiling, playing) { derivedStateOf {
+        preview ?: if (!playing || display >= ceiling) display else display / 10000L * 10000L
+    } }
+    controls?.invoke { delta ->
+        if (enabled && duration > 0L) {
+            val next = (display + delta).coerceIn(0L, duration)
+            if (next != display) commit(next)
+        }
+    }
     Column(Modifier.fillMaxWidth().heightIn(min = 48.dp)
         .onKeyEvent {
             val delta = when (it.key) {
@@ -86,9 +96,15 @@ internal fun PlayerSeekRail(id: Long, uri: Uri?, position: Long, duration: Long,
         // An accessible slider is one node, not a merged content-description-only child.
         .clearAndSetSemantics {
             contentDescription = "播放进度"
-            stateDescription = formatMs(seconds * 1000) + " / " + formatMs(ceiling)
-            progressBarRangeInfo = ProgressBarRangeInfo(accessibilityPosition, 0f..1f)
-            if (!enabled || !foreground) disabled() else setProgress { f ->
+            stateDescription = formatMs(spokenMs) + " / " + formatMs(ceiling)
+            progressBarRangeInfo = ProgressBarRangeInfo(accessibleFraction(spokenMs, ceiling), 0f..1f)
+            if (enabled && foreground && ceiling > 0) {
+                customActions = listOf(
+                    CustomAccessibilityAction("后退 10 秒") { commit((preview ?: display) - 10000L) },
+                    CustomAccessibilityAction("前进 10 秒") { commit((preview ?: display) + 10000L) }
+                )
+            }
+            if (!enabled || !foreground || ceiling <= 0) disabled() else setProgress { f ->
                 if (!f.isFinite()) false else commit((f.coerceIn(0f, 1f).toDouble() * ceiling).toLong())
             }
         }
@@ -150,6 +166,14 @@ internal fun PlayerSeekRail(id: Long, uri: Uri?, position: Long, duration: Long,
             Text(formatMs(seconds*1000), color=secondary, fontSize=11.sp, maxLines=1)
             if (hint.isNotEmpty()) Text(hint,color=color,fontSize=11.sp,maxLines=1)
             Text(formatMs(ceiling),color=secondary,fontSize=11.sp,maxLines=1)
+        }
+    }
+    if (showSteps) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            androidx.compose.material3.TextButton(enabled = enabled && foreground,
+                onClick = { commit(display - 10000L) }) { Text("后退 10 秒", color = secondary) }
+            androidx.compose.material3.TextButton(enabled = enabled && foreground,
+                onClick = { commit(display + 10000L) }) { Text("前进 10 秒", color = secondary) }
         }
     }
 }

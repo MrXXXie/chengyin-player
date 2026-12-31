@@ -137,7 +137,7 @@ internal fun LibrarySong(
     choosing:Boolean, selected:Boolean, searching:Boolean, click:()->Unit, hold:()->Unit, more:()->Unit,
     compactSearch:Boolean = false
 ) {
-    val gap=if (compactSearch) 0.dp else (3 + 4 * style.density).dp
+    val gap=if (compactSearch) 0.dp else (3 + 6 * style.density).dp
     val size=if (compactSearch) 40.dp else (40 + 10 * style.density).dp
     val title = cleanText(t.title, "").ifEmpty { LocalTagReader.cleanFilename(t.displayName) }
     val sub=buildList {
@@ -153,6 +153,7 @@ internal fun LibrarySong(
     val labels:@Composable ()->Unit = {
         Text(title, color=if(active) Amber else TextPrimary,fontWeight=FontWeight.Medium,
             style=MaterialTheme.typography.bodyLarge,maxLines=if(style.multiline) 2 else 1,overflow=TextOverflow.Ellipsis)
+        if (sub.isNotBlank() && !compactSearch && style.density > 0) Spacer(Modifier.height(2.dp))
         if(sub.isNotBlank()) Text(sub,color=TextSecondary,style=MaterialTheme.typography.bodySmall,
             maxLines=if(grid) 2 else 1,overflow=TextOverflow.Ellipsis)
     }

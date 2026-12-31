@@ -160,6 +160,7 @@ internal fun LibraryScreen(
     val (query, onQueryChange) = queryState
     val prefs = rememberPrefs(PlaylistStore.PREFS)
     val lists = playlistSnapshot()
+    var creating by rememberSaveable { mutableStateOf<String?>(null) }
     var picking by rememberSaveable { mutableStateOf<String?>(null) }
     var dragging by remember { mutableStateOf(false) }
     // Keep a bounded history only for this editing session. A stale snapshot
@@ -302,24 +303,32 @@ internal fun LibraryScreen(
     LaunchedEffect(albumIndex, tab, group) {
         if (tab == LibraryTab.ALBUMS && group.isNotEmpty() && !albumIndex.value.contains(group)) group = ""
     }
-    var deleting by remember(group) { mutableStateOf(false) }
-    if (deleting) AlertDialog(onDismissRequest={deleting=false},title={Text("删除歌单？")},text={
-        Text("将删除「$group」及其中的 ${lists[group].orEmpty().size} 条引用，原始音乐文件会保留。")
-    },confirmButton={
-        TextButton({
-            val name=group
-            if (name.isNotBlank() && name!="收藏") {
-                val previous = lists[name].orEmpty()
-                if (!PlaylistStore.remove(prefs,name,previous)) {
-                    notifyPlaylist(context,"删除歌单失败")
-                    return@TextButton
-                }
-                edits.record(name, previous, null)
-                deleting=false
-                group=""
-            }
-        }) { Text("删除歌单",color=Danger) }
-    },dismissButton={TextButton({deleting=false}) { Text("取消") }})
+    // Keep the snapshot shown at confirmation time. A concurrent import must win.
+    var deleting by remember(tab, group) { mutableStateOf<Pair<String, List<Long>>?>(null) }
+    fun confirmRemoval(name: String) {
+        lists[name]?.let { deleting = name to it }
+    }
+    deleting?.let { (name, previous) ->
+        val favorites = name == PlaylistStore.FAVORITES
+        val action = if (favorites) "清空收藏" else "删除歌单"
+        AlertDialog(onDismissRequest = { deleting = null }, title = { Text("$action？") },
+            text = { Text("「$name」共 ${previous.size} 首。原始音乐和当前播放队列会保留，可在歌单页撤销。") },
+            confirmButton = {
+                TextButton({
+                    deleting = null
+                    val after = if (favorites) emptyList<Long>() else null
+                    val ok = if (favorites) PlaylistStore.writeIfUnchanged(prefs, name, emptyList(), previous)
+                        else PlaylistStore.remove(prefs, name, previous)
+                    if (ok) {
+                        edits.record(name, previous, after)
+                        choosing = false
+                        selected = emptySet()
+                        if (group == name && !favorites) group = ""
+                        notifyPlaylist(context, if (favorites) "已清空收藏" else "已删除「$name」")
+                    } else notifyPlaylist(context, "歌单已变更或无法保存，请重新确认")
+                }) { Text(action, color = Danger) }
+            }, dismissButton = { TextButton({ deleting = null }) { Text("取消") } })
+    }
     var sortingList by remember(group) { mutableStateOf(false) }
     var export by remember { mutableStateOf<List<TrackEntity>>(emptyList()) }
     val createFile = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -347,6 +356,14 @@ internal fun LibraryScreen(
             catch (_: Exception) { "导出失败，请检查保存位置" }
             android.widget.Toast.makeText(context,message,android.widget.Toast.LENGTH_LONG).show()
         }
+    }
+    creating?.let { name ->
+        SongPicker(name, data, lookup, albumIndex.value, create = true, saved = {
+            creating = null
+            onQueryChange("")
+            search = false
+            group = name
+        }) { creating = null }
     }
     picking?.let { name -> SongPicker(name, data, lookup, albumIndex.value) { picking = null } }
     if (dragging) PlaylistOrderDialog(lists[group].orEmpty(), data, { dragging=false }) {
@@ -582,7 +599,14 @@ internal fun LibraryScreen(
         }
         if (tab==LibraryTab.PLAYLISTS) Row(Modifier.horizontalScroll(rememberScrollState())) {
             if(group.isEmpty()) TextButton({naming=""}) { Text("＋ 新建歌单") }
-            else IconButton({up()}) { Icon(Icons.Rounded.KeyboardArrowLeft,"返回歌单") }
+            else {
+                IconButton({up()}) { Icon(Icons.Rounded.KeyboardArrowLeft,"返回歌单") }
+                if (group in lists && (group != PlaylistStore.FAVORITES || lists[group].orEmpty().isNotEmpty()))
+                    IconButton({ confirmRemoval(group) }) {
+                        Icon(Icons.Rounded.DeleteOutline,
+                            if (group == PlaylistStore.FAVORITES) "清空收藏" else "删除歌单", tint = TextSecondary)
+                    }
+            }
             historyEdits.lastOrNull { group.isBlank() || it.first == group }?.let { entry ->
                 val (name, ids, undoExpected) = entry
                 IconButton({
@@ -605,9 +629,6 @@ internal fun LibraryScreen(
             }
             if(group in lists) TextButton({ duplicate=group to lists.getValue(group) }) { Text("复制歌单") }
             if(group.isNotBlank() && group!="收藏") TextButton({naming=group}) {Text("重命名")}
-            if(group.isNotBlank() && group!="收藏") IconButton({deleting=true}) {
-                Icon(Icons.Rounded.DeleteOutline,"删除歌单",tint=TextSecondary)
-            }
             if(current != null && group.isNotBlank() && query.isEmpty() && lists[group].orEmpty().size > songs.size) TextButton({ cleaning=group }, enabled=tracks.isNotEmpty()) { Text("检查失效引用 · ${lists[group].orEmpty().size - songs.size} 首") }
         }
         }
@@ -849,6 +870,11 @@ internal fun LibraryScreen(
                                         DropdownMenuItem({Text("添加歌曲")},{shortcuts=false;picking=name})
                                         DropdownMenuItem({Text("复制歌单")},{shortcuts=false;duplicate=name to lists.getValue(name)})
                                         if(name!="收藏") DropdownMenuItem({Text("重命名")},{shortcuts=false;naming=name})
+                                        if (name != PlaylistStore.FAVORITES || lists[name].orEmpty().isNotEmpty()) {
+                                            DropdownMenuItem(
+                                                text = { Text(if (name == PlaylistStore.FAVORITES) "清空收藏" else "删除歌单", color = Danger) },
+                                                onClick = { shortcuts = false; confirmRemoval(name) })
+                                        }
                                     }
                                 }
                             }
@@ -895,15 +921,18 @@ internal fun LibraryScreen(
                 TextButton({onNext(t);detail=null}) {Text("下一首播放")}
                 TextButton({onAppend(listOf(t));detail=null}) {Text("加入播放队列")}
                 TextButton({target=listOf(t.id);detail=null}) {Text("加入歌单")}
-                if(tab==LibraryTab.PLAYLISTS && group.isNotBlank() && query.isBlank()) {
-                    val ids=lists[group].orEmpty()
+                if(tab==LibraryTab.PLAYLISTS && group in lists) {
+                    val ids=lists.getValue(group)
+                    TextButton({save(group,ids-t.id);detail=null}, enabled=t.id in ids) {
+                        Text(if(group==PlaylistStore.FAVORITES) "取消收藏" else "移出歌单", color=Danger)
+                    }
                     val index=ids.indexOf(t.id)
                     Row(Modifier.horizontalScroll(rememberScrollState())) {
                         TextButton({save(group,listOf(t.id)+(ids-t.id));detail=null},enabled=index>0){Text("置顶")}
                         for(dir in listOf(-1,1)) TextButton({
                             save(group,ids.toMutableList().apply { add(index+dir,removeAt(index)) });detail=null
                         },enabled=index>=0 && index+dir in ids.indices){Text(if(dir<0)"上移" else "下移")}
-                        TextButton({save(group,ids-t.id);detail=null}) {Text("移出")}
+
                     }
                 }
                 TextButton({detail=null;onMatch(t)}) {Text("校正资料与在线匹配")}
@@ -924,6 +953,11 @@ internal fun LibraryScreen(
     }
     naming?.let { old ->
         PlaylistNameDialog(old, {naming=null}) { name ->
+            if (old.isBlank() && data.isNotEmpty()) {
+                naming = null
+                creating = name
+                return@PlaylistNameDialog
+            }
             val ok = if (old.isBlank()) appendSongs(edits,context,name,emptyList(),true)
                 else PlaylistStore.rename(prefs,old,name)
             if (ok) {
@@ -932,7 +966,6 @@ internal fun LibraryScreen(
                 group=name
                 historyEdits.removeAll { it.first == name || it.first == old }
                 naming=null
-                if (old.isBlank() && data.isNotEmpty()) picking=name
             } else notifyPlaylist(context,"名称已占用或保存失败")
         }
     }

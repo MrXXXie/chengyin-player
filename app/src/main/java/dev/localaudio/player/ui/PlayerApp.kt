@@ -459,8 +459,7 @@ internal fun PlayerApp(controller: MediaController?, repository: LibraryReposito
         val trackSearch = remember(libraryLookup) {
             val manager = context.applicationContext.getSystemService(android.app.ActivityManager::class.java)
             TrackSearch(resolvedData, libraryLookup) {
-                // Only the recovery worker asks, once per attempt. Remain usable by
-                // exact scanning while Android still reports low memory or is unavailable.
+                // Only the recovery worker asks. Low memory suppresses the full index.
                 manager != null && try {
                     val info = android.app.ActivityManager.MemoryInfo()
                     manager.getMemoryInfo(info)
@@ -477,7 +476,8 @@ internal fun PlayerApp(controller: MediaController?, repository: LibraryReposito
                     libraryLookup.trim()
                 }
                 override fun onTrimMemory(level:Int) {
-                    if(level>=android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) onLowMemory()
+                    if (level != android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN &&
+                        level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) onLowMemory()
                 }
             }
             app.registerComponentCallbacks(listener)
@@ -745,6 +745,14 @@ internal fun PlayerApp(controller: MediaController?, repository: LibraryReposito
                 SnackbarHost(snackbar)
             } else SharedTransitionLayout {
                 val shared = this
+                val screen = tab to detail.takeIf { tab == MainTab.LIBRARY }
+                val opening = tab != MainTab.PLAYER
+                val preview = if (opening) MainTab.PLAYER to null else MainTab.LIBRARY to detail
+                val canPreview = if (opening) tab == MainTab.LIBRARY else playerOrigin.isEmpty() &&
+                    (playerOriginTab.isEmpty() || playerOriginTab == MainTab.LIBRARY.name)
+                val drag = rememberPlayerPull(motion && canPreview, opening, detail, activeId)
+                val pages = playerPages(screen, preview, drag, motion)
+                androidx.compose.runtime.CompositionLocalProvider(LocalPlayerPull provides drag) {
                 androidx.compose.material3.Scaffold(
                     containerColor = Color.Transparent,
                     contentColor = TextPrimary,
@@ -762,7 +770,7 @@ internal fun PlayerApp(controller: MediaController?, repository: LibraryReposito
                     bottomBar = {
                         Column {
                             val hasNowPlaying = if (usbState.enabled) usbState.active || usbState.title.isNotBlank() else snapshot.hasItem
-                            AnimatedVisibility(visible = tab != MainTab.PLAYER && hasNowPlaying,
+                            if (hasNowPlaying) pages.AnimatedVisibility(visible = { it.first != MainTab.PLAYER },
                                 modifier = if (detail != null && hasNowPlaying) Modifier.navigationBarsPadding()
                                     else Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
                                 enter = fadeIn(tween(if(motion) 255 else 0)),
@@ -770,7 +778,7 @@ internal fun PlayerApp(controller: MediaController?, repository: LibraryReposito
                                 val visibility = this
                                 val miniCover = with(shared) {
                                     Modifier.sharedElement(rememberSharedContentState("cover:$activeId"), visibility,
-                                        boundsTransform = { _,_ -> tween(if(motion) 370 else 0, easing=FastOutSlowInEasing) })
+                                        boundsTransform = { _,_ -> tween(if(motion) 340 else 0, easing=PlayerEase) })
                                 }
                                 if (usbState.enabled) {
                                     if (usbState.active || usbState.title.isNotBlank()) {
@@ -843,18 +851,18 @@ internal fun PlayerApp(controller: MediaController?, repository: LibraryReposito
                         }
                     }
                 ) { padding ->
-                    AnimatedContent(targetState = tab to detail.takeIf { tab == MainTab.LIBRARY }, label = "mainTab",
+                    pages.AnimatedContent(
                         transitionSpec = {
                             when {
                                 !motion -> fadeIn(tween(0)) togetherWith fadeOut(tween(0))
                                 targetState.first == MainTab.PLAYER ->
-                                    (fadeIn(tween(240)) + slideInVertically(tween(350)){ it/9 }) togetherWith
+                                    (fadeIn(tween(240)) + slideInVertically(tween(340, easing = PlayerEase)){ it/9 }) togetherWith
                                         (fadeOut(tween(180)) + scaleOut(tween(300),targetScale=.95f))
                                 initialState.first == MainTab.PLAYER ->
                                     (fadeIn(tween(250)) + scaleIn(tween(330),initialScale=.95f)) togetherWith
-                                        (fadeOut(tween(220)) + slideOutVertically(tween(320)){ it/9 })
+                                        (fadeOut(tween(220)) + slideOutVertically(tween(320, easing = PlayerEase)){ it/9 })
                                 targetState.second?.startsWith("album:")==true ->
-                                    (fadeIn(tween(210)) + scaleIn(tween(310),initialScale=.97f)) togetherWith
+                                    (fadeIn(tween(210)) + scaleIn(tween(325, easing = AlbumEase),initialScale=.97f)) togetherWith
                                         (fadeOut(tween(160)) + scaleOut(tween(260),targetScale=1.025f))
                                 initialState.second?.startsWith("album:")==true ->
                                     (fadeIn(tween(220)) + scaleIn(tween(280),initialScale=1.025f)) togetherWith
@@ -865,12 +873,12 @@ internal fun PlayerApp(controller: MediaController?, repository: LibraryReposito
                         val visibility = this
                         val fullCover = with(shared) {
                             Modifier.sharedElement(rememberSharedContentState("cover:$activeId"), visibility,
-                                        boundsTransform = { _,_ -> tween(if(motion) 370 else 0, easing=FastOutSlowInEasing) })
+                                        boundsTransform = { _,_ -> tween(if(motion) 340 else 0, easing=PlayerEase) })
                         }
                         val albumMotion: @Composable (String) -> Modifier = { encoded ->
                             if (!motion || current != MainTab.LIBRARY) Modifier else with(shared) {
                                 Modifier.sharedElement(rememberSharedContentState("album-art:$encoded"), visibility,
-                                    boundsTransform = { _,_ -> tween(315,easing=FastOutSlowInEasing) })
+                                    boundsTransform = { _,_ -> tween(325,easing=AlbumEase) })
                             }
                         }
                         // safeDrawing includes the moving IME. On the library root
@@ -880,7 +888,22 @@ internal fun PlayerApp(controller: MediaController?, repository: LibraryReposito
                             WindowInsets.systemBars.union(WindowInsets.displayCutout)
                                 .union(WindowInsets.imeAnimationTarget)
                         else WindowInsets.safeDrawing
-                        androidx.compose.runtime.CompositionLocalProvider(LocalAlbumMotion provides albumMotion) {
+                        val reveal = if (motion && route?.startsWith("album:") == true)
+                            visibility.transition.animateFloat(
+                                transitionSpec = { tween(340, easing = androidx.compose.animation.core.LinearEasing) },
+                                label = "albumEntrance"
+                            ) { if (it == androidx.compose.animation.EnterExitState.PreEnter) 0f else 1f }
+                        else null
+                        val playerReveal = if (motion && current == MainTab.PLAYER)
+                            visibility.transition.animateFloat(
+                                transitionSpec = { tween(325, easing = LinearEasing) },
+                                label = "playerControls"
+                            ) { if (it == androidx.compose.animation.EnterExitState.Visible) 1f else 0f }
+                        else null
+                        androidx.compose.runtime.CompositionLocalProvider(
+                            LocalPlayerReveal provides playerReveal,
+                            LocalAlbumMotion provides albumMotion, LocalAlbumReveal provides reveal
+                        ) {
                         Box(
                             modifier = Modifier
                                 .padding(padding)
@@ -1170,6 +1193,7 @@ internal fun PlayerApp(controller: MediaController?, repository: LibraryReposito
                         }
                     }
                 }
+            }
             }
             }
             if (pulseInfo) FullScreenOverlay({ pulseInfo = false }) {
@@ -1914,7 +1938,7 @@ private fun PlayerScreen(
                     controller.currentMediaItem?.localConfiguration?.uri==snapshot.uri &&
                     controller.currentMediaItemIndex==transport.index && controller.duration==snapshot.durationMs)
                     controller.seekTo(target)
-            },visible=signal?.open!=true,occurrence=transport.index)
+            },visible=signal?.open!=true,occurrence=transport.index,showSteps=true)
         Spacer(Modifier.height(8.dp))
         TransportBar(transport)
         TransportCaption(transport)
@@ -2126,7 +2150,7 @@ private fun UsbDirectPlayerScreen(
                 val queue=UsbDirectPlayer.queue.value
                 if(live.enabled && live.active && live.trackId==state.trackId && live.durationMs==state.durationMs &&
                     queue.items.indexOf(queue.selected)==transport.index) UsbDirectPlayer.seekTo(target)
-            },visible=signal?.open!=true,occurrence=transport.index)
+            },visible=signal?.open!=true,occurrence=transport.index,showSteps=true)
         Spacer(Modifier.height(14.dp))
         TransportBar(transport)
         Row(verticalAlignment = Alignment.CenterVertically) {

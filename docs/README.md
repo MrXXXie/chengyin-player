@@ -4,7 +4,7 @@
 
 | 我想了解 | 从这里开始 |
 |---|---|
-| 最新版本做了什么 | [Preview 9 验收范围和限制](../qa/preview9/README.md) · [各预览版变更](preview/README.md) |
+| 最新版本做了什么 | [Preview 16 验收矩阵](P16_HANDOFF.md) · [性能协作任务](P16_PERFORMANCE.md) · [各预览版变更](preview/README.md) |
 | 如何接手开发 | [协作规范](../CONTRIBUTING.md) · [Agent 指令](../AGENTS.md) |
 | 构建、音频与诊断 | [解码构建](CODECS.md) · [USB 技术对照](USB_COMPARISON.md) · [C2 Pro](C2_PRO_TRACE.md) · [配套工具接口](companion/README.md) |
 | 曲库与交互 | [资料匹配](METADATA_MATCHING.md) · [视觉设计](DESIGN.md) · [切换场景](TRANSITION_CASES.md) |

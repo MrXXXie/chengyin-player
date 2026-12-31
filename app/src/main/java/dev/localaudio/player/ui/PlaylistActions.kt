@@ -221,7 +221,8 @@ private suspend fun pickerGroups(data: List<TrackEntity>, tab: Int, search: Stri
 }
 
 @Composable
-internal fun SongPicker(name: String, data: List<TrackEntity>, lookup: LibraryLookup, albums:AlbumIndex, dismiss: () -> Unit) {
+internal fun SongPicker(name: String, data: List<TrackEntity>, lookup: LibraryLookup, albums:AlbumIndex,
+                        create: Boolean = false, saved: (() -> Unit)? = null, dismiss: () -> Unit) {
     val edits = playlistEdits()
     val context = LocalContext.current
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -259,8 +260,10 @@ internal fun SongPicker(name: String, data: List<TrackEntity>, lookup: LibraryLo
                     IconButton({if(review) review=false else dismiss()}) { Icon(Icons.Rounded.Close, if(review) "退出复核" else "取消选歌") }
                     Text(name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     TextButton({
-                        if (appendSongs(edits, context, name, picked.toList(), false)) dismiss()
-                    }, enabled = picked.isNotEmpty()) { Text("添加 (${picked.size})") }
+                        if (appendSongs(edits, context, name, picked.toList(), create)) (saved ?: dismiss)()
+                    }, enabled = create || picked.isNotEmpty()) {
+                        Text(if (create && picked.isEmpty()) "创建空歌单" else "添加 (${picked.size})")
+                    }
                 }
                 if(review) {
                     SelectionReview(data,picked,{ toggle(setOf(it)) },{review=false})

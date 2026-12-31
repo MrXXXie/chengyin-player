@@ -418,7 +418,14 @@ private fun QueueSheet(t: Transport, library:Map<Long,TrackEntity>, metadata:Map
         },
             Modifier.padding(horizontal = 20.dp, vertical = 10.dp), color = TextSecondary,
             style = MaterialTheme.typography.bodySmall)
-        LazyColumn(Modifier.fillMaxWidth().weight(1f,fill=false).heightIn(max=620.dp), state = state) {
+        val order = remember(state, t.rows) { LiftOrder(state) }
+        val drag = order.gestures(unique && t.rows.size > 1, reduced, onLift = { expanded = null }) { id, from, to ->
+            if (latest.rows === t.rows && t.rows.getOrNull(from)?.id == id && to in t.rows.indices) {
+                rememberMove(t.rows[from].id, from)
+                latest.move(from, to)
+            }
+        }
+        LazyColumn(Modifier.fillMaxWidth().weight(1f,fill=false).heightIn(max=620.dp).then(drag), state = state) {
             if (t.rows.isEmpty()) {
                 item {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 48.dp),
@@ -436,7 +443,12 @@ private fun QueueSheet(t: Transport, library:Map<Long,TrackEntity>, metadata:Map
                     }
                 }
             }
-            itemsIndexed(t.rows, key = { idx, row -> if(unique) row.id else "$idx|${row.id}" }) { i, row ->
+            val source = order.mapping()
+            items(count = t.rows.size, key = { slot ->
+                if (unique) t.rows[source(slot)].id else "$slot|${t.rows[slot].id}"
+            }) { slot ->
+                val i = source(slot)
+                val row = t.rows[i]
                 val active = i == t.index
                 val identity=if(unique) row.id else "$i|${row.id}"
                 val open=expanded==identity
@@ -446,9 +458,10 @@ private fun QueueSheet(t: Transport, library:Map<Long,TrackEntity>, metadata:Map
                     expanded=null
                     latest.move(i,dest)
                 }
-                val placement=if(reduced) Modifier else Modifier.animateItem(
-                    fadeInSpec=null,placementSpec=tween(160),fadeOutSpec=null)
-                Column(placement.fillMaxWidth().queueSwipe(identity) { show ->
+                val placement = if (order.from == i || reduced) Modifier else Modifier.animateItem(
+                    fadeInSpec = null, placementSpec = androidx.compose.animation.core.spring(
+                        dampingRatio = .91f, stiffness = 680f), fadeOutSpec = null)
+                Column(placement.then(order.row(identity, reduced)).fillMaxWidth().queueSwipe(identity) { show ->
                     expanded=if(show) identity else null
                 }) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 68.dp)
@@ -465,36 +478,7 @@ private fun QueueSheet(t: Transport, library:Map<Long,TrackEntity>, metadata:Map
                                 CustomAccessibilityAction("下移") { if (i < t.rows.lastIndex) { rememberMove(row.id,i); t.move(i, i+1) }; i < t.rows.lastIndex }
                             )
                         }
-                        .pointerInput(row.id) {
-                            var distance = 0f
-                            var origin = 0
-                            var lastTarget = -1
-                            var step = 68.dp.toPx()
-                            detectDragGestures(onDragStart = {
-                                distance = 0f
-                                origin = latest.rows.indexOfFirst { it.id == row.id }
-                                lastTarget=origin
-                                // Rows can grow past 68dp with large fonts; track the measured row height.
-                                val measured = state.layoutInfo.visibleItemsInfo
-                                    .firstOrNull { it.index == origin }?.size?.toFloat()
-                                if (measured != null && measured > 0f) step = measured
-                            }) { change, delta ->
-                                change.consume()
-                                distance += delta.y
-                                val to = (origin + (distance / step).roundToInt())
-                                    .coerceIn(0, latest.rows.lastIndex.coerceAtLeast(0))
-                                if (origin<0 || to==lastTarget) return@detectDragGestures
-                                val from=if(latest.rows.getOrNull(lastTarget)?.id==row.id) lastTarget
-                                    else latest.rows.indexOfFirst { it.id==row.id }
-                                lastTarget=to
-                                if (from >= 0 && to != from && to in latest.rows.indices) {
-                                    rememberMove(row.id, origin)
-                                    latest.move(from, to)
-                                    if (to == state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ||
-                                        to == state.firstVisibleItemIndex) state.dispatchRawDelta(step * (to - from))
-                                }
-                            }
-                        }.padding(13.dp), tint = TextTertiary)
+                        .padding(13.dp), tint = TextTertiary)
                     row.id.toLongOrNull()?.let { id ->
                         TrackArtwork(id,dev.localaudio.player.data.LibraryRepository.trackUri(id),44.dp,coverFile=row.cover)
                         Spacer(Modifier.width(10.dp))
@@ -556,26 +540,29 @@ internal fun Modifier.transportGestures(t: Transport, expand: Boolean, vertical:
         scaleX=1f+.04f*fraction
         scaleY=1f+.10f*fraction
     }
-    return content.pointerInput(expand,track,animated) {
+    val drag = LocalPlayerPull.current?.takeIf { it.opening == expand }
+    return content.pointerInput(expand,track,animated,drag) {
         var x = 0f
         var y = 0f
         val threshold = 42.dp.toPx()
         var horizontal:Boolean?=null
-        detectDragGestures(onDragStart = { x = 0f; y = 0f; horizontal=null },
-            onDragCancel = { displacement=Offset.Zero }, onDragEnd = {
+        detectDragGestures(onDragStart = { x = 0f; y = 0f; horizontal=null; drag?.reset() },
+            onDragCancel = { displacement=Offset.Zero; drag?.reset() }, onDragEnd = {
             displacement=Offset.Zero
             if (horizontal==true) {
                 if (x < -threshold) latest.next?.invoke() else if (x > threshold) latest.previous?.invoke()
-            } else if ((if (expand) -y else y) > threshold) action()
+            } else if (drag != null) drag.finish(action)
+            else if ((if (expand) -y else y) > threshold) action()
         }) { change, delta ->
             x += delta.x
             y += delta.y
             if(horizontal==null && maxOf(kotlin.math.abs(x),kotlin.math.abs(y))>=8.dp.toPx())
                 horizontal=kotlin.math.abs(x)>kotlin.math.abs(y)
+            if (horizontal == false) drag?.move(change.uptimeMillis, y)
             if(animated) {
                 displacement=if(horizontal==true)
                     Offset((x*.22f).coerceIn(-threshold,threshold),0f)
-                else Offset(0f,(y*.32f).coerceIn(-threshold*.6f,0f))
+                else if (drag != null) Offset.Zero else Offset(0f,(y*.32f).coerceIn(-threshold*.6f,0f))
             }
             if (expand || y >= 0 || kotlin.math.abs(x) > kotlin.math.abs(y)) change.consume()
         }

@@ -89,6 +89,7 @@ internal fun PulsePlayer(
         val art: @Composable () -> Unit = {
             val live by rememberUpdatedState(t)
             val goBack by rememberUpdatedState(back)
+            val drag = LocalPlayerPull.current?.takeIf { !it.opening }
             val goLyrics by rememberUpdatedState(lyrics)
             var shift by remember(id) { mutableStateOf(Offset.Zero) }
             var hint by remember(id) { mutableStateOf("") }
@@ -101,21 +102,22 @@ internal fun PulsePlayer(
                 scaleY=scaleX
             }
                 .clip(RoundedCornerShape(18.dp)).background(Color(0xFF252934))
-                .pointerInput(id) {
+                .pointerInput(id, drag) {
                     var x = 0f
                     var y = 0f
                     val threshold = 48.dp.toPx()
                     var horizontal:Boolean?=null
                     fun release() { shift=Offset.Zero; hint="" }
-                    detectDragGestures(onDragStart = { x=0f; y=0f; horizontal=null },
-                        onDragCancel = { release() },
+                    detectDragGestures(onDragStart = { x=0f; y=0f; horizontal=null; drag?.reset() },
+                        onDragCancel = { release(); drag?.reset() },
                         onDragEnd = {
                             release()
                             if(horizontal==true) {
                                 if(x < -threshold) live.next?.invoke()
                                 else if(x > threshold) live.previous?.invoke()
                             } else if(horizontal==false) {
-                                if(y>threshold) goBack()
+                                if (drag != null && y > 0f) drag.finish(goBack)
+                                else if(y>threshold) goBack()
                                 else if(y < -threshold && id>=0) goLyrics()
                             }
                         }) { change,delta ->
@@ -126,8 +128,11 @@ internal fun PulsePlayer(
                                 horizontal=abs(x)>abs(y)
                             val distance=if(horizontal==true) x else y
                             val travel=(distance*.28f).coerceIn(-threshold,threshold)
-                            shift=if(horizontal==true) Offset(travel,0f) else Offset(0f,travel)
+                            if (horizontal == false) drag?.move(change.uptimeMillis, y)
+                            shift=if(horizontal==true) Offset(travel,0f)
+                                else if (drag != null && y > 0) Offset.Zero else Offset(0f,travel)
                             hint=when {
+                                horizontal == false && y > 0f && drag != null -> if (drag.ready()) "松开 · 返回" else ""
                                 horizontal==null || abs(distance)<=threshold -> ""
                                 horizontal==true && x<0 -> if(live.next!=null) "松开 · 下一首" else "已到末尾"
                                 horizontal==true -> if(live.previous!=null) "松开 · 上一首" else "已到开头"
@@ -153,7 +158,12 @@ internal fun PulsePlayer(
                 if(hint.isNotEmpty()) Text(hint,Modifier.align(Alignment.TopCenter).padding(top=12.dp)
                     .background(Ink,CircleShape).padding(horizontal=16.dp,vertical=8.dp),
                     color=Snow,fontSize=13.sp,fontWeight=FontWeight.Bold)
-                Column(Modifier.align(Alignment.BottomStart).padding(6.dp)) {
+                val credit = LocalPlayerReveal.current
+                Column(Modifier.align(Alignment.BottomStart).padding(6.dp).then(
+                    if (credit == null) Modifier else Modifier.graphicsLayer {
+                        translationY = (1f - PlayerEase.transform(credit.value.coerceIn(0f, 1f))) * 12.dp.toPx()
+                    }
+                )) {
                     Text(title.ifBlank { "从曲库选择歌曲" },
                         Modifier.clip(CircleShape).background(Ink).padding(horizontal = 12.dp, vertical = 4.dp),
                         color = Snow, fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -185,8 +195,14 @@ internal fun PulsePlayer(
                 }
             }
         }
+        val reveal = LocalPlayerReveal.current
         val controls: @Composable (Modifier) -> Unit = { modifier ->
-            Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+            val panel = if (reveal == null) modifier else modifier.graphicsLayer {
+                val t = PlayerEase.transform(((reveal.value - .10f) / .90f).coerceIn(0f, 1f))
+                translationY = (1f - t) * 22.dp.toPx()
+                alpha = .35f + .65f * t
+            }
+            Column(panel, horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween) {
                     Row(Modifier.background(Ink.copy(.42f), CircleShape)) {
@@ -248,14 +264,15 @@ private fun PulseTimeline(modifier: Modifier, t: Transport, id: Long, uri: Uri?,
                           duration: Long, canSeek: Boolean, seek: (Long) -> Unit, glow:Color, advancing:Boolean, visible:Boolean) {
     val enabled = canSeek && duration > 0
     Column(modifier,verticalArrangement=Arrangement.SpaceEvenly,horizontalAlignment=Alignment.CenterHorizontally) {
-        Row(Modifier.fillMaxWidth(),Arrangement.SpaceEvenly,Alignment.CenterVertically) {
-            PulseKey(Icons.Rounded.Replay10, "后退十秒", if (enabled) ({ seek((position-10000).coerceAtLeast(0)) }) else null, disc=42.dp)
-            PulseKey(Icons.Rounded.SkipPrevious, "上一首", t.previous, disc=48.dp)
-            PulseKey(if(t.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                if(t.playing) "暂停" else "播放",t.toggle.takeIf { t.rows.isNotEmpty() },60.dp,60.dp)
-            PulseKey(Icons.Rounded.SkipNext, "下一首",t.next,disc=48.dp)
-            PulseKey(Icons.Rounded.Forward10, "前进十秒", if (enabled) ({ seek((position+10000).coerceAtMost(duration)) }) else null,disc=42.dp)
+        PlayerSeekRail(id,uri,position,duration,advancing,enabled,glow,Snow,seek,visible,t.index) { step ->
+            Row(Modifier.fillMaxWidth(),Arrangement.SpaceEvenly,Alignment.CenterVertically) {
+                PulseKey(Icons.Rounded.Replay10, "后退十秒", if (enabled) ({ step(-10000L) }) else null, disc=42.dp)
+                PulseKey(Icons.Rounded.SkipPrevious, "上一首", t.previous, disc=48.dp)
+                PulseKey(if(t.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    if(t.playing) "暂停" else "播放",t.toggle.takeIf { t.rows.isNotEmpty() },60.dp,60.dp)
+                PulseKey(Icons.Rounded.SkipNext, "下一首",t.next,disc=48.dp)
+                PulseKey(Icons.Rounded.Forward10, "前进十秒", if (enabled) ({ step(10000L) }) else null,disc=42.dp)
+            }
         }
-        PlayerSeekRail(id,uri,position,duration,advancing,enabled,glow,Snow,seek,visible,t.index)
     }
 }
