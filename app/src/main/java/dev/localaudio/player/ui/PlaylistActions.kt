@@ -102,7 +102,10 @@ internal fun PlaylistNameDialog(old: String, dismiss: () -> Unit, copyFrom:Strin
         text = {
             OutlinedTextField(raw, { raw = it }, singleLine = true, label = { Text("歌单名称") },
                 isError = raw.isNotEmpty() && error != null,
-                supportingText = { if (raw.isNotEmpty() && error != null) Text(error) })
+                supportingText = {
+                    val hint = if (raw.isBlank()) "请输入歌单名称" else error
+                    if (hint != null) Text(hint)
+                })
         },
         confirmButton = { TextButton({ save(name) }, enabled = error == null && name != old) { Text("保存") } },
         dismissButton = { TextButton(dismiss) { Text("取消") } })

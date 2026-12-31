@@ -464,7 +464,7 @@ private fun AlbumHero(
             } else {
                 Box(
                     modifier = Modifier
-                        .size(224.dp)
+                        .size(206.dp)
                         .clip(RoundedCornerShape(24.dp))
                         .background(Surface2)
                         .border(1.dp, Amber.copy(alpha = 0.28f), RoundedCornerShape(24.dp)),
