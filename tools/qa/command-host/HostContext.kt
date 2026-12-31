@@ -1,0 +1,6 @@
+package android.content
+import java.util.concurrent.CountDownLatch
+class Context { val applicationContext get()=this;val map=mutableMapOf<String,SharedPreferences>(); fun getSharedPreferences(k:String,f:Int)=map.getOrPut(k){SharedPreferences()} }
+class SharedPreferences {val m=mutableMapOf<String,Any>();val all:Map<String,Any> get()=m.toMap();fun getInt(k:String,d:Int)=(m[k] as? Int)?:d;fun getString(k:String,d:String?)=(m[k] as? String)?:d;fun edit()=Editor(this);class Editor(val p:SharedPreferences){val v=mutableMapOf<String,Any?>();fun putInt(k:String,x:Int)=apply{v[k]=x};fun putString(k:String,x:String?)=apply{v[k]=x};fun remove(k:String)=apply{v[k]=null};fun commit():Boolean{for ((k,x) in v)if(x==null)p.m.remove(k) else p.m[k]=x;return true};fun apply(){commit()}} }
+class Intent(val action:String,val extras:Map<String,Any?>?){fun getIntExtra(k:String,d:Int)=extras?.get(k) as? Int?:d;fun getStringExtra(k:String)=extras?.get(k) as? String;fun hasExtra(k:String)=extras?.containsKey(k)==true;fun getBooleanExtra(k:String,d:Boolean)=extras?.get(k) as? Boolean?:d}
+open class BroadcastReceiver{class Result{val done=CountDownLatch(1);fun finish(){done.countDown()}}; var result=Result();fun goAsync()=result;open fun onReceive(c:Context,i:Intent){}}

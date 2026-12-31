@@ -181,7 +181,7 @@ def main():
             summary["library"] = summarize(data["rounds"])
             require(len(data["search"]) == 2, "Missing search correctness checks")
             summary["search"] = data["search"]
-            require(len(data["extra"]) == 2, "Missing queue and size checks")
+            require(len(data["extra"]) == 4, "Missing library row, browser, queue or size checks")
             summary["extra"] = data["extra"]
             summary["performance"] = ("OVER_TARGET" if summary["library"]["observed_p95_over_target"]
                                       or summary["library"]["observed_row_over_target"] else "WITHIN_TARGET")

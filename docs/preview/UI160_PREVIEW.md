@@ -1,6 +1,6 @@
 # 澄音 1.6.0-preview.1 · 律动
 
-本地 UI 体验包，源码 1b0e63f，基于本地 RC6，未合入主线或协作方音频候选。参考 [Poweramp 官方播放页说明](https://forum.powerampapp.com/kb/en_us/guides/the-player-screen-aka-the-player-user-interface-player-ui-r53/) 的交互与布局，沿用澄音图标、代码与播放状态。未打包第三方截图或品牌资源。
+本地 UI 体验包，源码 1b0e63f，基于本地 RC6，未合入主线或协作方音频候选。参考第三方播放器的播放页交互与布局，沿用澄音图标、代码与播放状态。未打包第三方截图或品牌资源。
 
 ## 安装与操作
 

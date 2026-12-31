@@ -42,6 +42,8 @@ data class ExclusiveAttempt(
             "✗ ${sampleRate}Hz ${OboeNative.formatName(formatCode)} [$perf] → " +
                 if (actualSharingMode == 1) {
                     "实际为 SHARED(1)（实际 ${actualSampleRate}Hz ${OboeNative.formatName(actualFormatCode)} dev=$actualDeviceId），非独占（fail-closed）"
+                } else if (actualSharingMode == 0) {
+                    "实际 ${actualSampleRate}Hz ${OboeNative.formatName(actualFormatCode)} ${actualChannelCount}ch dev=$actualDeviceId，不符合请求，已关闭"
                 } else {
                     "open 失败 ${OboeNative.resultName(errorCode)} (code=$errorCode)"
                 }
@@ -63,7 +65,7 @@ object OutputStateStore {
     private val _state = MutableStateFlow(OutputState())
     val state: StateFlow<OutputState> = _state.asStateFlow()
 
-    fun update(transform: (OutputState) -> OutputState) {
+    @Synchronized fun update(transform: (OutputState) -> OutputState) {
         _state.value = transform(_state.value)
     }
 }

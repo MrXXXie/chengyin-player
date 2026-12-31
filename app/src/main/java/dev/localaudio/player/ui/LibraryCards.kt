@@ -85,6 +85,7 @@ internal fun AlbumCard(
     count: Int,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
     cover: @Composable () -> Unit
 ) {
     val shape = RoundedCornerShape(16.dp)
@@ -104,7 +105,7 @@ internal fun AlbumCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .padding(6.dp)
+                .padding(if (compact) 2.dp else 6.dp)
                 .clip(coverShape),
             contentAlignment = Alignment.Center
         ) {
@@ -113,7 +114,8 @@ internal fun AlbumCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 10.dp)
+                .padding(start = if (compact) 6.dp else 10.dp, end = if (compact) 6.dp else 10.dp,
+                    top = 2.dp, bottom = if (compact) 6.dp else 10.dp)
         ) {
             Text(
                 text = title,

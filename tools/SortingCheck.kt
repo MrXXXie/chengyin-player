@@ -46,6 +46,16 @@ fun main() {
     check(natural.compare("title9", "title1z") > 0)
     check(natural.compare("title9", "title9z") < 0)
     check(natural.compare("", "1") < 0)
+    // Equal-width decimal suffixes can use code-unit order, but earlier
+    // numeric runs, compatibility forms and unequal widths still need natural order.
+    check(natural.compare("Disc 02 - 009", "Disc 02 - 010") < 0)
+    check(natural.compare("Disc 10 - 001", "Disc 2 - 099") > 0)
+    check(natural.compare("Track ０1", "Track 01") == 0)
+    check(natural.compare("星河 末 09", "星河 末 9") == 0)
+    val added = listOf(Long.MAX_VALUE, 2L, Long.MIN_VALUE, 2L, 0L).mapIndexed { i, order ->
+        song(5 - i, "t$i").copy(addedOrder = order)
+    }
+    check(added.sortedWith(catalogueOrder).map { it.id } == listOf(3L, 1L, 2L, 4L, 5L))
     val mixed=List(10000) { song(it,listOf("曲目","東京","Song","夜")[it%4]+" "+it) }.shuffled()
     val ms=measureTimeMillis {
         val sorted=ids(SortField.TITLE,items=mixed)

@@ -24,6 +24,15 @@ class OfflineTraceProbe : Instrumentation() {
         val result = runCatching {
             val ctx = targetContext
             check(ctx.packageName == "dev.localaudio.player.qa.integration" && BuildConfig.DEBUG)
+            if (options.getString("playerUi") == "scrub") {
+                PlayerSeekUiProbe(this).run(report)
+                return@runCatching
+            }
+            options.getString("frames")?.let { suite ->
+                check(android.os.Build.HARDWARE in setOf("ranchu", "goldfish"))
+                MixerFrameProbe(this, report).run(suite)
+                return@runCatching
+            }
             options.getString("reliability")?.let { test ->
                 check(android.os.Build.HARDWARE in setOf("ranchu", "goldfish"))
                 val token = options.getString("token").orEmpty()
@@ -33,9 +42,23 @@ class OfflineTraceProbe : Instrumentation() {
                 report.appendLine("source=${BuildConfig.SOURCE_SHA} emulator only")
                 when (test) {
                     "grant", "saf", "release", "released" -> SafProbe(this, dir, report).run(test)
-                    "seed", "library" -> LibraryBenchmark(this, report,
-                        options.getString("rows", "10000").toInt()).run(test)
+                    "seed", "library", "home" -> {
+                        val count = options.getString("rows", "10000").toInt()
+                        if (test == "home") HomeBenchmark(this, count).measure(report)
+                        else {
+                            LibraryBenchmark(this, report, count).run(test)
+                            // Never touch appearance until the synthetic seed
+                            // and its full Room/cover checks have succeeded.
+                            if (test == "seed") options.getString("surface")?.let {
+                                HomeBenchmark(this, count).selectSurface(it)
+                            }
+                        }
+                    }
+                    "owner" -> OwnerAdmissionProbe(this, report).run()
+                    "albumwall" -> AlbumWallProbe(this, report).run(options.getString("rows", "10000").toInt())
                     "search" -> LibrarySearchProbe(this, report).run()
+                    "home-complete" -> HomeCompletionProbe(this).run(report)
+                    "memory" -> SearchMemoryProbe(this).measure(options.getString("surface").orEmpty(), report)
                     else -> error("Unknown suite")
                 }
                 report.appendLine("PASS $test")

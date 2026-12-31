@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <permission android:name="${applicationId}.permission.CONTROL_PLAYER" android:protectionLevel="signature" />
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <!-- 可选：读取本地目录封面（仅音乐资料管理中用户主动触发，本机处理，不上传）。 -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
@@ -36,6 +37,12 @@
                 android:resource="@xml/device_filter" />
         </activity>
 
+        <receiver android:name=".playback.CommandReceiver" android:exported="true"
+            android:permission="${applicationId}.permission.CONTROL_PLAYER">
+            <intent-filter>
+                <action android:name="dev.localaudio.player.API_COMMAND" />
+            </intent-filter>
+        </receiver>
         <service
             android:name=".playback.DirectService"
             android:exported="false"

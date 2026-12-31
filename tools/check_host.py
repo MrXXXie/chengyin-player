@@ -31,7 +31,7 @@ JVM_CHECKS = AUDIO_CHECKS + (
     "Maintenance", "Backup",
 )
 EXTRA_SOURCES = (
-    "ui/LibraryTabs.kt", "ui/LetterScale.kt",
+    "ui/LibraryTabs.kt", "ui/LetterScale.kt", "ui/AlbumWallLayout.kt",
     "data/TrackEntity.kt", "data/LibraryOrdering.kt", "data/AlbumRules.kt",
     "data/AlbumGrouping.kt", "data/MatchRules.kt", "data/LocalFallbacks.kt",
     "data/LocalArtworkPlan.kt", "data/CachePolicy.kt",

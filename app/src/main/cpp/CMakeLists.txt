@@ -16,6 +16,8 @@ target_link_libraries(oboeengine
 
 # dr_flac (public domain / MIT-0) direct FLAC decoder for bit-exact high-resolution USB output.
 add_library(flacdirect SHARED flacdirect.c)
+# Strip build-host paths from assertions and native source locations.
+target_compile_options(flacdirect PRIVATE "-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=chengyin/native")
 target_link_libraries(flacdirect log)
 
 # Per-ABI static archives produced from the pinned offline source with tools/prepare_lossless.sh.

@@ -3,6 +3,10 @@ package dev.localaudio.player.ui
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+/** A single adjustable control: compact its glyphs, not the transverse touch corridor. */
+internal fun letterTrackHeightDp(stops: Int, available: Float, minRow: Float): Float =
+    (maxOf(18f, minRow) * stops).coerceAtLeast(48f).coerceAtMost(available.coerceAtLeast(0f))
+
 /** Compact the labels, never the set of reachable groups. */
 internal class LetterScale(private val stops: Int, capacity: Int) {
     init { require(stops >= 2) }

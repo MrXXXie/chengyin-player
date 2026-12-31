@@ -106,12 +106,9 @@ private val SettingsThemeModes = listOf(
     "light" to "浅色"
 )
 
-private val SettingsStyleLabels = listOf("曜石黄铜", "纯净极简", "沉浸氛围")
-private val SettingsStyleHints = listOf(
-    "黄铜强调色 · 居中布局",
-    "黑白极简 · 圆润控件",
-    "封面氛围 · 左对齐布局"
-)
+// 与 Appearance 页共用同一份风格表，避免 3/5 标签不一致时静默改写用户选择。
+private val SettingsStyleLabels = LookStyleLabels
+private val SettingsStyleHints = LookStyleHints
 
 /**
  * 设置页：外观 / 播放 / 曲库与资料 / 输出与设备 四个分组。
@@ -311,7 +308,7 @@ internal fun SettingsScreen(
                         Spacer(Modifier.height(8.dp))
                         SettingsRow(
                             title = "调音台 · EQ 与耳机库",
-                            subtitle = "图形 EQ · AutoEq 耳机库 · 内置风格",
+                            subtitle = "图形 EQ · 耳机曲线库 · 内置风格",
                             icon = Icons.Rounded.GraphicEq,
                             onClick = onEq,
                             onClickLabel = "打开调音台"
@@ -435,45 +432,52 @@ private fun <T> SettingsSegmented(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        options.forEach { (value, label) ->
-            val isSelected = value == selected
-            Box(
+        options.chunked(3).forEach { row ->
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .clip(SettingsSegmentShape)
-                    .background(if (isSelected) SelectedTint else Surface2)
-                    .then(
-                        if (isSelected) {
-                            Modifier.border(1.dp, Amber.copy(alpha = 0.45f), SettingsSegmentShape)
-                        } else {
-                            Modifier
-                        }
-                    )
-                    .selectable(
-                        selected = isSelected,
-                        role = Role.RadioButton,
-                        onClick = { onSelect(value) }
-                    )
-                    .padding(horizontal = 6.dp, vertical = 8.dp),
-                contentAlignment = Alignment.Center
+                    .fillMaxWidth()
+                    .selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (isSelected) Amber else TextSecondary,
-                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                row.forEach { (value, label) ->
+                    val isSelected = value == selected
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clip(SettingsSegmentShape)
+                            .background(if (isSelected) SelectedTint else Surface2)
+                            .then(
+                                if (isSelected) {
+                                    Modifier.border(1.dp, Amber.copy(alpha = 0.45f), SettingsSegmentShape)
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .selectable(
+                                selected = isSelected,
+                                role = Role.RadioButton,
+                                onClick = { onSelect(value) }
+                            )
+                            .padding(horizontal = 6.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (isSelected) Amber else TextSecondary,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
         }
     }

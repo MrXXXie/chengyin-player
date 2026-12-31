@@ -7,11 +7,8 @@ import dev.localaudio.player.audio.EqBandType
 import org.json.JSONObject
 
 /**
- * Open headphone EQ library: 736 AutoEq parametric-EQ presets from the oratory1990
- * measurement set (https://github.com/jaakkopasanen/AutoEq, MIT).
- * We intentionally do NOT ship the FiiO Control Web mirror's remote headphone data:
- * that repo only proxies FiiO's cloud API (/measurement, /target) and its page assets
- * belong to FiiO; AutoEq provides an openly licensed local database instead.
+ * Local headphone EQ library: 736 parametric-EQ presets bundled offline.
+ * No network access is required.
  */
 object HeadphoneLibrary {
     @Volatile
@@ -70,9 +67,9 @@ object HeadphoneLibrary {
                 val root = JSONObject(text)
                 val meta = root.optJSONObject("meta")
                 cachedMeta = Meta(
-                    name = meta?.optString("name", "AutoEq 耳机库") ?: "AutoEq 耳机库",
-                    source = meta?.optString("source", "https://github.com/jaakkopasanen/AutoEq") ?: "",
-                    license = meta?.optString("license", "MIT") ?: "MIT",
+                    name = meta?.optString("name", "耳机均衡库") ?: "耳机均衡库",
+                    source = meta?.optString("source", "") ?: "",
+                    license = meta?.optString("license", "") ?: "",
                     count = meta?.optInt("count", 0) ?: 0
                 )
                 val arr = root.optJSONArray("headphones")
@@ -102,7 +99,7 @@ object HeadphoneLibrary {
                                 kind = o.optString("category"),
                                 preampDb = o.optDouble("preamp", 0.0).toFloat(),
                                 bands = bands,
-                                note = o.optString("source", "AutoEq (oratory1990)")
+                                note = o.optString("source", "内置曲线")
                             )
                         )
                     }
@@ -114,6 +111,57 @@ object HeadphoneLibrary {
             cached = list
             return list
         }
+    }
+
+    private fun hasExtensions(context: Context): Boolean = try {
+        EqCatalog.available(context.assets.list("eq").orEmpty().asList())
+    } catch (_: java.io.IOException) {
+        false
+    }
+
+    internal suspend fun find(context: Context, id: String): DspPreset? {
+        builtinStyles.firstOrNull { it.id == id }?.let { return it }
+        load(context).firstOrNull { it.id == id }?.let { return it }
+        val job = kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]
+        if (!hasExtensions(context)) return null
+        return findCatalogPreset(id, { if (job?.isActive == false) throw kotlinx.coroutines.CancellationException() }) {
+            context.assets.open("eq/$it.tsv.gz.bin")
+        }
+    }
+
+    internal suspend fun page(context: Context, legacy: List<DspPreset>, query: String, category: String,
+                              page: Int, stars: Set<String>, imports: Set<String>, active: String): Pair<DspPreset?, List<DspPreset>> {
+        val job = kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]
+        val matches = ArrayList<DspPreset>(61)
+        var skip = page * 60
+        var selected: DspPreset? = null
+        var display = false
+        val starKeys = stars.mapTo(HashSet(), CatalogPresetId::canonical)
+        val importKeys = imports.mapTo(HashSet(), CatalogPresetId::canonical)
+        val activeKey = CatalogPresetId.canonical(active)
+        fun accept(id: String, name: String, brand: String, kind: String): Boolean {
+            if (job?.isActive == false) throw kotlinx.coroutines.CancellationException()
+            val hit = when (category) {
+                "全部" -> true
+                "收藏" -> id in starKeys
+                "已导入" -> id in importKeys
+                else -> category == kind
+            } && (name.contains(query, true) || brand.contains(query, true))
+            display = hit && matches.size < 61 && skip-- <= 0
+            return display || id == activeKey
+        }
+        fun emit(p: DspPreset): Boolean {
+            if (p.id == activeKey) selected = p
+            if (display) matches.add(p)
+            return matches.size < 61 || (selected == null && ':' in activeKey)
+        }
+        for (p in legacy) if (accept(p.id,p.name,p.brand,p.kind)) emit(p)
+        if (!hasExtensions(context)) return selected to matches
+        for ((i, file) in EqCatalog.files.withIndex()) {
+            if (matches.size >= 61 && (selected != null || ':' !in activeKey)) break
+            context.assets.open("eq/$file.tsv.gz.bin").use { EqCatalog.read(it, i == 0, ::accept, ::emit) }
+        }
+        return selected to matches
     }
 
     fun meta(context: Context): Meta? {

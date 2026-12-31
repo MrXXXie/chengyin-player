@@ -4,6 +4,11 @@ import java.text.Collator
 import java.text.Normalizer
 import java.util.Locale
 
+internal val catalogueOrder = Comparator<TrackEntity> { a, b ->
+    val order = a.addedOrder.compareTo(b.addedOrder)
+    if (order != 0) order else a.id.compareTo(b.id)
+}
+
 internal enum class SortField(val label: String) {
     TITLE("歌曲名"), ARTIST("歌手"), ALBUM("专辑"), FILE("文件名"),
     LENGTH("时长"), YEAR("年份"), NUMBER("碟号和曲序"), GROUP("名称")
@@ -51,8 +56,12 @@ internal class NaturalText(locale: Locale = Locale.getDefault()) {
         if (a.isNotEmpty() && b.isNotEmpty() && a.last() in '0'..'9' && b.last() in '0'..'9') {
             var start = a.lastIndex
             while (start > 0 && a[start - 1] in '0'..'9') start--
-            if ((start == 0 || a[start - 1].code < 128) && b.length > start &&
-                a.regionMatches(0, b, 0, start) && (start until b.length).all { b[it] in '0'..'9' }) {
+            var other = b.lastIndex
+            while (other > 0 && b[other - 1] in '0'..'9') other--
+            if (other == start && (start == 0 || a[start - 1].code < 128) && a.regionMatches(0, b, 0, start)) {
+                // Equal-width decimal runs have the same order as their code
+                // units. Compare directly without allocating ranges or tokens.
+                if (a.length == b.length) return a.compareTo(b)
                 var i = start
                 var j = start
                 while (i < a.length && a[i] == '0') i++
@@ -93,11 +102,18 @@ internal class NaturalText(locale: Locale = Locale.getDefault()) {
 internal class LibraryOrdering(private val order: BrowseOrder, locale: Locale = Locale.getDefault()) {
     private val natural = NaturalText(locale)
     private fun direction(c: Int) = if (order.descending) -c else c
-    private fun unknown(text: String) = text.isBlank() || text in placeholders
+    private fun unknown(text: String): Boolean {
+        // All placeholders end in a non-digit; no blank check or hashing
+        // required on the hot path for numbered tracks.
+        if (text.isNotEmpty() && text[text.lastIndex] in '0'..'9') return false
+        return text.isBlank() || text in placeholders
+    }
 
     fun text(a: String, b: String): Int {
         if (a == b) return 0
-        if (unknown(a) || unknown(b)) return unknown(a).compareTo(unknown(b))
+        val missingA = unknown(a)
+        val missingB = unknown(b)
+        if (missingA || missingB) return missingA.compareTo(missingB)
         return direction(natural.compare(a, b))
     }
 

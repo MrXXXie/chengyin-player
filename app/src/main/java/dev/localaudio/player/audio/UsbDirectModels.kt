@@ -63,9 +63,15 @@ object UsbDirectStore {
     private val _state = MutableStateFlow(UsbDirectState())
     val state: StateFlow<UsbDirectState> = _state.asStateFlow()
 
+    internal val outputGate = SystemOutputGate()
+
     @Synchronized
     fun update(transform: (UsbDirectState) -> UsbDirectState) {
-        _state.value = transform(_state.value)
+        val previous = _state.value
+        val next = transform(previous)
+        if ((previous.enabled || previous.active) != (next.enabled || next.active))
+            outputGate.selectUsb(next.enabled || next.active)
+        _state.value = next
     }
 
     fun snapshot(): UsbDirectState = _state.value

@@ -16,6 +16,9 @@ internal data class ArtistSummary(
     val albumKeys: List<AlbumKey>
 )
 
+/** Search and the home counters do not need every album and its member IDs. */
+internal data class ArtistCount(val name: String, val count: Int)
+
 /** 归属某位歌手的专辑引用（含展示字段与成员曲目 ID）。 */
 internal data class ArtistAlbumRef(
     val key: AlbumKey,
@@ -73,24 +76,44 @@ internal object ArtistIndex {
         memberIds = members.map { it.id }
     )
 
+    private fun credits(tracks: List<TrackEntity>, countOnly: Boolean = false): Map<String, Credit> {
+        // fold -> 展示名 / 曲目 ID 集合（保持首次出现顺序）
+        val names = LinkedHashMap<String, Credit>()
+        val repeated = HashMap<String, List<Credit>>()
+        for (track in tracks) {
+            val credits = repeated.getOrPut(track.artist) {
+                artistsOf(track).mapNotNull { raw ->
+                    val fold = AlbumGrouping.fold(raw)
+                    if (fold.isEmpty()) null else names.getOrPut(fold) { Credit(raw.trim()) }
+                }.distinct() // one folded name per track, even for repeated or aliased tags
+            }
+            for (i in credits.indices) {
+                val credit = credits[i]
+                if (countOnly) credit.count++ else credit.ids.add(track.id)
+            }
+        }
+        return names
+    }
+
+    private class Credit(val name: String) {
+        var count = 0
+        val ids = LinkedHashSet<Long>()
+    }
+
+    // Only the Room projection (one row per primary key) can count without
+    // materializing every artist's ordered set of boxed track IDs.
+    fun counts(tracks: List<TrackEntity>, uniqueIds: Boolean = false): List<ArtistCount> =
+        credits(tracks, uniqueIds).entries.sortedBy { it.key }.map {
+            ArtistCount(it.value.name, if (uniqueIds) it.value.count else it.value.ids.size)
+        }
+
     /**
      * 构建歌手列表。只包含在曲库曲目 artist 字段中实际出现的歌手；
      * 仅作为 albumArtist 出现、没有演唱曲目的名字不会单列。
      */
     fun build(tracks: List<TrackEntity>, albumIndex: AlbumIndex): List<ArtistSummary> {
         val tracksById = tracks.associateBy { it.id }
-        // fold -> 展示名 / 曲目 ID 集合（保持首次出现顺序）
-        val names = LinkedHashMap<String, String>()
-        val idsByArtist = HashMap<String, LinkedHashSet<Long>>()
-        for (track in tracks) {
-            for (raw in artistsOf(track)) {
-                val fold = AlbumGrouping.fold(raw)
-                if (fold.isEmpty()) continue
-                names.putIfAbsent(fold, raw.trim())
-                idsByArtist.getOrPut(fold) { LinkedHashSet() }.add(track.id)
-            }
-        }
-
+        val names = credits(tracks)
         // 一次遍历专辑索引，算好每张专辑的归属歌手折叠加集合。
         val albumsToOwners = ArrayList<Pair<ArtistAlbumRef, Set<String>>>()
         for (key in albumIndex.keys) {
@@ -115,11 +138,11 @@ internal object ArtistIndex {
             }
         }
 
-        return names.map { (fold, displayName) ->
+        return names.map { (fold, credit) ->
             val albums = albumsByArtist[fold].orEmpty().sortedWith(albumOrder)
             ArtistSummary(
-                name = displayName,
-                trackIds = idsByArtist[fold].orEmpty().toList(),
+                name = credit.name,
+                trackIds = credit.ids.toList(),
                 albumKeys = albums.map { it.key }
             )
         }.sortedWith(artistOrder)

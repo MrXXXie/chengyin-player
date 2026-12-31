@@ -1,0 +1,13 @@
+{
+  "LICENSE": "fb981668c18a279e285fc4d83fba1e836cc84dd4daa73c9697d3cfd2d8aca6e0",
+  "NOTICE": "e9e3812f7bd80d473f759f518f2379aa1f4ac6228b52545e5350d216e3c7c979",
+  "THIRD_PARTY_NOTICES.md": "fea417d4ea5bffbe5086a4ebdda377cbbf27857142d54a4f018669b53b3aab68",
+  "app/src/main/assets/eq/LICENSE.txt": "a6e96e96a51b5bd7df0b926c325f7cef267064bc4b3c013a61a7565521a6a77a",
+  "app/src/main/assets/eq/NOTICE.txt": "0753f6c15243a22806f37480a9e8b353572f741d48b378378b11c153afc0db92",
+  "docs/CODECS.md": "6ff224a80195045709c073cabd23036083d09a578956804bcb9df741fe258e78",
+  "licenses/Apache-2.0.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+  "licenses/AutoEq-LICENSE.txt": "a6e96e96a51b5bd7df0b926c325f7cef267064bc4b3c013a61a7565521a6a77a",
+  "licenses/codecs.cdx.json": "e5e4547ff5c5684920c0d7c5e23c4290328ec0f455cf7cd3e5ca474bfecf1b49",
+  "licenses/ffmpeg-9.1-COPYING.LGPLv2.1.txt": "246041b6ecf9bc32d718a62c57877c78b5eb397b6467e74ed7ae2626ab189c30",
+  "licenses/wavpack-5.9.0-COPYING.txt": "1703dd391c9b422910287add8483a27d9bead0b0b5ccd6d5017e995a7192b3e2"
+}

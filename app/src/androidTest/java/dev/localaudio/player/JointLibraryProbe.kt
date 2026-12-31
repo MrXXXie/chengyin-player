@@ -3,12 +3,13 @@ package dev.localaudio.player
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
-import android.graphics.Bitmap
 import android.os.Bundle
 import android.os.SystemClock
-import android.util.LruCache
 import android.view.accessibility.AccessibilityNodeInfo as Node
 import dev.localaudio.player.audio.UsbDirectStore
+import dev.localaudio.player.data.EnrichmentStore
+import dev.localaudio.player.ui.peekSleeve
+import java.io.File
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 
@@ -25,12 +26,6 @@ internal class JointLibraryProbe(
     private var returns = 0
     private var activeReturns = 0
     private val covers = mutableSetOf<Long>()
-
-    @Suppress("UNCHECKED_CAST")
-    private val art by lazy {
-        Class.forName("dev.localaudio.player.ui.ArtworkKt").getDeclaredField("artCache")
-            .apply { isAccessible = true }.get(null) as LruCache<String, Bitmap>
-    }
 
     private fun click(label: String) = ui.click(ui.await(label) {
         it.contentDescription?.toString() == label || it.text?.toString() == label
@@ -53,10 +48,19 @@ internal class JointLibraryProbe(
         if (before && playing()) active++
         queries++
         val end = SystemClock.uptimeMillis() + 5000
-        while (art.snapshot().none { (k, v) ->
-            k.startsWith("$id|") && k.contains("/cy-qa-covers/$album.png|") &&
-                !v.isRecycled && v.width > 0 && v.height > 0
-        }) {
+        // Preview 9 shares explicit covers by file, not by track ID. Check
+        // both the ID-to-file binding and the actual decoded fixture. peekSleeve
+        // can only read an existing cache entry; never load it from this probe.
+        val file = File(context.filesDir, "cy-qa-covers/$album.png")
+        val color = 0xff000000.toInt() or ((album * 45671) and 0xffffff) // LibraryBenchmark.seed
+        while (true) {
+            if (EnrichmentStore.items.value[id]?.coverFile == file.path && file.isFile) {
+                val art = peekSleeve(id, null, file.path)
+                if (art != null && !art.isRecycled && art.width > 0 && art.height > 0) {
+                    check(art.getPixel(art.width / 2, art.height / 2) == color) { "Wrong cover for $key" }
+                    break
+                }
+            }
             check(SystemClock.uptimeMillis() < end) { "No decoded cover for $key" }
             SystemClock.sleep(25)
         }

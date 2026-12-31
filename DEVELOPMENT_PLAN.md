@@ -1,10 +1,38 @@
 # 澄音 CHENGYIN 长期开发计划与接手指南
 
+## 1.6.0 Preview 13 · 45 · 独立预览包
+
+下一轮以整合版独立复测。优先检查同采样率切设备时的增益及转场、首页窗口覆盖与返回、低内存重建和分类结果完整性。 [性能报告](docs/P10_HOME_REVIEW.md) · [交互与音频整合](docs/P12_HANDOFF.md)
+
+## 1.6.0 Preview 12 · 44 · 整合草稿
+
+交叉审查以 Preview 10 的 `74c9192` 为基线。先对照 [整合交接](docs/P12_HANDOFF.md) 核对并行专项，再验证返回路径、队列身份、歌词跟随和大字体交互。
+
+## 1.6.0 Preview 11 QA · 43（本地独立候选）
+
+冻结应用源码 `948e496`，见 [本轮验收与下一步](docs/P11_EVOLUTION.md)。四轮真实模拟迭代、音频安全/源完整性门及软件门已验证；实体 DAC 逐位与无爆音仍待本候选实测，正式发布 NO-GO。先完成真实同签数据升级及硬件安全门，再做多轮性能与发布复验。
+
+## 1.6.0 Preview 10 · 42
+
+优先验证键盘展开时搜索按钮高度和专辑计数、设备预设提示、CUE 边界、系统混音与独占旁路。
+
 > **1.6.0-preview.9 / 41** · 冻结源码 `5efbabb` · [独立验收](qa/preview9/README.md) · [历史交接](docs/preview/README.md)。软件和模拟器覆盖范围内通过，真机与发布门禁未完成。
 
 **开发者和 AI 接手时先读本文件。** 这里维护下一项任务、阶段顺序和进入下一阶段的条件。每次交接更新本页顶部。具体断言在[路线图](ROADMAP.md)，完成证据在[进度台账](CHENGYIN_PROGRESS.md)，发布条件在[发布清单](docs/RELEASE_CHECKLIST.md)。
 
 ## 当前交接点
+
+**[P10-QA / M1–M4 · #8](https://github.com/MrXXXie/chengyin-player/issues/8) · [独立复核与实测](docs/P10_HOME_REVIEW.md) · [前端评审稿](docs/P10_UI_PLAN.md)**。按用户优先级，先复核 #7 及音频联合长跑，再优化默认首页；不扩产品功能。vegetablerich / Codex 独立分支 `perf/p10-home-audio-review`，基线 `74c91925c594abd0d411352a48e672726589c5a2`，冻结应用及测试 `a3d16b7182cfe8e0075302bae173547efe660286`，其后仅交接文档。未改变 #7 或 [Preview 12 整合分支 #9](https://github.com/MrXXXie/chengyin-player/pull/9)。
+
+- 先复核同速异策略的暂停重建，再查首页复用窗口、返回路径与分阶段搜索。1/3/5 万首首页共 18 轮通过可见 ≤2 秒和热搜 P95 ≤150 ms；直接曲库、首搜长尾及 M4 峰值未关闭。
+- 下轮优先分析 3 万首搜索、万首滚动与回收前的峰值，再验小屏大字。整合 #9 时保留其输出归属门禁和界面覆盖状态，按报告解决 PlayerApp 冲突并重跑；不要整体覆盖。真机、DAC、签名及发布独立保留。独立工作树可切回上述基线，不需迁移。
+
+### 前一轮 · Preview 9
+
+**[M1–M4 / P9-COLD · #5](https://github.com/MrXXXie/chengyin-player/issues/5) · [实测与复验](docs/P9_LIBRARY_COLD.md)**（vegetablerich / Codex，独立分支 `perf/p9-first-search-startup-memory`，待交叉复核）。按用户优先级先做音频联合回归与曲库性能，未认领 U1–U4 或硬件验收。基线 `f253a0d20c24db5124e1a96e362e060d8b4f9c3b`，冻结应用及测试 `3af6f8de7207b1dffa06e80e5d6b6450b188bf30`。本次交接仅文档，不改变 Preview 9 发布状态。
+
+- 先复核 Room 投影、检索等价性及过期结果，再核对两次完整联合测试和双入口 1/3/5 万首数据。直接曲库热搜回退已改善，但仍有超时，搜索后短时 PSS 未解决完。优先继续查默认首页与回收前峰值；真机、A05、签名和发布门禁保留。
+- 回退在独立工作树切回上述基线，不迁移数据、不改主线。以下为原 Preview 9 交接。
 
 开发从 `origin/main` 新建独立分支。Preview 9 的应用基线是 `5efbabb`，交接与来源见 [PR #4](https://github.com/MrXXXie/chengyin-player/pull/4) 和[分支索引](CONTRIBUTING.md)。先读 [Preview 9 验收摘要](qa/preview9/README.md)和[遗留清单](qa/preview9/TODO.md)。P8 仅有升级样本与 P9 交互回归，未认定 P8 独立验收完成。后续优先关闭 U1–U4、A05 缺口，M2 补同条件多轮数据。未经维护者批准不合并或发布。
 

@@ -90,8 +90,12 @@ class DirectService : Service() {
 
     override fun onBind(intent: Intent?) = null
 
+    private val commandToken = Any()
+
     override fun onCreate() {
         super.onCreate()
+        CommandReceiver.endSession(commandOwner)
+        commandOwner = commandToken
         val notifications = getSystemService(NotificationManager::class.java)
         notifications.createNotificationChannel(NotificationChannel("direct", "USB 直连播放", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java)
@@ -131,10 +135,16 @@ class DirectService : Service() {
                     val paused=state.paused
                     val title=state.title
                     if (active && state.focusRequest != 0L) {
+                        // A probe admitted before the user selected USB may still be inside nativeOpen.
+                        // Wait off the critical audio path; never run a second backend in that window.
+                        UsbDirectStore.outputGate.awaitProbeClose()
+                        val live = UsbDirectStore.snapshot()
+                        if (!live.enabled || !live.active || live.focusRequest != state.focusRequest) return@collectLatest
                         if (!requestFocus()) {
                             endLease()
                             UsbDirectPlayer.pause("未获音频焦点，请稍后手动重试")
                         } else if (maintainLease()) {
+                            PlaybackService.beforeDirectGrant()
                             UsbDirectPlayer.grant(state.focusRequest)
                         }
                         return@collectLatest
@@ -182,6 +192,8 @@ class DirectService : Service() {
     }
 
     override fun onDestroy() {
+        CommandReceiver.endSession(commandToken)
+        if (commandOwner === commandToken) commandOwner = null
         scope.cancel()
         if (UsbDirectStore.snapshot().active) UsbDirectPlayer.interrupt("直连服务已结束，请手动继续")
         try {
@@ -194,6 +206,9 @@ class DirectService : Service() {
     }
 
     companion object {
+        internal var commandOwner: Any? = null
+            private set
+
         fun start(context:Context) {
             context.startForegroundService(Intent(context, DirectService::class.java))
         }

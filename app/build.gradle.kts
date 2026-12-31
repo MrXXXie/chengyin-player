@@ -52,13 +52,13 @@ android {
         if (qaBuild) {
             testInstrumentationRunner = "dev.localaudio.player.OfflineTraceProbe"
         }
-        versionCode = 41
+        versionCode = 45
         require(revision == "unknown" || revision.matches(Regex("[0-9a-f]{40}")))
         buildConfigField("String", "SOURCE_SHA", "\"$revision\"")
         buildConfigField("int", "SCHEMA_VERSION", "1")
         manifestPlaceholders["traceRevision"] = revision
         manifestPlaceholders["traceCode"] = versionCode.toString()
-        versionName = "1.6.0-preview.9"
+        versionName = "1.6.0-preview.13"
         manifestPlaceholders["appLabel"] = "澄音"
         ndk {
             val qaAbi = providers.gradleProperty("qaAbi").orNull
@@ -109,7 +109,7 @@ android {
             // QA 验收包：-Pqa=true 时使用独立包名 dev.localaudio.player.qa.integration，与资料验收隔离。
             if (qaBuild) {
                 applicationIdSuffix = ".qa.integration"
-                manifestPlaceholders["appLabel"] = "澄音 1.6 P9"
+                manifestPlaceholders["appLabel"] = "澄音 1.6 P13"
             }
         }
         release {
@@ -145,6 +145,7 @@ kotlin {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
@@ -204,5 +205,64 @@ val syncLegalAssets = tasks.register<Sync>("syncLegalAssets") {
     }
     into(layout.buildDirectory.dir("generated/legalAssets/legal"))
 }
-android.sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/legalAssets").get().asFile)
-tasks.named("preBuild").configure { dependsOn(syncLegalAssets) }
+// No inherited QA catalogue, even when using the QA package ID. Private data is a separate
+// explicit local comparison mode; distribution builds are empty of unreviewed EQ datasets.
+val privateEqQa = providers.gradleProperty("privateEqQa").orNull.let {
+    require(it == null || it == "false" || it == "true") { "invalid privateEqQa" }; it == "true"
+}
+require(!privateEqQa || qaBuild) { "privateEqQa requires -Pqa=true" }
+val gateScript = rootProject.file("tools/publicdist/gate.py")
+val pythonCommand = providers.gradleProperty("publicGatePython").orNull?.let { listOf(it) }
+    ?: if (System.getProperty("os.name").startsWith("Windows", true)) listOf("py", "-3") else listOf("python3")
+fun publicGate(vararg args:String) {
+    val process = ProcessBuilder(pythonCommand + listOf("-B",gateScript.absolutePath) + args)
+        .directory(rootProject.projectDir).inheritIO().start()
+    check(process.waitFor() == 0) { "Public distribution gate failed (see audit above)." }
+}
+val curatedAssets = tasks.register<Sync>("stageEqAssets") {
+    from("src/main/assets") { include("headphones.json","eq/NOTICE.txt","eq/LICENSE.txt") }
+    into(layout.buildDirectory.dir("generated/eqAssets-public"))
+}
+val auditPublicInputs = tasks.register("auditPublicInputs") {
+    doLast { publicGate("inputs", rootProject.projectDir.absolutePath) }
+}
+// No release source set can ever reference private assets, even via raw AGP task names.
+// Replace (do not append to) the AGP default main asset root.
+android.sourceSets.getByName("main").assets.setSrcDirs(listOf(curatedAssets.map { it.destinationDir },layout.buildDirectory.dir("generated/legalAssets")))
+tasks.named("preBuild").configure { dependsOn(curatedAssets, syncLegalAssets, auditPublicInputs) }
+if (privateEqQa) {
+    // SourceSet.srcDir rejects Provider directly (AGP); pass the concrete directory
+    // also used by Sync. Explicit dependency below retains generation before merge.
+    val privateDebugAssetDir = layout.buildDirectory.dir("generated/eqReferences-privateDebug").get().asFile
+    val privateDebugAssets = tasks.register<Sync>("stagePrivateQaDebugEqAssets") {
+        from("src/main/assets") {
+            include("eq/parametric_profiles.tsv.gz.bin","eq/preset_library.tsv.gz.bin")
+        }
+        into(privateDebugAssetDir)
+    }
+    android.sourceSets.getByName("debug").assets.srcDir(privateDebugAssetDir)
+    tasks.named("preBuild").configure { dependsOn(privateDebugAssets) }
+}
+// Audit the *actual* package artifact even if the AGP packaging task is UP-TO-DATE.
+// SingleArtifact providers follow AGP output locations for both APK and AAB variants.
+androidComponents.onVariants { v ->
+    if (v.buildType != "debug" || !privateEqQa) {
+        val suffix = v.name.replaceFirstChar { it.uppercaseChar() }
+        val apkOutput = v.artifacts.get(com.android.build.api.artifact.SingleArtifact.APK)
+        val bundleOutput = v.artifacts.get(com.android.build.api.artifact.SingleArtifact.BUNDLE)
+        val auditApk = tasks.register("audit"+suffix+"PublicApk") {
+            dependsOn(apkOutput)
+            doLast {
+                val apks = apkOutput.get().asFile.walkTopDown().filter { it.isFile && it.extension=="apk" }.toList()
+                require(apks.isNotEmpty()) { "no APK to audit" }
+                apks.forEach { publicGate("check","apk",it.absolutePath) }
+            }
+        }
+        val auditBundle = tasks.register("audit"+suffix+"PublicBundle") {
+            dependsOn(bundleOutput)
+            doLast { publicGate("check","aab",bundleOutput.get().asFile.absolutePath) }
+        }
+        tasks.matching { it.name=="assemble"+suffix }.configureEach { dependsOn(auditApk) }
+        tasks.matching { it.name=="bundle"+suffix }.configureEach { dependsOn(auditBundle) }
+    }
+}

@@ -9,7 +9,7 @@ from zipfile import ZipFile
 ROOT = Path(__file__).resolve().parents[1]
 AUDIO = ROOT / "app/src/main/java/dev/localaudio/player/audio"
 CHECKS = ("DirectControl", "TrackQueue", "DirectPcm", "DirectHealth", "Dsd", "Spectrum", "Meter", "AiffLayout", "DstBoundary", "DecodeAhead", "PlaybackState")
-SOURCES = ("DecodeAhead", "DirectControl", "UsbDirectModels", "../playback/TrackQueue", "../data/ImportPolicy", "DirectSeek", "WavLayout", "AiffLayout", "LeftAlignedPcm", "DirectHealth", "DsdFiles", "SacdImage", "NativeDsdOutput", "SpectrumAnalyzer")
+SOURCES = ("DecodeAhead", "DirectControl", "UsbDirectModels", "SystemOutputGate", "../playback/TrackQueue", "../data/ImportPolicy", "DirectSeek", "WavLayout", "AiffLayout", "LeftAlignedPcm", "DirectHealth", "DsdFiles", "SacdImage", "NativeDsdOutput", "SpectrumAnalyzer")
 
 
 def unique(directory, pattern):

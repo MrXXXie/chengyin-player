@@ -87,10 +87,11 @@ internal fun Modifier.queueSwipe(identity:String, reveal:(Boolean)->Unit):Modifi
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun QueueCommands(next:(()->Unit)?, end:(()->Unit)?, save:(()->Unit)?, remove:(()->Unit)?) {
-    Row(Modifier.fillMaxWidth().background(Surface2).horizontalScroll(rememberScrollState())
-        .padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically) {
+    FlowRow(Modifier.fillMaxWidth().background(Surface2)
+        .padding(horizontal=6.dp), verticalArrangement=Arrangement.Center) {
         if(next!=null) TextButton(next) { Text("排在当前曲后") }
         if(end!=null) TextButton(end) { Text("移至队尾") }
         if(save!=null) TextButton(save) { Text("加入歌单") }

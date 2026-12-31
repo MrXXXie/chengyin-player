@@ -96,7 +96,7 @@
 ### 7.1 USB DAC 直连下的应用内 PEQ DSP
 
 - **系统音效与独占的关系确认**：Android `AudioEffect`/系统均衡器/Dolby 挂在 AudioFlinger/系统混音链路上；USB DAC 直连使用 usbdac 独占接口、绕过 AudioFlinger，因此系统音效无法挂到该链路。**但应用内自建 DSP 可以在写入 usbdac 之前处理 PCM**，因此 USB 独占下 DSP 可行（PCM 源）；代价是输出不再是源码位精确，界面与日志明确标注“非源码位精确”。DSD/DoP 不做 PCM 转换，DSP 自动旁路以保持无损。
-- **真机测试（Sennheiser HD 600 AutoEq 预设）**：在调音台 → 耳机库搜索并点击 `Sennheiser HD 600`（头戴，10 段，前级 -6.3 dB），界面显示 `DSP 开 / DSP 生效` 与响应曲线。播放 96 kHz/24-bit WAV：
+- **真机测试（Sennheiser HD 600 耳机预设）**：在调音台 → 耳机库搜索并点击 `Sennheiser HD 600`（头戴，10 段，前级 -6.3 dB），界面显示 `DSP 开 / DSP 生效` 与响应曲线。播放 96 kHz/24-bit WAV：
   - 日志：`progress ... written=3456000 playedFrames=... bp=Verified dsp=Sennheiser HD 600 clipped=0`；`EOF written=3456000`；`done drained=true bp=Verified`；`negotiated ... wire=96000Hz/2ch/24bit subslot=3B enc=PCM if=1/alt=2 rateDiffers=false`。
   - 界面胶囊：`DSP · Sennheiser HD 600 · Verified`；证据卡 `位=应用内 PEQ · Sennheiser HD 600（非源码位精确）`、`CRC = 写入 DAC 的 DSP PCM CRC32=AF070FF8（非环回）`。
   - **独立参考复算逐字节一致**：按 Kotlin 实际精度（preset JSON 数值先转 Float32，系数与滤波状态用 Double，TDF-II 级联，前级 -6.3f，输出 Float32→24-bit 并 `floor(x+0.5)`）对同一 WAV 离线模拟，得到 `AF070FF8`，与真机写入 DAC 的 3,456,000 字节 CRC32 完全一致；`clipped=0`。说明 PEQ 系数、声道状态、写 DAC 字节序与 CRC 计算均正确。
@@ -105,9 +105,8 @@
 
 ### 7.2 耳机库与调音台 UI
 
-- `app/src/main/assets/headphones.json` 收录 AutoEq（oratory1990 测量）736 款耳机 PEQ：522 头戴 + 212 入耳 + 2 平头/真无线；每款含 Preamp 与 10 段 PK/LSC/HSC 的 Fc/Gain/Q。
-- 真机 UI 验证：调音台显示“耳机库 736 款 · AutoEq”；图形 EQ 页 10 段柱状滑杆、前级滑杆、全部归零/自动前级/平直关闭；耳机库页搜索 `HD 600` 返回 `Sennheiser HD 600`，点击后 `DSP 开 / DSP 生效`、显示响应曲线与 10 段参数；搜索框、分类筛选（全部/头戴/入耳/平头/真无线）、恢复默认、频段细调入口、内置风格可用。
-- 启动与渲染未崩溃；AutoEq MIT 许可与署名已写入 `NOTICE`、`THIRD_PARTY_NOTICES.md` 与 `licenses/AutoEq-LICENSE.txt`。
+- `app/src/main/assets/headphones.json` 收录 736 款耳机 PEQ：522 头戴 + 212 入耳 + 2 平头/真无线；每款含 Preamp 与 10 段 PK/LSC/HSC 的 Fc/Gain/Q。
+- 真机 UI 验证：调音台显示“耳机库 736 款”；图形 EQ 页 10 段柱状滑杆、前级滑杆、全部归零/自动前级/平直关闭；耳机库页搜索 `HD 600` 返回 `Sennheiser HD 600`，点击后 `DSP 开 / DSP 生效`、显示响应曲线与 10 段参数；搜索框、分类筛选（全部/头戴/入耳/平头/真无线）、恢复默认、频段细调入口、内置风格可用。
 
 ### 7.3 全屏逐字歌词（实现，真机目视待补）
 

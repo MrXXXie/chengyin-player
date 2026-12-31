@@ -5,8 +5,13 @@ import android.icu.text.Transliterator
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo as Node
+import androidx.room.Room
 import dev.localaudio.player.audio.UsbDirectStore
+import dev.localaudio.player.data.AppDatabase
+import dev.localaudio.player.data.AlbumGrouping
+import dev.localaudio.player.data.ArtistIndex
 import dev.localaudio.player.data.LibraryRepository
+import dev.localaudio.player.data.libraryRows
 import dev.localaudio.player.data.TrackEntity
 import dev.localaudio.player.data.TrackEnrichment
 import dev.localaudio.player.data.looksLikeDsd
@@ -18,6 +23,7 @@ import dev.localaudio.player.ui.LibraryIcu
 import dev.localaudio.player.ui.SystemQueueLookup
 import dev.localaudio.player.ui.LibraryLookup
 import dev.localaudio.player.ui.TrackSearch
+import dev.localaudio.player.ui.browserAlbums
 import java.io.File
 import java.text.Normalizer
 import java.util.Locale
@@ -25,16 +31,68 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 
 /** Correctness only, in a separate process after collecting the unchanged UI timings. */
 internal class LibrarySearchProbe(private val runner: Instrumentation, private val report: StringBuilder) {
     fun run() {
-        runBlocking { compare() }
+        runBlocking {
+            verifyRows()
+            compare()
+            checkIndexDemand()
+            report.appendLine("PASS foreground demand: trim / stale publication / coalescing / recovery")
+            compareBrowser()
+        }
         queueLookup()
         latestResult()
+    }
+
+    // Exercise the real Room projection, including invalidation while the same
+    // collector is open. All writes are to a throwaway in-memory database.
+    private suspend fun verifyRows() = withTimeout(20_000) {
+        val db = Room.inMemoryDatabaseBuilder(runner.targetContext, AppDatabase::class.java).build()
+        try {
+            val dao = db.trackDao()
+            val a = TrackEntity(81L, "原曲", "乐团", "Live", 123456L, "audio/flac", 8_765_432_109L,
+                "01.flac", "合辑", 7, 2, 2009, "Jazz", 96000, 24, 6, 2800, "FLAC",
+                "embedded", "source", "content://test/81", "A/Live", "text\n音", true, Long.MAX_VALUE)
+            val b = a.copy(id = 82, addedOrder = 1, title = "曲 B", location = "", hasEmbeddedArt = false)
+            val c = TrackEntity(80, " \u0000<UnKnown> ", "—", "  Live\u0000", 0, "audio/wav", 6,
+                "02 - Third_Song.wav", folder = "A/Live", addedOrder = 1)
+            val changed = b.copy(artist = "新歌手", albumArtist = "新歌手", addedOrder = 3)
+            val locations = mutableMapOf<Long, String>()
+            var step = 0
+            db.libraryRows { id, uri -> locations[id] = uri }.onEach { rows ->
+                when (step) {
+                    0 -> {
+                        check(rows.isEmpty())
+                        step++
+                        dao.upsertAll(listOf(a, b, c))
+                    }
+                    1 -> {
+                        check(rows == listOf(c.copy(title = "Third Song", artist = "", album = ""), b, a))
+                        check(locations == mapOf(a.id to a.location))
+                        step++
+                        dao.replaceAll(listOf(changed, a))
+                    }
+                    2 -> {
+                        check(rows == listOf(changed, a))
+                        step++
+                        dao.forget(listOf(a.id, b.id))
+                    }
+                    3 -> check(rows.isEmpty())
+                }
+            }.first { step == 3 && it.isEmpty() }
+            check(db.libraryRows { _, _ -> error("unexpected URI") }.first().isEmpty())
+        } finally {
+            db.close()
+        }
+        report.appendLine("PASS scale-rows projection, tags, order, updates, deletion and restart")
+        Unit
     }
 
     private fun queueLookup() {
@@ -43,7 +101,16 @@ internal class LibrarySearchProbe(private val runner: Instrumentation, private v
             song.copy(id = 53L, mimeType = "audio/x-dsd-iso"), song.copy(id = 54L, codec = "DSD128"),
             song.copy(id = 55L, durationMs = -1), song.copy(id = 56L))
         val correction = mapOf(51L to TrackEnrichment(51L, title = "Corrected"))
-        val indexed = library.associateBy { it.id }
+        val snapshot = LibrarySnapshot(library)
+        val indexed = snapshot.byId
+        check(indexed == library.associateBy { it.id })
+        check(snapshot.updated(library.map { it.copy() }) === snapshot)
+        val changed = snapshot.updated(library.map { it.copy(title = "new") })
+        check(changed.byId[51L]?.title == "new" && indexed[51L]?.title == "Original")
+        check(snapshot.updated(library.reversed()).rows.first().id == 56L)
+        val ids = listOf(Long.MIN_VALUE, -1, 0, 1, 1L shl 32, Long.MAX_VALUE, -1)
+        val edge = ids.mapIndexed { i, id -> song.copy(id = id, title = i.toString()) }
+        check(LibrarySnapshot(edge).byId == edge.associateBy { it.id })
         val lazy = SystemQueueLookup(indexed, correction)
         val original = library.filterNot { it.looksLikeDsd() }.associate { t ->
             val info = t.resolved(correction[t.id])
@@ -100,6 +167,20 @@ internal class LibrarySearchProbe(private val runner: Instrumentation, private v
     private suspend fun compare() {
         val lookup = LibraryLookup()
         val icu = Transliterator.getInstance("Han-Latin; Latin-ASCII")
+        // Same hash/slot, different readings. A cache hit must compare the key.
+        check("FB".hashCode() == "Ea".hashCode())
+        check(lookup.reading("FB").spelling == "FB")
+        check(lookup.reading("Ea").spelling == "EA")
+        check(lookup.prefixReading("FB 01", 2).spelling == "FB")
+        check(lookup.prefixReading("Ea 02", 2).spelling == "EA")
+        for (name in listOf("a.b c-3", "Artist 01", "A...B", "a_b/c", "word", "1".repeat(511) + "-ab")) {
+            val expected = lookup.reading(name)
+            for (term in listOf("abc", "bc", "a3", "ab", "art01", "a0", "01x", "word", "c3")) {
+                check(lookup.matches(name, term) == (name.contains(term, true) ||
+                    expected.spelling.contains(term, true) || expected.initials.startsWith(term, true)))
+            }
+        }
+        check(lookup.reading("FB").spelling == "FB")
         check(LibraryIcu.nativeAvailable)
         val expanded = "音乐".repeat(2100)
         check(LibraryIcu.convert(expanded) == icu.transliterate(expanded))
@@ -149,12 +230,12 @@ internal class LibrarySearchProbe(private val runner: Instrumentation, private v
         val updated = TrackSearch(revised, lookup).also { it.prepare() }
         check(updated.filter(listOf("marker")) == listOf(revised[0]))
         check(search.filter(listOf("marker")).isEmpty())
-        // Adjacent rows share a bit above 32k. They must never share a match.
+        // Shared bits must never allow matches assembled from adjacent rows.
         val filler = TrackEntity(1L, "f", "", "", 0L, "", 0L, "")
         val a = filler.copy(id = 2L, title = "odd marker")
         val b = filler.copy(id = 3L, title = "even token")
         val tail = filler.copy(id = 4L, title = "last marker")
-        for (size in listOf(32768, 32769, 50000, 65536, 65537)) {
+        for (size in listOf(255, 256, 8192, 8193, 32768, 32769, 50000, 65535, 65536, 65537, 100000, 131072, 131073)) {
             val large = List(size) { when (it) {
                 2 -> a
                 3 -> b
@@ -166,11 +247,42 @@ internal class LibrarySearchProbe(private val runner: Instrumentation, private v
             check(index.filter(listOf("marker")) == listOf(a, tail))
             check(index.filter(listOf("marker", "token")).isEmpty())
             check(index.filter(listOf("token")) == listOf(b))
+            check(index.filter(listOf("marker", "Ω")).isEmpty())
+        }
+        // In a four-row slot the same value can move between several fields.
+        // Include folder pinyin, MIME and album artist, then cross the slot boundary.
+        val group = listOf(
+            filler.copy(id = 10L, artist = "星河", albumArtist = "星河", album = "夜曲", folder = "d/夜曲"),
+            filler.copy(id = 11L, artist = "B", albumArtist = "星河", folder = "d/夜曲"),
+            filler.copy(id = 12L, folder = "d/夜曲", mimeType = "audio/wav"),
+            filler.copy(id = 13L, folder = "d/夜曲", mimeType = "audio/wav"),
+            filler.copy(id = 14L, folder = "d/夜曲", mimeType = "audio/wav")
+        )
+        val aligned = TrackSearch(group + List(32768) { filler }, LibraryLookup())
+        aligned.prepare()
+        check(aligned.filter(listOf("yequ")) == group)
+        check(aligned.filter(listOf("xh", "yequ")) == group.take(2))
+        check(aligned.filter(listOf("yq", "wav")) == group.drop(2))
+        check(aligned.filter(listOf("xh", "wav")).isEmpty())
+        val split = filler.copy(title = "A--Blue.3 Film 9")
+        val joined = TrackSearch(listOf(split) + List(256) { filler }, LibraryLookup())
+        joined.prepare()
+        check(joined.filter(listOf("aBlue3f")) == listOf(split))
+        check(joined.filter(listOf("ab3f9")) == listOf(split))
+        val mixed = filler.copy(title = "星河 Blue-3 Film 9")
+        val edition = TrackSearch(listOf(mixed) + List(256) { filler }, LibraryLookup())
+        edition.prepare()
+        for (q in listOf("xingheBlue3", "xhB3f9", "heblue", "eblue", "Blue3film", "b3f", "beh")) {
+            val key = lookup.reading(mixed.title)
+            val expected = mixed.title.contains(q, true) || key.spelling.contains(q, true) ||
+                key.initials.startsWith(q, true)
+            check(lookup.matches(mixed.title, q) == expected)
+            check(edition.filter(listOf(q)) == if (expected) listOf(mixed) else emptyList<TrackEntity>())
         }
         // Publish the real index during a cold scan, at an exact row rather
         // than relying on how quickly two threads happen to run. The prefix
         // and odd tail must each match once; most intervening rows are skipped.
-        for (count in listOf(513, 32769)) {
+        for (count in listOf(513, 8193, 32769)) {
             lateinit var cold: TrackSearch
             var preparing = false
             var scans = 0
@@ -195,7 +307,53 @@ internal class LibrarySearchProbe(private val runner: Instrumentation, private v
             check(scans in 9 until count / 2)
         }
         report.appendLine("PASS search-equivalence rows=${tracks.size} queries=${queries.size}")
-        report.appendLine("PASS scale-index 32768 32769 50000 65536 65537 ICU parity")
+        report.appendLine("PASS exact indexed/fallback boundaries through 131073; ICU parity")
+    }
+
+    private suspend fun compareBrowser() {
+        val sample = TrackEntity(1, "01", "Alice / ALICE", "Live", 9, "audio/flac", 8, "1.flac",
+            albumArtist = "群星", folder = "only/夜曲")
+        val tracks = listOf(
+            sample,
+            sample.copy(id = 2, artist = "星河", displayName = "晨光.flac"),
+            sample.copy(id = 3, artist = "Alice & 张三", album = "Live Sessions"),
+            sample.copy(id = 4, artist = "Alice", album = "No Live", title = "星河"),
+            sample.copy(id = 5, artist = "", album = "", albumArtist = "")
+        ) + List(260) { sample.copy(id = 100L + it, album = "Other", artist = "Bob") }
+        val index = AlbumGrouping.index(tracks)
+        val counts = ArtistIndex.counts(tracks)
+        check(ArtistIndex.counts(tracks, uniqueIds = true) == counts)
+        val aliases = tracks + sample.copy(id = -77, artist = "Alice & ALICE & Alice")
+        check(ArtistIndex.counts(aliases, uniqueIds = true) == ArtistIndex.counts(aliases + aliases))
+        check(counts.map { it.name to it.count } == ArtistIndex.build(tracks, index).map { it.name to it.trackIds.size })
+        check(counts.single { it.name == "Alice" }.count == 3)
+        val lookup = LibraryLookup()
+        val search = TrackSearch(tracks, lookup)
+        repeat(3) { pass ->
+            if (pass != 1) search.prepare() // indexed, trimmed fallback, rebuilt
+            for (q in listOf("live", "星河", "xh", "qunxing", "xinghe live", "cg", "chenguang", "yq", "flac", "zzz")) {
+                val terms = q.split(' ')
+                fun metadata(t: TrackEntity, term: String) = lookup.matches(t.album, term) ||
+                    lookup.matches(t.artist, term) || lookup.matches(t.albumArtist, term)
+                val songs = search.filter(terms, browser = true)
+                check(songs == tracks.filter { t -> terms.all { metadata(t, it) ||
+                    lookup.matches(t.title, it) || lookup.matches(t.displayName, it) } })
+                val expected = index.keys.mapNotNull { key ->
+                    val members = index.members(key)
+                    if (members.any { t -> terms.all { metadata(t, it) } }) members.first() else null
+                }.sortedBy { when {
+                    it.album.equals(q, true) -> 0
+                    it.album.startsWith(q, true) -> 1
+                    else -> 2
+                } }
+                val albums = browserAlbums(index, songs, lookup, terms, q)
+                check(albums == expected)
+                if (q == "星河") check(albums == listOf(sample))
+            }
+            search.trim()
+            lookup.trim()
+        }
+        report.appendLine("PASS scale-browser fields, album witnesses, artist counts and trim")
     }
 
     private fun latestResult() {
@@ -212,19 +370,49 @@ internal class LibrarySearchProbe(private val runner: Instrumentation, private v
         try {
             expect("全部播放 · 10000")
             click("搜索")
-            val field = ui.await("query editor") { it.isEditable }
+            val field = ui.await("focused query editor") { it.isEditable && it.isFocused }
             // No wait for the older broad results. Only the last request may publish.
             listOf("D", "星河", "no-such-track", "xh QA00018").forEach { change(field, it) }
             expect("星河 QA00018")
             expect("全部播放 · 1")
             SystemClock.sleep(500)
             expect("星河 QA00018")
+            val minPx = (48 * activity.resources.displayMetrics.density + 0.5f).toInt()
+            // Accessibility nodes may extend behind the keyboard. A tall but
+            // occluded target is not a usable touch target.
+            val viewport = android.graphics.Rect()
+            var imeVisible = false
+            runner.runOnMainSync {
+                val window = activity.windowManager.currentWindowMetrics
+                val insets = window.windowInsets
+                imeVisible = insets.isVisible(android.view.WindowInsets.Type.ime())
+                val edge = insets.getInsets(android.view.WindowInsets.Type.ime() or android.view.WindowInsets.Type.systemBars())
+                viewport.set(window.bounds)
+                viewport.inset(edge.left,edge.top,edge.right,edge.bottom)
+            }
+            fun visibleHeight(node: Node): Int = generateSequence(node) { it.parent }.take(5)
+                .firstOrNull { it.isClickable }?.let { action ->
+                    val rect = android.graphics.Rect().also(action::getBoundsInScreen)
+                    if (rect.intersect(viewport)) rect.height() else 0
+                } ?: 0
+            ui.await("visible play action at least 48dp high") { node ->
+                node.text?.toString() == "全部播放 · 1" && node.isVisibleToUser &&
+                    visibleHeight(node) >= minPx
+            }
+            val row = ui.await("visible first match at least 48dp high") { node ->
+                node.text?.toString() == "星河 QA00018" && !node.isEditable && node.isVisibleToUser &&
+                    visibleHeight(node) >= minPx
+            }
+            report.appendLine("search-target viewport=${viewport.flattenToString()} ime=$imeVisible rowVisiblePx=${visibleHeight(row)} minPx=$minPx")
             change(ui.await("query editor") { it.isEditable }, "no-such-track")
             expect("未找到匹配的曲目")
             change(ui.await("query editor") { it.isEditable }, "Delta QA00007")
             expect("Delta QA00007")
             click("清空搜索")
             expect("全部播放 · 10000")
+            ui.await("clear preserves this search editor and focus") {
+                it.isEditable && it.isFocused && (it.text.isNullOrEmpty() || it.isShowingHintText)
+            }
             click("退出搜索")
             click("专辑")
             expect("找专辑 · 500")
@@ -234,6 +422,39 @@ internal class LibrarySearchProbe(private val runner: Instrumentation, private v
             ui.await("matching album") { it.contentDescription?.startsWith("专辑：Series 0") == true }
             click("退出搜索")
             expect("找专辑 · 500")
+            // At large type the selected album tab is in a horizontal viewport.
+            // Reach the Songs category using the same swipe a user would, then
+            // retain the original exact destination and count assertions.
+            val selectedTab = ui.await("selected album category") {
+                it.text?.toString() == "专辑" && it.isSelected
+            }
+            val categoryRail = generateSequence(selectedTab.parent) { it.parent }.firstOrNull {
+                it.className?.toString() == "android.widget.HorizontalScrollView" && it.isScrollable
+            }
+            if (categoryRail != null) {
+                val rect = android.graphics.Rect().also(categoryRail::getBoundsInScreen)
+                check(rect.width() > 144 && rect.height() > 0)
+                val downTime = SystemClock.uptimeMillis()
+                val y = rect.exactCenterY()
+                fun send(action: Int, x: Float) {
+                    val motion = android.view.MotionEvent.obtain(
+                        downTime, SystemClock.uptimeMillis(), action, x, y, 0)
+                    try {
+                        motion.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                        check(ui.automation.injectInputEvent(motion, true))
+                    } finally { motion.recycle() }
+                }
+                val start = rect.left + rect.width() * .15f
+                val end = rect.right - rect.width() * .12f
+                val distance = end - start
+                send(android.view.MotionEvent.ACTION_DOWN, start)
+                for (step in 1..12) {
+                    SystemClock.sleep(28)
+                    send(android.view.MotionEvent.ACTION_MOVE, start + distance * step / 12)
+                }
+                send(android.view.MotionEvent.ACTION_UP, end)
+                report.appendLine("category rail swipe bounds=$rect; select Songs next")
+            }
             click("歌曲")
             expect("全部播放 · 10000")
             report.appendLine("PASS search-latest-clear-albums")
