@@ -33,13 +33,18 @@ internal class LiftOrder(private val list: LazyListState) {
     private val landing = Animatable(0f)
     private var releaseOffset = 0f
 
-    fun source(slot: Int): Int = when {
-        from < 0 -> slot
-        slot == to -> from
-        from < to && slot >= from && slot < to -> slot + 1
-        from > to && slot <= from && slot > to -> slot - 1
-        else -> slot
+    // Freeze one mapping for keys and content, including recycled rows during a drop.
+    class Mapping(private val from: Int, private val to: Int) {
+        operator fun invoke(slot: Int): Int = when {
+            from < 0 -> slot
+            slot == to -> from
+            from < to && slot >= from && slot < to -> slot + 1
+            from > to && slot <= from && slot > to -> slot - 1
+            else -> slot
+        }
     }
+
+    fun mapping() = Mapping(from, to)
 
     private fun update(y: Float) {
         val info = list.layoutInfo

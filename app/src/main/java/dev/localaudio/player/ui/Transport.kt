@@ -443,10 +443,11 @@ private fun QueueSheet(t: Transport, library:Map<Long,TrackEntity>, metadata:Map
                     }
                 }
             }
+            val source = order.mapping()
             items(count = t.rows.size, key = { slot ->
-                if (unique) t.rows[order.source(slot)].id else "$slot|${t.rows[slot].id}"
+                if (unique) t.rows[source(slot)].id else "$slot|${t.rows[slot].id}"
             }) { slot ->
-                val i = order.source(slot)
+                val i = source(slot)
                 val row = t.rows[i]
                 val active = i == t.index
                 val identity=if(unique) row.id else "$i|${row.id}"
@@ -539,26 +540,29 @@ internal fun Modifier.transportGestures(t: Transport, expand: Boolean, vertical:
         scaleX=1f+.04f*fraction
         scaleY=1f+.10f*fraction
     }
-    return content.pointerInput(expand,track,animated) {
+    val drag = LocalPlayerPull.current?.takeIf { it.opening == expand }
+    return content.pointerInput(expand,track,animated,drag) {
         var x = 0f
         var y = 0f
         val threshold = 42.dp.toPx()
         var horizontal:Boolean?=null
-        detectDragGestures(onDragStart = { x = 0f; y = 0f; horizontal=null },
-            onDragCancel = { displacement=Offset.Zero }, onDragEnd = {
+        detectDragGestures(onDragStart = { x = 0f; y = 0f; horizontal=null; drag?.reset() },
+            onDragCancel = { displacement=Offset.Zero; drag?.reset() }, onDragEnd = {
             displacement=Offset.Zero
             if (horizontal==true) {
                 if (x < -threshold) latest.next?.invoke() else if (x > threshold) latest.previous?.invoke()
-            } else if ((if (expand) -y else y) > threshold) action()
+            } else if (drag != null) drag.finish(action)
+            else if ((if (expand) -y else y) > threshold) action()
         }) { change, delta ->
             x += delta.x
             y += delta.y
             if(horizontal==null && maxOf(kotlin.math.abs(x),kotlin.math.abs(y))>=8.dp.toPx())
                 horizontal=kotlin.math.abs(x)>kotlin.math.abs(y)
+            if (horizontal == false) drag?.move(change.uptimeMillis, y)
             if(animated) {
                 displacement=if(horizontal==true)
                     Offset((x*.22f).coerceIn(-threshold,threshold),0f)
-                else Offset(0f,(y*.32f).coerceIn(-threshold*.6f,0f))
+                else if (drag != null) Offset.Zero else Offset(0f,(y*.32f).coerceIn(-threshold*.6f,0f))
             }
             if (expand || y >= 0 || kotlin.math.abs(x) > kotlin.math.abs(y)) change.consume()
         }

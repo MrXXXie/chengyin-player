@@ -65,9 +65,11 @@ internal fun PlaylistOrderDialog(ids: List<Long>, tracks: List<TrackEntity>, dis
             if (draft.getOrNull(from) == id && to in draft.indices) draft.add(to, draft.removeAt(from))
         }
         LazyColumn(Modifier.heightIn(max=440.dp).then(drag), state=scroll) {
-            items(count = draft.size, key = { draft[order.source(it)] }) { slot ->
-                val position = order.source(slot)
-                val id = draft[position]
+            val source = order.mapping()
+            val rows = draft.toList()
+            items(count = rows.size, key = { rows[source(it)] }) { slot ->
+                val position = source(slot)
+                val id = rows[position]
                 val title = index[id]?.title ?: "失效引用"
                 val placement = if (reduced || order.from == position) Modifier else Modifier.animateItem(
                     fadeInSpec = null, placementSpec = androidx.compose.animation.core.spring(
