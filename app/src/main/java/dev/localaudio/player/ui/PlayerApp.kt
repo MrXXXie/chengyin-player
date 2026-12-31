@@ -426,7 +426,18 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
         }
         val libraryLookup = remember(resolvedData) { LibraryLookup() }
 
-        val trackSearch = remember(libraryLookup) { TrackSearch(resolvedData, libraryLookup) }
+        val trackSearch = remember(libraryLookup) {
+            val manager = context.applicationContext.getSystemService(android.app.ActivityManager::class.java)
+            TrackSearch(resolvedData, libraryLookup) {
+                // Only the recovery worker asks, once per attempt. Remain usable by
+                // exact scanning while Android still reports low memory or is unavailable.
+                manager != null && try {
+                    val info = android.app.ActivityManager.MemoryInfo()
+                    manager.getMemoryInfo(info)
+                    !info.lowMemory
+                } catch (_: RuntimeException) { false }
+            }
+        }
         androidx.compose.runtime.DisposableEffect(libraryLookup) {
             val app=context.applicationContext
             val listener=object : android.content.ComponentCallbacks2 {

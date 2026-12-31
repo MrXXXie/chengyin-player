@@ -20,19 +20,24 @@ import kotlinx.coroutines.sync.withLock
 internal class TrackSearch(
     private val data: List<TrackEntity>,
     private val lookup: LibraryLookup,
+    private val memoryAllowsRecovery: () -> Boolean = { true },
 ) {
     @Volatile private var index: Array<BitSet?>? = null
+    // One non-identifying hint survives trim; never retain a track, tag or bitset here.
+    @Volatile private var repeatedGroups = false
     private val builder = Mutex()
     @Volatile private var generation = 0L
 
     private var pending: Job? = null
     private var lastTrimNanos = 0L
+    private var lastPressureDenial: Long? = null
     private val indexable = data.size in 256..131072
 
     @Synchronized fun trim() {
         generation++
         index = null
         lastTrimNanos = System.nanoTime()
+        lastPressureDenial = null
         pending?.cancel()
         pending = null
     }
@@ -67,10 +72,18 @@ internal class TrackSearch(
         if (index != null || !indexable) return null
         pending?.takeIf { it.isActive }?.let { return it }
         val epoch = generation
+        val now = System.nanoTime()
+        if (lastPressureDenial?.let { now - it < 1_000_000_000L } == true) return null
         val quietMs = if (epoch == 0L) 0L else
-            (300L - (System.nanoTime() - lastTrimNanos) / 1_000_000L).coerceIn(0L, 300L)
+            (300L - (now - lastTrimNanos) / 1_000_000L).coerceIn(0L, 300L)
         val job = scope.launch(Dispatchers.Default) {
             if (quietMs > 0) delay(quietMs)
+            if (epoch != 0L && !memoryAllowsRecovery()) {
+                synchronized(this@TrackSearch) {
+                    if (epoch == generation) lastPressureDenial = System.nanoTime()
+                }
+                return@launch
+            }
             prepare(epoch)
         }
         pending = job
@@ -151,7 +164,16 @@ internal class TrackSearch(
                 previous = code
             }
         }
+        var probes = 0
+        var repeats = 0
+        var probeRow: TrackEntity? = null
         data.forEachIndexed { position, t ->
+            // Sample adjacent rows at a fixed low duty cycle using only the
+            // builder's existing read. Skip memo work on heterogeneous libraries.
+            when (position % 127) {
+                0 -> probeRow = t
+                1 -> { probes++; if (sameGroup(probeRow, t, browser = false)) repeats++ }
+            }
             if (position % 32 == 0) {
                 ctx.ensureActive()
                 if (generation != epoch) return
@@ -173,19 +195,65 @@ internal class TrackSearch(
             if (previous?.mimeType != t.mimeType) add(i, t.mimeType)
         }
         ctx.ensureActive()
-        synchronized(this) { if (epoch == generation) index = result }
+        synchronized(this) {
+            if (epoch == generation) {
+                repeatedGroups = probes > 0 && repeats * 2 >= probes
+                index = result
+            }
+        }
     }
 
-    private fun matches(t: TrackEntity, term: String, browser: Boolean): Boolean =
-        lookup.matches(t.title, term) || lookup.matches(t.artist, term) ||
-            lookup.matches(t.album, term) || (t.albumArtist != t.artist && lookup.matches(t.albumArtist, term)) ||
-            if (browser) lookup.matches(t.displayName, term)
-            else lookup.matches(t.folder.substringAfterLast('/'), term) ||
-            t.folder.contains(term, true) || t.displayName.contains(term, true) || t.mimeType.contains(term, true)
+    // Adjacent tracks often share every non-title, non-file matching field.
+    // Cache that exact group's answer per term, never an ID, a hash or the result
+    // of the title/file check. An out-of-order or heterogeneous catalogue simply
+    // invalidates the bits on the first differing field.
+    private class GroupMemo {
+        var row: TrackEntity? = null
+        var known = 0
+        var hits = 0
+        fun reset(t: TrackEntity) {
+            row = t
+            known = 0
+            hits = 0
+        }
+
+        inline fun match(termIndex: Int, compute: () -> Boolean): Boolean {
+            if (termIndex >= 32) return compute()
+            val bit = 1 shl termIndex
+            if (known and bit == 0) {
+                if (compute()) hits = hits or bit
+                known = known or bit
+            }
+            return hits and bit != 0
+        }
+    }
+
+    private fun sameGroup(p: TrackEntity?, t: TrackEntity, browser: Boolean): Boolean =
+        p != null && p.artist == t.artist && p.album == t.album &&
+            p.albumArtist == t.albumArtist && (browser || (p.folder == t.folder && p.mimeType == t.mimeType))
+
+    private fun groupMatch(t: TrackEntity, text: String, browser: Boolean): Boolean =
+        lookup.matches(t.artist, text) || lookup.matches(t.album, text) ||
+            (t.albumArtist != t.artist && lookup.matches(t.albumArtist, text)) ||
+            (!browser && (lookup.matches(t.folder.substringAfterLast('/'), text) ||
+                t.folder.contains(text, true) || t.mimeType.contains(text, true)))
+
+    // Keep the ordinary full-scan path and its early exits unchanged when
+    // sampling found little sharing or the index was never prepared.
+    private fun matches(t: TrackEntity, text: String, browser: Boolean, memo: GroupMemo?, termIndex: Int): Boolean {
+        if (memo == null) return lookup.matches(t.title, text) || lookup.matches(t.artist, text) ||
+            lookup.matches(t.album, text) || (t.albumArtist != t.artist && lookup.matches(t.albumArtist, text)) ||
+            if (browser) lookup.matches(t.displayName, text)
+            else lookup.matches(t.folder.substringAfterLast('/'), text) ||
+                t.folder.contains(text, true) || t.displayName.contains(text, true) || t.mimeType.contains(text, true)
+        return lookup.matches(t.title, text) || memo.match(termIndex) { groupMatch(t, text, browser) } ||
+            if (browser) lookup.matches(t.displayName, text) else t.displayName.contains(text, true)
+    }
 
     suspend fun filter(terms: List<String>, browser: Boolean = false): List<TrackEntity> {
         if (terms.isEmpty()) return data
         val ctx = coroutineContext
+        val memo = if (repeatedGroups) GroupMemo() else null // Constant space for long pasted queries too.
         fun candidates(bits: Array<BitSet?>) = BitSet(slots).apply {
             set(0, slots)
             for (term in terms) {
@@ -222,8 +290,9 @@ internal class TrackSearch(
                 // A cold, unindexed scan may visit every song. Do not create
                 // an iterator per track for a single query.
                 var matched = true
+                if (memo != null && !sameGroup(memo.row,t,browser)) memo.reset(t)
                 for (j in terms.indices) {
-                    if (!matches(t, terms[j], browser)) {
+                    if (!matches(t, terms[j], browser, memo, j)) {
                         matched = false
                         break
                     }

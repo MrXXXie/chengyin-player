@@ -50,5 +50,20 @@ internal suspend fun checkIndexDemand() = withTimeout(15_000L) {
         check(search.filter(listOf("qqq")).isEmpty())
         check(reads.get() == indexed) // Full table published once; zero possible rows.
         check(search.filter(listOf("source")).size == rows.size)
+
+        var allow = false
+        val probes = AtomicInteger()
+        val guarded = TrackSearch(rows, LibraryLookup()) { probes.incrementAndGet(); allow }
+        guarded.trim()
+        checkNotNull(guarded.onOpen(this)).join()
+        val denied = reads.get()
+        repeat(12) { check(guarded.onOpen(this) == null) }
+        check(probes.get() == 1 && reads.get() == denied)
+        check(guarded.filter(listOf("source")).size == rows.size) // Full results despite sustained pressure.
+        allow = true
+        delay(1050)
+        check(probes.get() == 1) // No self-scheduled retry while the editor is idle.
+        checkNotNull(guarded.onOpen(this)).join()
+        check(probes.get() == 2 && guarded.onOpen(this) == null)
     }
 }

@@ -366,18 +366,41 @@ internal class LibrarySearchProbe(private val runner: Instrumentation, private v
             SystemClock.sleep(500)
             expect("星河 QA00018")
             val minPx = (48 * activity.resources.displayMetrics.density + 0.5f).toInt()
+            // Accessibility nodes may extend behind the keyboard. A tall but
+            // occluded target is not a usable touch target.
+            val viewport = android.graphics.Rect()
+            var imeVisible = false
+            runner.runOnMainSync {
+                val window = activity.windowManager.currentWindowMetrics
+                val insets = window.windowInsets
+                imeVisible = insets.isVisible(android.view.WindowInsets.Type.ime())
+                val edge = insets.getInsets(android.view.WindowInsets.Type.ime() or android.view.WindowInsets.Type.systemBars())
+                viewport.set(window.bounds)
+                viewport.inset(edge.left,edge.top,edge.right,edge.bottom)
+            }
+            fun visibleHeight(node: Node): Int = generateSequence(node) { it.parent }.take(5)
+                .firstOrNull { it.isClickable }?.let { action ->
+                    val rect = android.graphics.Rect().also(action::getBoundsInScreen)
+                    if (rect.intersect(viewport)) rect.height() else 0
+                } ?: 0
             ui.await("visible play action at least 48dp high") { node ->
                 node.text?.toString() == "全部播放 · 1" && node.isVisibleToUser &&
-                    generateSequence(node) { it.parent }.take(5).any { parent ->
-                        parent.isClickable && android.graphics.Rect().also { parent.getBoundsInScreen(it) }.height() >= minPx
-                    }
+                    visibleHeight(node) >= minPx
             }
+            val row = ui.await("visible first match at least 48dp high") { node ->
+                node.text?.toString() == "星河 QA00018" && !node.isEditable && node.isVisibleToUser &&
+                    visibleHeight(node) >= minPx
+            }
+            report.appendLine("search-target viewport=${viewport.flattenToString()} ime=$imeVisible rowVisiblePx=${visibleHeight(row)} minPx=$minPx")
             change(ui.await("query editor") { it.isEditable }, "no-such-track")
             expect("未找到匹配的曲目")
             change(ui.await("query editor") { it.isEditable }, "Delta QA00007")
             expect("Delta QA00007")
             click("清空搜索")
             expect("全部播放 · 10000")
+            ui.await("clear preserves this search editor and focus") {
+                it.isEditable && it.isFocused && it.text.isNullOrEmpty()
+            }
             click("退出搜索")
             click("专辑")
             expect("找专辑 · 500")
