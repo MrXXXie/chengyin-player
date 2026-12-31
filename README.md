@@ -12,7 +12,7 @@
 
 ## 当前开发版
 
-**1.6.0-preview.9 / 41** 聚合曲库检索、播放队列、歌单、歌词手势和 USB 恢复改进。独立验收覆盖软件与模拟器，真机和物理输出仍待验证。下方下载链接指向已发布版本。
+**1.6.0-preview.10 / 42** 改进曲库启动与检索，增加设备均衡预设、CUE 分轨、歌词解析、曲目增益与系统混音选项。当前为独立预览包，真机与物理输出仍待验证。
 
 [项目文档](docs/README.md) · [预览版变更](docs/preview/README.md) · [独立验收](qa/preview9/README.md) · [待办清单](qa/preview9/TODO.md) · [协作流程](CONTRIBUTING.md)
 
@@ -21,10 +21,11 @@
 | 版本 | 用途 | 获取方式 |
 |---|---|---|
 | **v1.2.4 稳定版** | 日常使用，Android 14+ / ARM64 | [下载 APK](https://github.com/MrXXXie/chengyin-player/releases/download/v1.2.4/chengyin-v1.2.4-release.apk) · [SHA-256](https://github.com/MrXXXie/chengyin-player/releases/download/v1.2.4/SHA256SUMS.txt) |
+| **1.6.0 Preview 10** | 独立验收包，Android 14+ / ARM64 | [下载及校验](https://github.com/MrXXXie/chengyin-player/releases/tag/v1.6.0-preview.10) |
 | **v1.5.0-rc.5** | 仅供验收，独立 Debug 包，Android 14+ / ARM64 | [下载 QA APK](https://github.com/MrXXXie/chengyin-player/releases/download/v1.5.0-rc.5/chengyin-1.5.0-rc.5-qa-arm64.apk) · [说明与校验](https://github.com/MrXXXie/chengyin-player/releases/tag/v1.5.0-rc.5) |
 | 历史版本 | 早期正式版与源码版本 | [全部 Releases](https://github.com/MrXXXie/chengyin-player/releases) |
 
-> RC5 可与稳定版并存，数据独立，仅支持同签名的旧 QA 包升级。请勿卸载稳定版或清数据解决签名冲突。main 已进入 1.6 Preview 9 开发阶段。下载前请对照相应版本的发布说明。
+> RC5 可与稳定版并存，数据独立，仅支持同签名的旧 QA 包升级。请勿卸载稳定版或清数据解决签名冲突。预览版不覆盖稳定版。下载前请对照相应版本的发布说明。
 
 ## 核心功能
 
@@ -37,7 +38,7 @@
 ### 播放体验
 
 - 使用 Jetpack Compose 构建界面，支持深色/浅色主题、封面取色、自定义本地壁纸、简洁/唱片/沉浸式播放外观、歌词、睡眠定时。
-- 可配置底栏与曲库布局，调音台独立入口。支持参数 EQ、前级增益和 AutoEq 耳机预设；开启 DSP 时明确区分原样输出与处理后的信号。
+- 可配置底栏与曲库布局，调音台独立入口。支持参数 EQ、前级增益和 耳机均衡预设；开启 DSP 时明确区分原样输出与处理后的信号。
 - 支持后台播放、媒体控制、播放记忆与频谱显示相关功能，最新版本仍需完成长时和物理声画同步验收。
 
 ### 专业音频输出
@@ -105,4 +106,4 @@ bash tools/prepare_lossless.sh arm64-v8a
 
 欢迎提交 [Issue](https://github.com/MrXXXie/chengyin-player/issues)，建议附上版本/源码 SHA、Android 与 DAC 型号、输入格式、实际输出路径、脱敏错误日志及复现步骤。如有建议或愿意参与测试，也欢迎 Star 或提交 PR。
 
-项目由 **[MrXXXie](https://github.com/MrXXXie)** 开发，采用 **GPL-3.0-only** 许可，无担保。详见 [LICENSE](LICENSE)、[NOTICE](NOTICE)、[第三方许可](THIRD_PARTY_NOTICES.md)。感谢 usbdac、dr_libs（dr_flac）、Oboe、AndroidX、FFmpeg、WavPack、AutoEq/oratory1990 及开源播放器社区。各组件的原始许可、版权信息与对应源码在仓库相关许可文档中保留。
+项目由 **[MrXXXie](https://github.com/MrXXXie)** 开发，采用 **GPL-3.0-only** 许可，无担保。详见 [LICENSE](LICENSE)、[NOTICE](NOTICE)、[第三方许可](THIRD_PARTY_NOTICES.md)。感谢 usbdac、dr_libs（dr_flac）、Oboe、AndroidX、FFmpeg、WavPack 及开源播放器社区。各组件的原始许可、版权信息与对应源码在仓库相关许可文档中保留。

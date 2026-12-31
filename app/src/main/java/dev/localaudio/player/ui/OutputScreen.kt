@@ -335,6 +335,12 @@ fun OutputScreen(
             color = TextSecondary
         )
 
+        if (!usbState.enabled && !usbState.active && outputState.mode == OutputMode.MIXER)
+            MixerSettings(canApply = controller?.isConnected == true) { routeKey ->
+                outSendAction(controller, PlaybackService.ACTION_APPLY_MIXER) {
+                    putString(PlaybackService.EXTRA_ROUTE_KEY, routeKey)
+                }
+            }
         OutSectionTitle("输出方式", "日常用系统混音；接 USB DAC 时可选直连")
         OutChoiceCard(
             icon = Icons.Rounded.Speaker,
@@ -484,7 +490,7 @@ fun OutputScreen(
                         modifier = Modifier.weight(1f)
                     )
                     Text(
-                        "PEQ / DSP / 736 款 AutoEq",
+                        "PEQ / DSP / 736 款耳机曲线",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextTertiary
                     )
@@ -1033,7 +1039,7 @@ fun OutputScreen(
                 ) { Text("打开完整诊断报告") }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "说明：AAudio EXCLUSIVE 仅表示独占流打开并回读参数，不等于逐位 bit-perfect；系统混音固定 48 kHz。USB 直连的流状态 Verified 来自 usbdac 驱动回读，CRC 为写入 usbdac 队列的 PCM 校验，未做外部环回前不宣称整机 bit-perfect。",
+                    "说明：AAudio EXCLUSIVE 仅表示独占流打开并回读参数，不等于逐位 bit-perfect；系统混音的硬件采样率由 Android 协商。USB 直连的流状态 Verified 来自 usbdac 驱动回读，CRC 为写入 usbdac 队列的 PCM 校验，未做外部环回前不宣称整机 bit-perfect。",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )

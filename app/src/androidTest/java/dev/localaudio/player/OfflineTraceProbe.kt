@@ -24,6 +24,11 @@ class OfflineTraceProbe : Instrumentation() {
         val result = runCatching {
             val ctx = targetContext
             check(ctx.packageName == "dev.localaudio.player.qa.integration" && BuildConfig.DEBUG)
+            options.getString("frames")?.let { suite ->
+                check(android.os.Build.HARDWARE in setOf("ranchu", "goldfish"))
+                MixerFrameProbe(this, report).run(suite)
+                return@runCatching
+            }
             options.getString("reliability")?.let { test ->
                 check(android.os.Build.HARDWARE in setOf("ranchu", "goldfish"))
                 val token = options.getString("token").orEmpty()

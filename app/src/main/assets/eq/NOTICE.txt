@@ -1,0 +1,6 @@
+Offline equalization data, legal provenance
+Reviewed 736 parametric profiles: AutoEq, https://github.com/jaakkopasanen/AutoEq
+Fixed revision 7ae0f56d53074872b028649617a22bbb4232feb7, results/oratory1990. MIT license.
+Copyright (c) 2018-2022 Jaakko Pasanen. Original measurements remain attributed to their authors.
+See LICENSE.txt. The 736 profiles are verified against the upstream parameter files; presentation labels may be neutral.
+The two additional local QA catalogues (8,850 and 20,659 entries) are not authorized for public redistribution by this record. They are excluded from ordinary distributable APKs and enabled only by an explicit local-only QA option. Do not upload these files or private QA builds.

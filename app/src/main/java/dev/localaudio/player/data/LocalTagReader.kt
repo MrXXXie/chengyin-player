@@ -26,7 +26,8 @@ data class LocalAudioTags(
     val codec: String = "",
     val lyrics: String = "",
     val hasEmbeddedArt: Boolean = false,
-    val durationMs: Long = 0L
+    val durationMs: Long = 0L,
+    val replayGainDb: Float? = null
 )
 
 object LocalTagReader {
@@ -177,7 +178,7 @@ object LocalTagReader {
             bitDepth = bits,
             channels = channels,
             codec = codec,
-            lyrics = id3?.lyrics.orEmpty(),
+            lyrics = id3?.lyrics.orEmpty(), replayGainDb = id3?.replayGainDb,
             hasEmbeddedArt = id3?.hasArt ?: false,
             durationMs = wav.durationMs
         )
@@ -273,6 +274,7 @@ object LocalTagReader {
         }
         return LocalAudioTags(
             title = tags["TITLE"],
+            replayGainDb = gain(tags["REPLAYGAIN_TRACK_GAIN"]),
             artist = tags["ARTIST"],
             album = tags["ALBUM"],
             albumArtist = tags["ALBUMARTIST"] ?: tags["ALBUM ARTIST"],
@@ -294,10 +296,10 @@ object LocalTagReader {
     private fun parseVorbisComments(d: ByteArray): Map<String, String>? {
         val out = HashMap<String, String>()
         var off = 0
-        if (off + 4 > d.size) return out
+        if (d.size < 8) return out
         val vendorLen = le32(d, off)
-        off += 4 + vendorLen.toInt().coerceAtLeast(0)
-        if (off + 4 > d.size) return out
+        if (vendorLen > d.size - 8L) return out
+        off += 4 + vendorLen.toInt()
         val count = le32(d, off).toInt()
         off += 4
         if (count <= 0) return out
@@ -305,7 +307,7 @@ object LocalTagReader {
         while (i < count && off + 4 <= d.size && i < 512) {
             val len = le32(d, off).toInt()
             off += 4
-            if (len < 0 || off + len > d.size) break
+            if (len < 0 || len > d.size - off) break
             val entry = String(d, off, len, StandardCharsets.UTF_8)
             off += len
             val eq = entry.indexOf('=')
@@ -426,7 +428,7 @@ object LocalTagReader {
             channels = channels,
             bitrateKbps = bitrateKbps,
             codec = "MP3",
-            lyrics = id3?.lyrics.orEmpty(),
+            lyrics = id3?.lyrics.orEmpty(), replayGainDb = id3?.replayGainDb,
             hasEmbeddedArt = id3?.hasArt ?: false
         )
     }
@@ -441,7 +443,8 @@ object LocalTagReader {
         val discNumber: Int = 0,
         val year: Int = 0,
         val hasArt: Boolean = false,
-        val lyrics: String = ""
+        val lyrics: String = "",
+        val replayGainDb: Float? = null
     )
 
     private fun parseId3Tag(data: ByteArray): Id3Data? {
@@ -521,7 +524,7 @@ object LocalTagReader {
         val track = parseIntPrefix(pick(fields, "TRCK", "TRK"))
         val disc = parseIntPrefix(pick(fields, "TPOS", "TPA"))
         val year = parseYear(pick(fields, "TDRC", "TYER", "TYE", "TDAT", "TDA"))
-        return Id3Data(title, artist, album, albumArtist, genre, track, disc, year, hasArt, fields["USLT"].orEmpty())
+        return Id3Data(title, artist, album, albumArtist, genre, track, disc, year, hasArt, fields["USLT"].orEmpty(), gain(fields["REPLAYGAIN_TRACK_GAIN"]))
     }
 
     private fun pick(fields: Map<String, String>, vararg ids: String): String? {
@@ -529,26 +532,43 @@ object LocalTagReader {
         return null
     }
 
+    internal fun gain(value: String?): Float? = value?.trim()?.lowercase()?.removeSuffix("db")
+        ?.trim()?.toFloatOrNull()?.takeIf { it in -60f..24f }
+
     private fun putId3Frame(fields: MutableMap<String, String>, id: String, frame: ByteArray, major: Int, formatFlags: Int) {
         if (frame.isEmpty()) return
         if (major == 4 && (formatFlags and 0x08) != 0) return // compressed frames unsupported
         if (major == 3 && (formatFlags and 0x80) != 0) return // compressed
-        if ((id == "USLT" || id == "ULT") && frame.size > 5) {
-            val enc = frame[0].toInt() and 255
-            val width = if (enc in 1..2) 2 else 1
-            var i = 4
-            while (i + width <= frame.size) {
-                if (frame[i].toInt() == 0 && (width == 1 || frame[i + 1].toInt() == 0)) {
-                    fields["USLT"] = decodeId3Text(enc, frame.copyOfRange(i + width, frame.size))
-                    break
-                }
-                i += width
-            }
+        val enc = frame[0].toInt() and 255
+        val width = if (enc in 1..2) 2 else 1
+        fun terminator(start: Int) = (start..frame.size - width step width).firstOrNull {
+            frame[it].toInt() == 0 && (width == 1 || frame[it + 1].toInt() == 0)
         }
-        if (!id.startsWith("T")) return
-        val enc = frame[0].toInt() and 0xFF
-        val text = decodeId3Text(enc, frame.copyOfRange(1, frame.size))
-        if (text.isNotBlank()) fields[id] = text
+        if ((id == "USLT" || id == "ULT") && frame.size > 5) {
+            terminator(4)?.let { fields["USLT"] = decodeId3Text(enc, frame.copyOfRange(it + width, frame.size)) }
+        } else if (id == "TXXX" || id == "TXX") {
+            // Match two encoded fields, not a display string containing slash separators.
+            val end = terminator(1) ?: return
+            fun bom(at: Int) = if (at + 1 >= frame.size) null else when {
+                frame[at] == 0xff.toByte() && frame[at+1] == 0xfe.toByte() -> StandardCharsets.UTF_16LE
+                frame[at] == 0xfe.toByte() && frame[at+1] == 0xff.toByte() -> StandardCharsets.UTF_16BE
+                else -> null
+            }
+            val charset = when (enc) {
+                0 -> StandardCharsets.ISO_8859_1
+                1 -> bom(1) ?: StandardCharsets.UTF_16LE
+                2 -> StandardCharsets.UTF_16BE
+                3 -> StandardCharsets.UTF_8
+                else -> return
+            }
+            if (!String(frame,1,end-1,charset).removePrefix("\uFEFF").equals("REPLAYGAIN_TRACK_GAIN",true)) return
+            val start = end + width
+            val valueCharset = if (enc == 1) bom(start) ?: charset else charset
+            fields["REPLAYGAIN_TRACK_GAIN"] = String(frame,start,frame.size-start,valueCharset).removePrefix("\uFEFF").trimEnd('\u0000')
+        } else if (id.startsWith("T")) {
+            val text = decodeId3Text(enc, frame.copyOfRange(1, frame.size))
+            if (text.isNotBlank()) fields[id] = text
+        }
     }
 
     private fun decodeId3Text(enc: Int, raw: ByteArray): String {

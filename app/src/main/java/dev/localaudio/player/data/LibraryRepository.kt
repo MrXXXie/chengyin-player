@@ -79,6 +79,7 @@ class LibraryRepository(private val context: Context) {
     suspend fun scan(media: Boolean, sources: Set<String>, excluded: Set<String>, recursive: Boolean,
         policy: ImportPolicy, progress: (String) -> Unit): String = withContext(Dispatchers.IO) {
         val found = linkedMapOf<Long, TrackEntity>()
+        val gains = mutableMapOf<String,Float>()
         val folderImages = mutableListOf<LocalImage>()
         // Orders already persisted; used when a SAF document is reconciled to its MediaStore id mid-scan.
         val knownDiscs = hashSetOf<String>()
@@ -128,6 +129,7 @@ class LibraryRepository(private val context: Context) {
                 return
             }
             var t = LocalTagReader.read(context, e.uri, e.name, mime)
+            t.replayGainDb?.let { gains[e.uri.toString()] = it }
             // Android may copy ALBUMARTIST into ARTIST for a FLAC with no performer tag.
             val embeddedArtist = t.artist.orEmpty().tagText()
             val localAlbum = e.album.takeUnless { it == "<unknown>" || it == e.folder.substringAfterLast('/') }.orEmpty()
@@ -192,6 +194,7 @@ class LibraryRepository(private val context: Context) {
                 val query = if (tree) Docs.buildChildDocumentsUriUsingTree(root, parent) else root
                 val entries = mutableListOf<Entry>()
                 val lyrics = mutableMapOf<String, Uri>()
+                val sheets = mutableListOf<Uri>()
                 val fields = arrayOf("document_id","_display_name","mime_type","_size")
                 checkNotNull(resolver.query(query, fields, null, null, null)).use { cursor ->
                     while (cursor.moveToNext()) {
@@ -210,6 +213,7 @@ class LibraryRepository(private val context: Context) {
                             if (folder.isNotBlank()) folderImages += LocalImage(folder, name, uri.toString())
                             continue
                         }
+                        if (name.endsWith(".cue", true)) { sheets.add(uri); continue }
                         if (name.endsWith(".lrc", true)) { lyrics[name.dropLast(4).lowercase()] = uri; continue }
                         if (ImportPolicy.mime(name,mime) == null) { skipped++; continue }
                         val canonical = runCatching { MediaStore.getMediaUri(context, uri) }.getOrNull()
@@ -224,6 +228,31 @@ class LibraryRepository(private val context: Context) {
                     }
                 }
                 entries.forEach { item -> attempt { take(item.copy(lrc = lyrics[item.name.substringBeforeLast('.').lowercase()])) } }
+                for (sheet in sheets) attempt {
+                    val bytes = checkNotNull(resolver.openInputStream(sheet)).use { it.readNBytes(524289) }
+                    require(bytes.size <= 524288)
+                    val cue = CueSheetParser.parse(CueSheetParser.decode(bytes))
+                    cue.publishInto(found, { it.id }) { file, tracks ->
+                        val entry = entries.singleOrNull { it.name.equals(file, true) && '/' !in file && '\\' !in file } ?: return@publishInto emptyList()
+                        val base = found[entry.id] ?: return@publishInto emptyList()
+                        if (base.mimeType.contains("dsd") || base.displayName.substringAfterLast('.').lowercase() in
+                            setOf("iso", "dsf", "dff")) return@publishInto emptyList()
+                        tracks.mapIndexed { i, t ->
+                            val end = tracks.getOrNull(i + 1)?.index01Ms ?: base.durationMs
+                            require(t.number in 1..999 && t.index01Ms in 0 until end && end <= base.durationMs)
+                            val uri = entry.uri.buildUpon().fragment(CueRange.fragment(t.index01Ms, end, i == tracks.lastIndex)).build()
+                            // Keep the exact clip URI: Android may percent-encode its fragment.
+                            gains[base.location]?.let { gains[uri.toString()] = it }
+                            base.copy(id = stableId("cue:$sheet:${t.file}:${t.number}"),
+                                title = t.title.ifBlank { "轨道 ${t.number}" },
+                                artist = t.performer.ifBlank { cue.performer.ifBlank { base.artist } },
+                                album = cue.title.ifBlank { base.album }, trackNumber = t.number,
+                                albumArtist = cue.performer.ifBlank { base.albumArtist },
+                                durationMs = end - t.index01Ms, location = uri.toString(),
+                                titleSource = "cue", tagSource = "cue", localLyrics = "")
+                        }
+                    }
+                }
             }
         } }
         if (media && volumes.isEmpty()) failed++
@@ -275,6 +304,13 @@ class LibraryRepository(private val context: Context) {
             if (keep > 0L) t.copy(addedOrder = keep) else t.copy(addedOrder = nextOrder++)
         }
         val preserve = failed > 0 || found.isEmpty() && policy == ImportPolicy()
+        val gainPrefs = context.getSharedPreferences("track_gain",0).edit()
+        if (!preserve) gainPrefs.clear()
+        for (track in ordered) {
+            val key = track.id.toString()
+            val gain = gains[track.location]
+            if (gain != null) gainPrefs.putFloat(key, gain) else if (preserve) gainPrefs.remove(key)
+        }
         if (preserve) {
             ordered.chunked(128).forEach { dao.upsertAll(it) }
         } else {
@@ -291,6 +327,7 @@ class LibraryRepository(private val context: Context) {
                 remapPlaybackMemo(context, relink)
             }
         }
+        gainPrefs.apply()
         // Compare the committed Room keys, not the number of candidates before deduplication.
         val indexed = dao.indexedIds().toHashSet()
         val added = found.keys.filter { it !in previous && it in indexed }

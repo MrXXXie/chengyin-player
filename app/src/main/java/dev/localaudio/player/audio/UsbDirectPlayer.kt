@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import dev.localaudio.player.playback.PlaybackCheckpoints
 import dev.localaudio.player.data.LocalTagReader
+import dev.localaudio.player.data.CueRange
 import dev.localaudio.player.data.LibraryRepository
 import dev.localaudio.player.data.TrackEntity
 import dev.localaudio.player.data.looksLikeDsd
@@ -199,7 +200,11 @@ object UsbDirectPlayer {
         } else pause()
     }
 
-    internal fun pause(reason: String = "已暂停"): Unit = queueGate.withLock {
+    /** An old timer cannot pause a new instance, even if its library track ID is identical. */
+    internal fun timerTrack(): Any? = current
+
+    internal fun pause(reason: String = "已暂停", expectedTrack: Any? = null): Unit = queueGate.withLock {
+        if (expectedTrack != null && current !== expectedTrack) return@withLock
         control.cancel()
         current?.pause(reason)
         checkpointLocked()
@@ -1658,7 +1663,7 @@ object UsbDirectPlayer {
                 // Only known integer paths opt into the direct chain.
                 // WAV float32 is converted to int32 and is labeled as a conversion (not "位深保持").
                 losslessChain = src.integerDirect()
-                val dspSnapshot = DspStore.state.value.takeIf { it.enabled && it.bands.isNotEmpty() && !it.isFlat }
+                val dspSnapshot = DspStore.state.value.takeIf { it.enabled && !it.isFlat }
                 if (dspSnapshot != null) {
                     // App-side PEQ works even though Android AudioEffects cannot attach to the
                     // exclusive UAC path. Enabling DSP intentionally gives up source bit-exactness.
@@ -1713,7 +1718,7 @@ object UsbDirectPlayer {
                 val raw = ByteBuffer.allocateDirect(rawFrames * src.channels * 4).order(ByteOrder.LITTLE_ENDIAN)
                 clipped = 0L
                 val meter = SpectrumStore.Meter(src.sampleRate)
-                val dsp = dspSnapshot?.let { PeqProcessor(src.sampleRate, src.channels, it.bands, it.preampDb) }
+                val dsp = dspSnapshot?.let { PeqProcessor(src.sampleRate, src.channels, it.bands, it.preampDb, it.autoHeadroom) }
                 val useDsp = dsp != null
                 val floatScratch = if (useDsp) FloatArray(rawFrames * src.channels) else null
                 val wireBuf = ByteBuffer.allocateDirect(rawFrames * wireFrameBytes).order(ByteOrder.LITTLE_ENDIAN)
@@ -2166,9 +2171,28 @@ object UsbDirectPlayer {
     }
 
     private fun openSource(context: Context, track: TrackEntity): PcmSource? {
+        val uri = LibraryRepository.trackUri(track.id)
+        val cue = CueRange.parse(uri.fragment) ?: return openPcmFile(context, track, uri)
+        require(cue.endMs <= 864000000L) // existing USB clip duration guard
+        val file = openPcmFile(context, track, uri.buildUpon().fragment(null).build()) ?: return null
+        try {
+            val window = cue.pcmWindow(file.sampleRate, file.frameLimit)
+            check(window.first == 0L || file.seekToFrame(window.first)) { "解码器不支持 CUE 精确定位" }
+            return object : PcmSource by file {
+                override val frameLimit = window.frameLimit
+                override fun seekToFrame(frame: Long) = window.seek(frame) { file.seekToFrame(it) }
+                override fun read(into: ByteBuffer, maxBytes: Int): Int =
+                    window.read(maxBytes, channels * rawSampleBytes) { file.read(into, it) }
+            }
+        } catch (failure: Throwable) {
+            file.close()
+            throw failure
+        }
+    }
+
+    private fun openPcmFile(context: Context, track: TrackEntity, uri: Uri): PcmSource? {
         val mime = track.mimeType.lowercase()
         val name = track.displayName.lowercase()
-        val uri = LibraryRepository.trackUri(track.id)
         Log.i(
             TAG,
             "openSource: mime=${track.mimeType} bits=${track.bitDepth} " +

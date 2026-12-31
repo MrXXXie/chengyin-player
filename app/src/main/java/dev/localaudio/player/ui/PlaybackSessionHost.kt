@@ -54,7 +54,7 @@ internal fun playbackMemoSummary(memo: PlaybackMemo?, tracks: List<TrackEntity>)
 private fun PlaybackQueueItem.toMediaItem(): MediaItem? {
     if (uri.isBlank()) return null
     return MediaItem.Builder()
-        .setUri(Uri.parse(uri))
+        .cueUri(Uri.parse(uri))
         .setMediaId(id.toString())
         .setMediaMetadata(
             MediaMetadata.Builder()

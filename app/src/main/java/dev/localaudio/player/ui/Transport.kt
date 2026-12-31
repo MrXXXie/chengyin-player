@@ -81,6 +81,13 @@ internal fun rememberTransport(
             }
         }
     }
+    DisposableEffect(prefs) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { settings, key ->
+            if (key == "mode") PlayMode.entries.find { it.name == settings.getString(key, null) }?.let { mode = it }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
     var system by remember(controller) { mutableStateOf(emptyList<QueueRow>()) }
     var revision by remember(controller) { mutableIntStateOf(0) }
     DisposableEffect(controller) {
@@ -183,7 +190,7 @@ internal fun rememberTransport(
             if (direct) UsbDirectPlayer.toggle(context)
             else if (c != null) {
                 if (c.playbackState == Player.STATE_ENDED) { c.seekToDefaultPosition(0); c.play() }
-                else if (c.playWhenReady) c.pause() else c.play()
+                else if (!dev.localaudio.player.playback.PlaybackService.toggleMixer()) { if (c.playWhenReady) c.pause() else c.play() }
             }
         },
         change = ::applyMode, show = { visible = true },

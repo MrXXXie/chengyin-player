@@ -311,7 +311,7 @@ internal fun SettingsScreen(
                         Spacer(Modifier.height(8.dp))
                         SettingsRow(
                             title = "调音台 · EQ 与耳机库",
-                            subtitle = "图形 EQ · AutoEq 耳机库 · 内置风格",
+                            subtitle = "图形 EQ · 耳机曲线库 · 内置风格",
                             icon = Icons.Rounded.GraphicEq,
                             onClick = onEq,
                             onClickLabel = "打开调音台"

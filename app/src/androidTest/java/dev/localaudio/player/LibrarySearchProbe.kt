@@ -363,6 +363,13 @@ internal class LibrarySearchProbe(private val runner: Instrumentation, private v
             expect("全部播放 · 1")
             SystemClock.sleep(500)
             expect("星河 QA00018")
+            val minPx = (48 * activity.resources.displayMetrics.density + 0.5f).toInt()
+            ui.await("visible play action at least 48dp high") { node ->
+                node.text?.toString() == "全部播放 · 1" && node.isVisibleToUser &&
+                    generateSequence(node) { it.parent }.take(5).any { parent ->
+                        parent.isClickable && android.graphics.Rect().also { parent.getBoundsInScreen(it) }.height() >= minPx
+                    }
+            }
             change(ui.await("query editor") { it.isEditable }, "no-such-track")
             expect("未找到匹配的曲目")
             change(ui.await("query editor") { it.isEditable }, "Delta QA00007")

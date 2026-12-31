@@ -87,7 +87,11 @@ class MainActivity : ComponentActivity() {
             MediaController.Builder(this, token).buildAsync()
         future.addListener({
             try {
-                controller = future.get()
+                val ready = future.get()
+                if (isDestroyed) ready.release() else {
+                    controller = ready
+                    dev.localaudio.player.playback.CommandReceiver.connect(ready)
+                }
             } catch (_: Exception) {
             }
         }, ContextCompat.getMainExecutor(this))
@@ -100,11 +104,10 @@ class MainActivity : ComponentActivity() {
                     isAppearanceLightNavigationBars=light
                 }
             }
-            PlayerApp(
-                controller = controller,
-                repository = repository,
-                library = library
-            )
+            dev.localaudio.player.ui.WithOutputRoute {
+                dev.localaudio.player.ui.DeviceSuggestion()
+                PlayerApp(controller = controller, repository = repository, library = library)
+            }
         }
     }
 
@@ -120,7 +123,10 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        controller?.release()
+        controller?.let {
+            dev.localaudio.player.playback.CommandReceiver.disconnect(it)
+            it.release()
+        }
         super.onDestroy()
     }
 

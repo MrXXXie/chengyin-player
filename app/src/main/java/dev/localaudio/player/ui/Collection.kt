@@ -417,7 +417,9 @@ internal fun LibraryScreen(
         // Bound the toolbar independently so landscape, search and selection leave room for songs.
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val controls = rememberScrollState()
-            LaunchedEffect(tab,group,search,choosing) { controls.scrollTo(0) }
+            val density = LocalDensity.current
+            val keyboardSearch = search && WindowInsets.ime.getBottom(density) > 0
+            LaunchedEffect(tab,group,search,choosing,keyboardSearch) { controls.scrollTo(0) }
             val railHeight=maxOf(48.dp,(26f*LocalDensity.current.fontScale+16f).dp)
             val compactRail=maxHeight*.43f < 56.dp+railHeight && maxWidth>=480.dp
             val categories: @Composable () -> Unit = {
@@ -427,10 +429,12 @@ internal fun LibraryScreen(
                     if (item == LibraryTab.FOLDERS) recentFolders = false
                 }, { tabEditor = true })
             }
-            val toolbarLimit=maxOf(maxHeight*.43f,if(compactRail) railHeight else 56.dp+railHeight)
+            // While typing, spend the available height on the editor, actions and results.
+            val toolbarLimit=if (keyboardSearch) (maxHeight-64.dp).coerceAtLeast(104.dp)
+                else maxOf(maxHeight*.43f,if(compactRail) railHeight else 56.dp+railHeight)
                 .coerceAtMost((maxHeight-48.dp).coerceAtLeast(railHeight))
             Column(Modifier.fillMaxWidth().heightIn(max=toolbarLimit).verticalScroll(controls)) {
-        androidx.compose.animation.AnimatedVisibility(compactRail || !hidden || search || choosing || songs.isEmpty()) {
+        if (!keyboardSearch) androidx.compose.animation.AnimatedVisibility(compactRail || !hidden || search || choosing || songs.isEmpty()) {
         Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
             if(compactRail) {
                 Box(Modifier.weight(1f)) { categories() }
@@ -485,8 +489,13 @@ internal fun LibraryScreen(
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                     autoCorrectEnabled = false, imeAction = androidx.compose.ui.text.input.ImeAction.Search),
                 placeholder = { Text(if (tab == LibraryTab.ALBUMS) "专辑、歌手、年份、拼音或首字母" else "歌曲、歌手、文件夹或拼音") },
+                label = if (keyboardSearch && tab == LibraryTab.ALBUMS && group.isEmpty() && current != null)
+                    ({ Text("${groups.size} 张专辑", maxLines = 1) }) else null,
                 trailingIcon = {
-                    if (query.isNotEmpty()) LibraryAction(Icons.Rounded.Clear,"清空搜索") { onQueryChange("") }
+                    Row {
+                        if (query.isNotEmpty()) LibraryAction(Icons.Rounded.Clear,"清空搜索") { onQueryChange("") }
+                        if (keyboardSearch) LibraryAction(Icons.Rounded.Close,"退出搜索") { closeSearch() }
+                    }
                 }, singleLine = true)
             LaunchedEffect(focusSearch) {
                 if (focusSearch) {
@@ -495,6 +504,7 @@ internal fun LibraryScreen(
                 }
             }
         }
+        if (!keyboardSearch) {
         if(!compactRail) categories()
         if(tab==LibraryTab.FOLDERS && group.isBlank()) Row(Modifier.horizontalScroll(rememberScrollState())) {
             listOf("音乐文件夹","目录树","最近访问").forEachIndexed { i,label ->
@@ -564,8 +574,12 @@ internal fun LibraryScreen(
             }
             if(current != null && group.isNotBlank() && query.isEmpty() && lists[group].orEmpty().size > songs.size) TextButton({ cleaning=group }, enabled=tracks.isNotEmpty()) { Text("检查失效引用 · ${lists[group].orEmpty().size - songs.size} 首") }
         }
+        }
         if(!albumPending && songs.isNotEmpty() && (!hidden || choosing || search || transport.rows.isEmpty())) {
-            Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
+            val actionScroll = rememberScrollState()
+            Row(Modifier.fillMaxWidth().heightIn(min=48.dp)
+                .then(if (keyboardSearch) Modifier.horizontalScroll(actionScroll) else Modifier)
+                .padding(horizontal=12.dp), verticalAlignment=Alignment.CenterVertically) {
                 TextButton(onClick={onPlay(batch,0)},enabled=batch.isNotEmpty() && !albumPending,modifier=Modifier.heightIn(min=48.dp)) {
                     Icon(Icons.Rounded.PlayArrow,null)
                     Text(if(choosing) "播放 ${batch.size}" else "全部播放 · ${songs.size}")

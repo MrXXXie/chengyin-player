@@ -2565,7 +2565,7 @@ private fun TrackHeading(title: String, artist: String) {
 
 private fun mediaItems(playable: List<TrackEntity>) = playable.map { t ->
         MediaItem.Builder()
-            .setUri(LibraryRepository.trackUri(t.id))
+            .cueUri(LibraryRepository.trackUri(t.id))
             .setMediaId(t.id.toString())
             .setMediaMetadata(
                 MediaMetadata.Builder()

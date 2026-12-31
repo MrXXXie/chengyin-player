@@ -48,6 +48,36 @@ class PlaybackService : MediaSessionService() {
     private val prefs by lazy { getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
     private var outputRequest = 0L
 
+    // Main thread only. Never start the next route automatically if it requires another
+    // sample-rate policy. Keep the queue and position and require an explicit resume.
+    private val routeHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var builtRouteKey: String? = null
+    private var builtMixRate = 0
+    private fun rateFor(route: dev.localaudio.player.ui.OutputRoute): Int {
+        if (!route.isKnown) return 0
+        val settings = getSharedPreferences("system_mix", 0)
+        return systemMixRate(route.preferenceKeys) { k -> if (settings.contains(k)) settings.getInt(k, 0) else null }
+    }
+    private val checkRateAfterRoute = Runnable {
+        val old = player ?: return@Runnable
+        val direct = dev.localaudio.player.audio.UsbDirectStore.snapshot()
+        if (direct.enabled || direct.active || OutputStateStore.state.value.mode != OutputMode.MIXER) return@Runnable
+        val route = dev.localaudio.player.ui.outputRoute(this)
+        if (route.key == builtRouteKey) return@Runnable
+        if (builtMixRate == rateFor(route)) { builtRouteKey = route.key; return@Runnable }
+        old.pause()
+        rebuildPlayer(OutputMode.MIXER, -1)
+        OutputStateStore.update { it.copy(lastMessage = "设备采样率策略已切换，已保留播放位置；点播放继续") }
+    }
+    private fun recheckRoute() {
+        routeHandler.removeCallbacks(checkRateAfterRoute)
+        routeHandler.postDelayed(checkRateAfterRoute, 180)
+    }
+    private val routeCallback = object : android.media.AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(devices: Array<out android.media.AudioDeviceInfo>) = recheckRoute()
+        override fun onAudioDevicesRemoved(devices: Array<out android.media.AudioDeviceInfo>) = recheckRoute()
+    }
+
     // ---------------------------------------------------------------------------------------
     // S1：MediaSession 连接 / 命令 / 媒体条目收口
     // PlaybackService 是 MediaSessionService，需保持 exported=true（系统媒体键、媒体控件绑定），
@@ -59,6 +89,7 @@ class PlaybackService : MediaSessionService() {
     private val ownSessionCommands: SessionCommands =
         MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
             .add(SessionCommand(ACTION_SET_MODE, Bundle.EMPTY))
+            .add(SessionCommand(ACTION_APPLY_MIXER, Bundle.EMPTY))
             .add(SessionCommand(ACTION_SET_DEVICE, Bundle.EMPTY))
             .add(SessionCommand(ACTION_TEST_EXCLUSIVE, Bundle.EMPTY))
             .build()
@@ -107,6 +138,15 @@ class PlaybackService : MediaSessionService() {
             }
             when (customCommand.customAction) {
                 ACTION_SET_MODE -> handleSetMode(args.getString(EXTRA_MODE) ?: "")
+                ACTION_APPLY_MIXER -> {
+                    val direct = dev.localaudio.player.audio.UsbDirectStore.snapshot()
+                    val route = dev.localaudio.player.ui.outputRoute(this@PlaybackService)
+                    if (!applyMixerSettings(OutputStateStore.state.value.mode == OutputMode.MIXER,
+                            direct.enabled || direct.active, route.key.takeIf { route.isKnown },
+                            args.getString(EXTRA_ROUTE_KEY), { player?.pause() }, { rebuildPlayer(OutputMode.MIXER, -1) }))
+                        return Futures.immediateFuture(SessionResult(SessionError.ERROR_BAD_VALUE))
+                    OutputStateStore.update { it.copy(lastMessage = "混音策略已应用，已保留播放位置；点播放继续") }
+                }
                 ACTION_SET_DEVICE -> handleSetDevice(
                     args.getInt(EXTRA_DEVICE_ID, -1),
                     args.getString(EXTRA_DEVICE_NAME) ?: ""
@@ -151,6 +191,7 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        audioManager.registerAudioDeviceCallback(routeCallback, routeHandler)
         val savedKey = prefs.getString(KEY_MODE, OutputMode.MIXER.key) ?: OutputMode.MIXER.key
         val savedDeviceId = prefs.getInt(KEY_DEVICE_ID, -1)
         val savedDeviceName = prefs.getString(KEY_DEVICE_NAME, "") ?: ""
@@ -173,6 +214,8 @@ class PlaybackService : MediaSessionService() {
         }
         val exo = buildPlayer(initialMode, savedDeviceId)
         player = exo
+        commandPlayer = exo
+        attachMixer(exo,initialMode)
         val intent = Intent(this, MainActivity::class.java)
         val pending = PendingIntent.getActivity(
             this,
@@ -217,14 +260,45 @@ class PlaybackService : MediaSessionService() {
         .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
         .build()
 
-    private fun buildPlayer(mode: OutputMode, deviceId: Int): ExoPlayer {
+    private fun attachMixer(p: ExoPlayer, mode: OutputMode) {
+        mixer = null
+        if (mode != OutputMode.MIXER) return
+        val group = dev.localaudio.player.ui.outputGroup(this)
+        mixer = MixerTransitions(this, group, scope, p, { player === p },
+            { buildPlayer(OutputMode.MIXER, -1, false) },
+            { boundary ->
+                android.util.Log.i("ChengyinMixer", boundary)
+                val detail = when (boundary) {
+                    "ITEM_END_CURSOR_NOT_VERIFIED" -> "已按曲末事件接续；设备输出帧未验证"
+                    "AUTO_RECOVERY_CURSOR_NOT_VERIFIED" -> "已保留下一曲进度；自动切换处的输出帧未验证"
+                    "OVERLAP_NOT_READY_SINGLE_OWNER" -> "预读未就绪或曲目过短，本次由单播放器切换"
+                    else -> "交叠已取消；输出帧连续性未验证"
+                }
+                OutputStateStore.update { if (it.mode == OutputMode.MIXER) it.copy(activeEvidence = detail) else it }
+            }) { next ->
+            val current = checkNotNull(session)
+            current.setPlayer(next)
+            player = next
+            CommandReceiver.followMixerHandoff(p, next)
+            commandPlayer = next
+            p.release()
+            next.setAudioAttributes(audioAttributes(), true)
+            attachMixer(next,OutputMode.MIXER)
+            mixer?.continueOverlap()
+        }.also { it.attach() }
+    }
+
+    private fun buildPlayer(mode: OutputMode, deviceId: Int, focus: Boolean = true): ExoPlayer {
         val renderers = if (mode == OutputMode.EXCLUSIVE) {
             OboeRenderersFactory(this, OboeAudioOutputProvider(deviceId))
         } else {
-            dev.localaudio.player.audio.MeteredRenderers(this)
+            val route = dev.localaudio.player.ui.outputRoute(this)
+            val rate = rateFor(route)
+            if (focus) { builtRouteKey = route.key; builtMixRate = rate }
+            dev.localaudio.player.audio.MeteredRenderers(this,rate)
         }
         val p = ExoPlayer.Builder(this, renderers)
-            .setAudioAttributes(audioAttributes(), true)
+            .setAudioAttributes(audioAttributes(), focus)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .setHandleAudioBecomingNoisy(true)
             .build()
@@ -242,6 +316,7 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying && player === p && mode == OutputMode.MIXER) recheckRoute()
                 if (player === p) AudioTrace.record(if (isPlaying) AudioTrace.Event.SYSTEM_PLAY else AudioTrace.Event.SYSTEM_IDLE)
                 if (isPlaying && OutputStateStore.state.value.mode == OutputMode.EXCLUSIVE) {
                     OutputStateStore.update {
@@ -257,6 +332,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun rebuildPlayer(newMode: OutputMode, newDeviceId: Int) {
+        mixer?.close()
         val old = player
         val items: List<MediaItem> = if (old == null) {
             emptyList()
@@ -280,6 +356,9 @@ class PlaybackService : MediaSessionService() {
         newPlayer.playWhenReady = playWhenReady
         session?.setPlayer(newPlayer)
         player = newPlayer
+        commandPlayer = newPlayer
+        attachMixer(newPlayer,newMode)
+        mixer?.onMediaItemTransition(newPlayer.currentMediaItem, Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED)
         old?.release()
     }
 
@@ -376,6 +455,11 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        audioManager.unregisterAudioDeviceCallback(routeCallback)
+        routeHandler.removeCallbacks(checkRateAfterRoute)
+        mixer?.close()
+        mixer = null
+        if (commandPlayer === player) commandPlayer = null
         scope.cancel()
         session?.run {
             player.release()
@@ -387,6 +471,17 @@ class PlaybackService : MediaSessionService() {
     }
 
     companion object {
+        private var mixer: MixerTransitions? = null
+        internal fun toggleMixer(): Boolean {
+            val active = mixer ?: return false
+            active.toggle()
+            return true
+        }
+        internal var commandPlayer: ExoPlayer? = null
+            private set(value) {
+                if (field !== value) CommandReceiver.endSession(field)
+                field = value
+            }
         internal fun acceptsLocalItem(item: MediaItem): Boolean {
             val uri = item.localConfiguration?.uri ?: return false
             if (!"content".equals(uri.scheme, ignoreCase = true)) return false
@@ -401,6 +496,8 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_SET_MODE = "dev.localaudio.player.action.SET_MODE"
         const val ACTION_SET_DEVICE = "dev.localaudio.player.action.SET_DEVICE"
         const val ACTION_TEST_EXCLUSIVE = "dev.localaudio.player.action.TEST_EXCLUSIVE"
+        const val ACTION_APPLY_MIXER = "dev.localaudio.player.action.APPLY_MIXER"
+        const val EXTRA_ROUTE_KEY = "route_key"
         const val EXTRA_MODE = "mode"
         const val EXTRA_DEVICE_ID = "device_id"
         const val EXTRA_DEVICE_NAME = "device_name"

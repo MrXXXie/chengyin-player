@@ -1,5 +1,9 @@
 # 澄音 CHENGYIN 长期开发计划与接手指南
 
+## 1.6.0 Preview 10 · 42
+
+优先验证键盘展开时搜索按钮高度和专辑计数、设备预设提示、CUE 边界、系统混音与独占旁路。
+
 > **1.6.0-preview.9 / 41** · 冻结源码 `5efbabb` · [独立验收](qa/preview9/README.md) · [历史交接](docs/preview/README.md)。软件和模拟器覆盖范围内通过，真机与发布门禁未完成。
 
 **开发者和 AI 接手时先读本文件。** 这里维护下一项任务、阶段顺序和进入下一阶段的条件。每次交接更新本页顶部。具体断言在[路线图](ROADMAP.md)，完成证据在[进度台账](CHENGYIN_PROGRESS.md)，发布条件在[发布清单](docs/RELEASE_CHECKLIST.md)。

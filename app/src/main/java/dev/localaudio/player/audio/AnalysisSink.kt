@@ -69,13 +69,17 @@ internal class SystemScope {
 }
 
 @UnstableApi
-internal class MeteredRenderers(context: Context): DefaultRenderersFactory(context) {
-    override fun buildAudioSink(context:Context, enableFloatOutput:Boolean, enableAudioTrackPlaybackParams:Boolean):AudioSink? =
-        super.buildAudioSink(context,enableFloatOutput,enableAudioTrackPlaybackParams)?.let { AnalysisSink(it) }
+internal class MeteredRenderers(context: Context, private val rate: Int = 0): DefaultRenderersFactory(context) {
+    override fun buildAudioSink(context:Context, enableFloatOutput:Boolean, enableAudioTrackPlaybackParams:Boolean):AudioSink? {
+        if (rate != 48000) return super.buildAudioSink(context,enableFloatOutput,enableAudioTrackPlaybackParams)?.let { AnalysisSink(it) }
+        val sonic = androidx.media3.common.audio.SonicAudioProcessor().apply { setOutputSampleRateHz(rate) }
+        return AnalysisSink(androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+            .setAudioProcessors(arrayOf(sonic)).build())
+    }
 }
 
 @UnstableApi
-internal class AnalysisSink(delegate: AudioSink):ForwardingAudioSink(delegate) {
+internal class AnalysisSink(delegate: AudioSink, private val audit: AcceptedPcm? = null):ForwardingAudioSink(delegate) {
     private var rate=0
     private var channels=0
     private var encoding=0
@@ -122,6 +126,8 @@ internal class AnalysisSink(delegate: AudioSink):ForwardingAudioSink(delegate) {
                 last=presentationTimeUs
             }
         }
-        return super.handleBuffer(buffer,presentationTimeUs,encodedAccessUnitCount)
+        return accountAcceptedPcm(buffer, rate, channels, encoding, if (stride > 0) audit else null) {
+            super.handleBuffer(buffer,presentationTimeUs,encodedAccessUnitCount)
+        }
     }
 }

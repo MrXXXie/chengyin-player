@@ -35,7 +35,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -86,7 +85,14 @@ import dev.localaudio.player.audio.EqBand
 import dev.localaudio.player.audio.GRAPHIC_FREQS
 import dev.localaudio.player.audio.GRAPHIC_LABELS
 import dev.localaudio.player.audio.eqResponseDb
+import dev.localaudio.player.audio.effectiveEqPreamp
 import dev.localaudio.player.data.HeadphoneLibrary
+import androidx.compose.runtime.produceState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.TextButton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import dev.localaudio.player.ui.theme.Amber
 import dev.localaudio.player.ui.theme.Obsidian
 import dev.localaudio.player.ui.theme.Surface1
@@ -100,15 +106,23 @@ import kotlin.math.log10
 import kotlin.math.pow
 
 /**
- * 调音台：10 段图形 EQ + AutoEq 耳机库（736 款）+ 内置风格。
+ * 调音台：10 段图形 EQ + 耳机曲线库（736 款）+ 内置风格。
  * DSP 由应用内 PEQ 在 PCM 写入 USBDAC 之前完成；DSD（Native/DoP）自动旁路。
  */
 @Composable
 fun EqScreen(onDismiss: () -> Unit) {
     val context = LocalContext.current
     val state by DspStore.state.collectAsState()
-    val library = remember { HeadphoneLibrary.load(context) }
-    val meta = remember { HeadphoneLibrary.meta(context) }
+    val preview by produceState<Pair<dev.localaudio.player.audio.DspSnapshot, Float>?>(null, state) {
+        val requested = state
+        value = if (requested.autoHeadroom && requested.enabled) withContext(Dispatchers.Default) {
+            requested to effectiveEqPreamp(requested.bands, 48000, requested.preampDb, true).toFloat()
+        } else null
+    }
+    val effectiveAt48k = preview?.takeIf { it.first == state }?.second
+    val library by produceState(emptyList<DspPreset>()) {
+        value = withContext(Dispatchers.IO) { HeadphoneLibrary.load(context) }
+    }
     var tab by remember { mutableIntStateOf(0) }
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf("全部") }
@@ -179,7 +193,7 @@ fun EqScreen(onDismiss: () -> Unit) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("调音台", style = MaterialTheme.typography.titleLarge, color = TextPrimary, fontWeight = FontWeight.Bold)
                     Text(
-                        "PEQ · AutoEq ${meta?.count ?: library.size} 款",
+                        "PEQ · 离线均衡库",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextTertiary,
                         maxLines = 1,
@@ -215,11 +229,20 @@ fun EqScreen(onDismiss: () -> Unit) {
                     EqCurveCard(
                         label = state.label,
                         bands = state.bands,
-                        preampDb = state.preampDb,
+                        preampDb = effectiveAt48k ?: state.preampDb,
                         enabled = state.enabled,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(Modifier.height(10.dp))
+                }
+                if (state.autoHeadroom) {
+                    Text(
+                        if (!state.enabled) "自动前级已配置，DSP 关闭"
+                        else effectiveAt48k?.let { "自动稳态前级：${formatGain(it)} dB（48 kHz 预估，按实际 PCM 采样率计算）" }
+                            ?: "自动稳态前级：计算中…",
+                        style = MaterialTheme.typography.labelSmall, color = TextSecondary,
+                        modifier = Modifier.padding(bottom = 6.dp)
+                    )
                 }
                 Row(
                     modifier = Modifier
@@ -581,16 +604,24 @@ private fun HeadphoneTab(
     category: String,
     onCategoryChange: (String) -> Unit
 ) {
-    val selected = remember(state.presetId, state.mode, library) {
-        if (state.mode == "headphone") library.firstOrNull { it.id == state.presetId } else null
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("eq_catalog", 0) }
+    var favorites by remember { mutableStateOf(prefs.getStringSet("stars", emptySet()).orEmpty()) }
+    var imported by remember { mutableStateOf(prefs.getStringSet("imports", emptySet()).orEmpty()) }
+    var page by remember(query, category, favorites, imported) { mutableIntStateOf(0) }
+    fun matchesId(set: Set<String>, id: String): Boolean {
+        return set.any { samePreset(it, id) }
     }
-    val filtered = remember(library, query, category) {
-        val q = query.trim().lowercase()
-        library.filter { p ->
-            (category == "全部" || p.kind == category) &&
-                (q.isEmpty() || p.name.lowercase().contains(q) || p.brand.lowercase().contains(q))
+    val result by produceState<Pair<DspPreset?, List<DspPreset>>?>(null,
+        query, category, page, library, favorites, imported, state.presetId) {
+        value = null
+        kotlinx.coroutines.delay(120)
+        value = withContext(Dispatchers.IO) {
+            HeadphoneLibrary.page(context, library, query.trim(), category, page, favorites, imported, state.presetId)
         }
     }
+    val selected = result?.first
+    val filtered = result?.second.orEmpty()
     var showBands by remember { mutableStateOf(false) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -601,7 +632,7 @@ private fun HeadphoneTab(
                 value = query,
                 onValueChange = onQueryChange,
                 modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("搜索品牌 / 型号（736 款）", color = TextTertiary) },
+                placeholder = { Text("搜索品牌 / 型号 / 来源", color = TextTertiary) },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = TextSecondary) },
                 trailingIcon = {
                     if (query.isNotEmpty()) {
@@ -623,8 +654,8 @@ private fun HeadphoneTab(
             )
         }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (cat in listOf("全部", "头戴", "入耳", "平头/真无线")) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (cat in listOf("全部", "收藏", "已导入", "头戴", "入耳", "平头/真无线")) {
                     val sel = category == cat
                     Box(
                         modifier = Modifier
@@ -647,17 +678,30 @@ private fun HeadphoneTab(
             item {
                 Surface(shape = RoundedCornerShape(14.dp), color = Surface2, modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                        BindPreset(selected.id)
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("已选耳机", style = MaterialTheme.typography.labelSmall, color = TextTertiary)
+                                Text(if (state.bands != selected.bands || state.preampDb != selected.preampDb) "已修改" else "已选耳机", style = MaterialTheme.typography.labelSmall, color = TextTertiary)
                                 Text(selected.name, style = MaterialTheme.typography.titleSmall, color = TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 Text(
-                                    "${selected.kind} · ${selected.bands.size} 段 PEQ · 前级 ${formatGain(state.preampDb)} dB · ${selected.note}",
+                                    "${selected.kind} · ${selected.bands.size} 段 PEQ · 原前级 ${formatGain(state.preampDb)} dB · ${selected.note}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextTertiary
                                 )
                             }
                             EqActionButton("恢复默认", onClick = { DspStore.applyPreset(selected, enabled = true) })
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("自动前级保护（稳态余量）", style = MaterialTheme.typography.labelMedium,
+                                color = TextSecondary, modifier = Modifier.weight(1f))
+                            Switch(checked = state.autoHeadroom, onCheckedChange = { DspStore.setAutoHeadroom(it) })
+                        }
+                        if (!state.autoHeadroom) {
+                            Slider(value = state.preampDb.coerceIn(-24f, 12f),
+                                onValueChange = { DspStore.setPreamp(it) }, valueRange = -24f..12f)
+                        } else {
+                            Text("不更改原前级；瞬态峰值仍可能削波。仅在 USB PCM 下次开流时生效。",
+                                style = MaterialTheme.typography.labelSmall, color = TextTertiary)
                         }
                         Spacer(Modifier.height(4.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -678,9 +722,9 @@ private fun HeadphoneTab(
                                         modifier = Modifier.width(96.dp)
                                     )
                                     Slider(
-                                        value = b.gainDb.coerceIn(-18f, 18f),
+                                        value = b.gainDb.coerceIn(-20f, 20f),
                                         onValueChange = { DspStore.updateHeadphoneBandGain(idx, it) },
-                                        valueRange = -18f..18f,
+                                        valueRange = -20f..20f,
                                         modifier = Modifier.weight(1f),
                                         thumb = {
                     Box(
@@ -711,14 +755,15 @@ private fun HeadphoneTab(
         }
         item {
             Text(
-                "${filtered.size} 款 · 点击即应用（USB DAC 直连 PCM 立即生效）",
+                if (result == null) "正在读取…" else "第 ${page + 1} 页 · PCM 下次开流应用，DSD 旁路",
                 style = MaterialTheme.typography.labelSmall,
                 color = TextTertiary,
                 modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)
             )
         }
-        items(filtered, key = { it.id }) { preset ->
-            val isSelected = state.mode == "headphone" && state.presetId == preset.id
+        items(filtered.take(60), key = { it.id }) { preset ->
+            val isSelected = state.mode == "headphone" &&
+                samePreset(state.presetId, preset.id)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -745,12 +790,31 @@ private fun HeadphoneTab(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (isSelected) {
-                    Text("使用中", style = MaterialTheme.typography.labelSmall, color = Amber)
+                fun toggle(key: String, ids: Set<String>): Set<String> {
+                    val present = matchesId(ids, preset.id)
+                    val updated = if (present) {
+                        ids.filterNot { samePreset(it, preset.id) }.toSet()
+                    } else ids + preset.id
+                    prefs.edit().putStringSet(key, updated).apply()
+                    return updated
                 }
+                Column {
+                    TextButton(onClick = { favorites = toggle("stars", favorites) }) {
+                        Text(if (matchesId(favorites, preset.id)) "取消收藏" else "收藏")
+                    }
+                    TextButton(onClick = { imported = toggle("imports", imported) }) {
+                        Text(if (matchesId(imported, preset.id)) "删除" else "导入")
+                    }
+                }
+                if (isSelected) Text("使用中", style = MaterialTheme.typography.labelSmall, color = Amber)
             }
         }
-        item { Spacer(Modifier.height(8.dp)) }
+        item {
+            Row {
+                if (page > 0) TextButton(onClick = { page-- }) { Text("上一页") }
+                if (filtered.size > 60) TextButton(onClick = { page++ }) { Text("下一页") }
+            }
+        }
     }
 }
 
@@ -799,8 +863,8 @@ private fun StylesTab(state: dev.localaudio.player.audio.DspSnapshot) {
         item {
             Spacer(Modifier.height(8.dp))
             Text(
-                "耳机库数据：AutoEq（oratory1990 测量，736 款）· MIT License · 见仓库 licenses/AutoEq-LICENSE.txt。\n" +
-                    "FiiO Control Web Local 仅镜像官方前端并调用 FiiO 云端 /measurement 与 /target 接口，仓库内不含可再分发的耳机数据库；本应用改用开源 AutoEq 本地数据库（无需联网、许可明确）。",
+                "耳机曲线为本地离线数据（736 款），无需联网即可使用。\n" +
+                    "可按品牌或型号搜索并应用到当前输出设备。",
                 style = MaterialTheme.typography.labelSmall,
                 color = TextTertiary,
                 modifier = Modifier.padding(vertical = 8.dp)
