@@ -33,12 +33,31 @@ internal object SleepTimer {
 
 @Composable
 internal fun SleepDialog(close: () -> Unit) {
+    var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(SleepTimer.deadline) {
+        while (SleepTimer.deadline > 0) {
+            now = SystemClock.elapsedRealtime()
+            delay(1000)
+        }
+        now = SystemClock.elapsedRealtime()
+    }
+    val left = (SleepTimer.deadline - now).coerceAtLeast(0)
+    val activeMinutes = if (left > 0) listOf(1, 15, 30, 45, 60, 90).firstOrNull {
+        kotlin.math.abs(it * 60000L - left) <= 61000L
+    } else null
     AlertDialog(onDismissRequest=close, title={Text("睡眠定时")}, text={
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            Text("到时暂停当前播放",color=TextSecondary)
+            Text(
+                if (left > 0) "到时暂停当前播放 · 剩余 ${formatMs(left)}" else "到时暂停当前播放 · 未设置",
+                color=TextSecondary
+            )
             listOf(1, 15, 30, 45, 60, 90, 0).forEach { minutes ->
+                val active = minutes > 0 && minutes == activeMinutes
                 TextButton({ SleepTimer.schedule(minutes); close() },Modifier.fillMaxWidth()) {
-                    Text(if(minutes==0) "关闭定时" else "$minutes 分钟")
+                    Text(
+                        (if (active) "✓ " else "") + (if(minutes==0) "关闭定时" else "$minutes 分钟"),
+                        color = if (active) Amber else TextPrimary
+                    )
                 }
             }
         }

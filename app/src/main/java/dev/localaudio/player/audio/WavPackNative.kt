@@ -16,6 +16,7 @@ internal object WavPackNative {
     private external fun open(fd: Int, base: Long, size: Long, cfd: Int, cbase: Long,
                               csize: Long, info: LongArray): Long
     external fun read(handle: Long, output: ByteBuffer?, frames: Int): Int
+    external fun sourceDigest(handle: Long): ByteArray?
     external fun close(handle: Long)
 
     private fun AssetFileDescriptor.size() =

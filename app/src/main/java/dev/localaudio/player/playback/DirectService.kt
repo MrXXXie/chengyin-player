@@ -135,10 +135,16 @@ class DirectService : Service() {
                     val paused=state.paused
                     val title=state.title
                     if (active && state.focusRequest != 0L) {
+                        // A probe admitted before the user selected USB may still be inside nativeOpen.
+                        // Wait off the critical audio path; never run a second backend in that window.
+                        UsbDirectStore.outputGate.awaitProbeClose()
+                        val live = UsbDirectStore.snapshot()
+                        if (!live.enabled || !live.active || live.focusRequest != state.focusRequest) return@collectLatest
                         if (!requestFocus()) {
                             endLease()
                             UsbDirectPlayer.pause("未获音频焦点，请稍后手动重试")
                         } else if (maintainLease()) {
+                            PlaybackService.beforeDirectGrant()
                             UsbDirectPlayer.grant(state.focusRequest)
                         }
                         return@collectLatest

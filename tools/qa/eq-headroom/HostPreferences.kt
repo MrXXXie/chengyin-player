@@ -9,6 +9,7 @@ class Context {
 }
 class SharedPreferences {
     private val values=HashMap<String,Any>()
+    val all: Map<String, *> get() = values.toMap()
     fun getString(key:String,default:String?):String? = values[key] as? String ?: default
     fun getBoolean(key:String,default:Boolean):Boolean = values[key] as? Boolean ?: default
     fun getFloat(key:String,default:Float):Float = values[key] as? Float ?: default

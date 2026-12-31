@@ -88,6 +88,7 @@ object UsbDirectPlayer {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action != UsbManager.ACTION_USB_DEVICE_DETACHED) return
             val removed = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java) ?: return
+            UsbDacManager.revokeOnDetach(removed)
             queueGate.withLock {
                 if (!DirectControl.detached(deviceName, removed.deviceName, dacIdentity,
                         "${removed.vendorId}_${removed.productId}")) return
@@ -133,6 +134,13 @@ object UsbDirectPlayer {
         UsbDirectStore.update {
             it.copy(enabled = enabled, dacName = it.dacName, dsdMode = readDsdMode(app).key)
         }
+    }
+
+    // A system media-session client may start the process without opening MainActivity.
+    // Restore only the route selection, never USB permissions, a queue or a running stream.
+    internal fun restoreOutputSelection(context: Context) = queueGate.withLock {
+        val selected = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, false)
+        UsbDirectStore.update { it.copy(enabled = selected) }
     }
 
     fun isEnabled(): Boolean = enabled
@@ -185,11 +193,18 @@ object UsbDirectPlayer {
 
     fun setEnabled(context: Context, value: Boolean): Unit = queueGate.withLock {
         val app = context.applicationContext
+        val retiring = if (!value && (enabled || UsbDirectStore.snapshot().active))
+            UsbDirectStore.outputGate.beginRetirement() else null
         enabled = value
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_ENABLED, value).apply()
         UsbDirectStore.update { it.copy(enabled = value) }
-        if (!value) stop()
+        if (!value) {
+            stop()
+            // cancel(true) need not have closed the native stream yet. The serial worker
+            // executes this fence only after the previous playback task has left finally.
+            if (retiring != null) requests.execute { UsbDirectStore.outputGate.endRetirement(retiring) }
+        }
     }
 
     fun pauseOrResume(): Unit = queueGate.withLock {
@@ -469,6 +484,8 @@ object UsbDirectPlayer {
         private var first: ByteBuffer? = null
         @Volatile var preparing = false
             private set
+
+        @Synchronized fun obsolete() = closed || playlist.value !== original
 
         fun prepare(open: (TrackEntity) -> T?, prime: (T) -> ByteBuffer?) {
             prefetcher.execute {
@@ -1306,6 +1323,7 @@ object UsbDirectPlayer {
 
         private fun checkConnected() {
             if (session?.detached == true) throw DacException(DacErrorCode.DEVICE_LOST, "USB DAC 已断开")
+            check(session?.authorized != false) { "当前 DAC 连接的音量保护授权已失效" }
         }
 
         private fun releaseSession() {
@@ -1313,6 +1331,7 @@ object UsbDirectPlayer {
             deviceLost = deviceLost || old.detached
             closeFailure = runCatching { old.close() }.exceptionOrNull()
             deviceLost = deviceLost || old.detached || (closeFailure as? DacException)?.code == DacErrorCode.DEVICE_LOST
+            if (deviceLost) old.revokeProtectionOnLost()
             session = null
             sessionMode = null
         }
@@ -1352,7 +1371,10 @@ object UsbDirectPlayer {
                 }
             } catch (t: Throwable) {
                 ended = false
-                if (t is DacException && t.code == DacErrorCode.DEVICE_LOST) deviceLost = true
+                if (t is DacException && t.code == DacErrorCode.DEVICE_LOST) {
+                    deviceLost = true
+                    session?.revokeProtectionOnLost()
+                }
                 if (!stopRequested) {
                     AudioTrace.record(AudioTrace.Event.ERROR, segmentStarted)
                     val msg = if (t is DacException) {
@@ -1444,7 +1466,9 @@ object UsbDirectPlayer {
         private fun prepareNext(src: PcmSource): Upcoming<PcmSource>? {
             if (!src.integerDirect() || DspStore.state.value.enabled) return null
             val plan = nextPlan<PcmSource>(false) ?: return null
-            plan.prepare({ openSource(context, it) }) { candidate ->
+            plan.prepare({ next ->
+                openSource(context, next) { stopRequested || !running || plan.obsolete() || Thread.currentThread().isInterrupted }
+            }) { candidate ->
                 if (!candidate.integerDirect()) return@prepare null
                 val stride = candidate.channels * candidate.rawSampleBytes
                 val block = ByteBuffer.allocateDirect(pcmBlockFrames(candidate.sampleRate) * stride).order(ByteOrder.LITTLE_ENDIAN)
@@ -1619,6 +1643,7 @@ object UsbDirectPlayer {
                 // A DAC can disappear from the driver before Android delivers USB_DETACHED.
                 deviceWatch = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
                     s.state.first { it == dev.usbdac.DacState.LOST }
+                    s.revokeProtectionOnLost()
                     queueGate.withLock {
                         if (session === s) disconnect()
                     }
@@ -1629,7 +1654,7 @@ object UsbDirectPlayer {
                     if (!DirectControl.confirmVolume(
                             readDb = { volume.refresh().db.also { measuredDb = it } },
                             setDb = { volume.setDb(it) },
-                            cancelled = { !running || seeks.pending }
+                            cancelled = { !running || seeks.pending || !s.authorized }
                         )) return false
                 }
                 if (!running || seeks.pending) return false
@@ -1642,7 +1667,7 @@ object UsbDirectPlayer {
                 dsdChain = false
                 posRateOverride = 0
                 val warm = stagedPcm
-                val src = warm?.first ?: openSource(context, track)
+                val src = warm?.first ?: openSource(context, track) { stopRequested || !running || Thread.currentThread().isInterrupted }
                     ?: throw IllegalStateException("不支持的音频格式 ${track.mimeType}")
                 source = src
                 stagedPcm = null
@@ -2170,11 +2195,11 @@ object UsbDirectPlayer {
         }
     }
 
-    private fun openSource(context: Context, track: TrackEntity): PcmSource? {
+    private fun openSource(context: Context, track: TrackEntity, cancelled: () -> Boolean = { Thread.currentThread().isInterrupted }): PcmSource? {
         val uri = LibraryRepository.trackUri(track.id)
-        val cue = CueRange.parse(uri.fragment) ?: return openPcmFile(context, track, uri)
+        val cue = CueRange.parse(uri.fragment) ?: return openPcmFile(context, track, uri, cancelled)
         require(cue.endMs <= 864000000L) // existing USB clip duration guard
-        val file = openPcmFile(context, track, uri.buildUpon().fragment(null).build()) ?: return null
+        val file = openPcmFile(context, track, uri.buildUpon().fragment(null).build(), cancelled) ?: return null
         try {
             val window = cue.pcmWindow(file.sampleRate, file.frameLimit)
             check(window.first == 0L || file.seekToFrame(window.first)) { "解码器不支持 CUE 精确定位" }
@@ -2190,7 +2215,7 @@ object UsbDirectPlayer {
         }
     }
 
-    private fun openPcmFile(context: Context, track: TrackEntity, uri: Uri): PcmSource? {
+    private fun openPcmFile(context: Context, track: TrackEntity, uri: Uri, cancelled: () -> Boolean): PcmSource? {
         val mime = track.mimeType.lowercase()
         val name = track.displayName.lowercase()
         Log.i(
@@ -2215,7 +2240,8 @@ object UsbDirectPlayer {
         }
         if (kind == 3) {
             val info = LongArray(5)
-            return WvPcm(WavPackNative.openFile(context, uri, info), info)
+            val cacheDir = context.cacheDir
+            return WvPcm(WavPackNative.openFile(context, uri, info), info, cacheDir, cancelled)
         }
         if (kind != 0) {
             if (LosslessNative.available) {
@@ -2244,7 +2270,9 @@ object UsbDirectPlayer {
         }
     }
 
-    private class WvPcm(private var handle: Long, info: LongArray) : PcmSource {
+    private class WvPcm(
+        private var handle: Long, info: LongArray, cacheDir: java.io.File, cancelled: () -> Boolean
+    ) : PcmSource {
         override val sampleRate = info[0].toInt()
         override val channels = info[1].toInt()
         override val bits = info[2].toInt()
@@ -2253,11 +2281,22 @@ object UsbDirectPlayer {
         override val rawIsFloat = false
         override val rawLeftJustified32 = true
         override val rawSampleBytes = 4
-        override val description = if (info[4] == 1L) "WavPack 混合 · WV + WVC 逐块无损校验"
+        // Keep the same integer-direct source type for gapless preparation and USB packing.
+        // Only pure WV streams read the decoder directly. Hybrid streams replay the verified bytes;
+        // never reopen the (potentially mutable) SAF documents after preflight.
+        private val checked = if (info[4] == 0L) null else try {
+            VerifiedHybridPcm.create(cacheDir, frames, channels, bits, WavPackNative.sourceDigest(handle),
+                { target, count -> WavPackNative.read(handle, target, count) }, { cancelled() })
+        } finally {
+            WavPackNative.close(handle)
+            handle = 0L
+        }
+        override val description = if (checked != null) "WavPack 混合 · 原始 PCM 整曲核验"
             else "WavPack · 整数 PCM 无损解码"
         private var position = 0L
 
         override fun read(into: ByteBuffer, maxBytes: Int): Int {
+            checked?.let { return it.read(into, maxBytes) }
             check(handle != 0L && into.isDirect && into.position() == 0)
             val stride = channels * 4
             val capacity = minOf(maxBytes, into.remaining()) / stride
@@ -2275,6 +2314,7 @@ object UsbDirectPlayer {
         override fun seekToFrame(frame: Long) = skipTo(frame) { false }
 
         fun skipTo(frame: Long, cancelled: () -> Boolean): Boolean {
+            checked?.let { return !cancelled() && !Thread.currentThread().isInterrupted && it.seek(frame) }
             if (frame !in position..frames || handle == 0L) return false
             while (position < frame) {
                 if (cancelled() || Thread.currentThread().isInterrupted) return false
@@ -2286,6 +2326,7 @@ object UsbDirectPlayer {
         }
 
         override fun close() {
+            checked?.close()
             if (handle != 0L) WavPackNative.close(handle)
             handle = 0L
         }

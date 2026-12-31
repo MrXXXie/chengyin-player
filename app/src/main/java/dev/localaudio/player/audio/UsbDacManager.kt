@@ -26,19 +26,84 @@ import kotlin.math.sin
  * All functions here block; call them from an IO thread.
  */
 object UsbDacManager {
+    private val protectedSessions = AttachedConsent()
+    internal val protectionState get() = protectedSessions.state
+    private fun key(dac: DacDeviceInfo) = "${dac.deviceName}/${dac.vendorId}/${dac.productId}"
+    internal fun protectedAllowed(dac: DacDeviceInfo) = protectedSessions.allows(key(dac))
+    internal fun consentTicket(dac: DacDeviceInfo) = protectedSessions.ticket(key(dac))
+    internal fun grantProtected(context: Context, dac: DacDeviceInfo, ticket: AttachedConsent.Ticket): Boolean {
+        if (ticket.key != key(dac) || listDacs(context).none { key(it) == ticket.key }) return false
+        return protectedSessions.grant(ticket)
+    }
+    internal fun revokeProtected() = protectedSessions.revokeAll()
+    internal fun revokeOnDetach(d: android.hardware.usb.UsbDevice) =
+        protectedSessions.revoke("${d.deviceName}/${d.vendorId}/${d.productId}")
+
+    // The bundled SDK may write hardware controls even with startupVolume=Keep (multiple units).
+    // All SDK opens use this gate, including silent negotiation and synthetic test tones.
+    internal class ProtectedSession(
+        val session: DacSession,
+        private val grant: AttachedConsent.Grant
+    ) : java.io.Closeable {
+        val authorized: Boolean get() = protectedSessions.allows(grant)
+        fun revokeIfLost() { protectedSessions.revoke(grant) }
+        fun onFailure(error: Throwable) {
+            if (error is dev.usbdac.DacException && error.code == dev.usbdac.DacErrorCode.DEVICE_LOST) revokeIfLost()
+        }
+        override fun close() {
+            try { session.close() }
+            catch (e: Throwable) { onFailure(e); throw e }
+            finally {
+                if (session.state.value == dev.usbdac.DacState.LOST ||
+                    session.usbHandBack.value is dev.usbdac.UsbHostHandBack.Detached) revokeIfLost()
+            }
+        }
+    }
+
+    internal fun openProtected(context: Context, dac: DacDeviceInfo, mode: DsdOutputMode): ProtectedSession {
+        val attachment = key(dac)
+        return protectedSessions.open(attachment) { grant ->
+            if (listDacs(context).none { key(it) == attachment }) {
+                protectedSessions.revoke(grant)
+                error("DAC 已断开，请重新确认本次连接")
+            }
+            val config = config(dac, mode)
+            check(protectedSessions.allows(grant)) { "本次连接授权已失效，已拒绝打开驱动" }
+            val session = try { UsbDac.open(context, dac, config) }
+            catch (e: Throwable) {
+                if (e is dev.usbdac.DacException && e.code == dev.usbdac.DacErrorCode.DEVICE_LOST)
+                    protectedSessions.revoke(grant)
+                throw e
+            }
+            val claim = ProtectedSession(session, grant)
+            try {
+                val volume = session.volume
+                check(volume != null && volume.available) { "无法确认 DAC 的硬件音量保护，已拒绝开流" }
+                check(DirectControl.confirmVolume({ volume.refresh().db }, { volume.setDb(it) },
+                    { !claim.authorized })) { "本次连接已失效，已拒绝开流" }
+                claim
+            } catch (e: Throwable) {
+                claim.onFailure(e)
+                try { claim.close() } catch (close: Exception) { e.addSuppressed(close) }
+                throw e
+            }
+        }
+    }
     internal const val START_THRESHOLD_MS = 120
     internal fun isK17(dac: DacDeviceInfo) = dac.vendorId == 0x2972 && dac.productId == 0x0107 &&
         dac.productName.trim().equals("FIIO K17", ignoreCase = true) && dac.device.version == "1.05"
 
     /** Explicit opt-in only. The driver's source-backed policy must still find a unique
      * UAC2 RAW_DATA alternate. Never substitute a 32-bit PCM alternate for DSD. */
-    internal fun config(dac: DacDeviceInfo, mode: DsdOutputMode): DacConfig {
+    private fun config(dac: DacDeviceInfo, mode: DsdOutputMode): DacConfig {
         val k17 = mode == DsdOutputMode.K17_RAW
         if (k17) check(isK17(dac)) { "K17 兼容配置与当前 USB 设备不符" }
         // Preserve the SDK's adaptive USB bus queue. Absorb scheduling and storage
         // stalls in the bounded host ring, without modifying any payload samples.
         return DacConfig(
-            requireHardwareVolume = false,
+            requireHardwareVolume = true,
+            startupVolume = dev.usbdac.StartupVolume.Attenuate(-40.0),
+            handBack = dev.usbdac.HandBack.RESTORE_ORIGINAL,
             bufferTargetMs = 350, bufferCapacityMs = 700, startThresholdMs = START_THRESHOLD_MS,
             requireVerifiedRate = true, allowUnsynchronizedAsync = false,
             quirkPolicy = if (mode.experimental) QuirkPolicy.SOURCE_BACKED else QuirkPolicy.VERIFIED_ONLY,
@@ -138,15 +203,15 @@ object UsbDacManager {
                 while (p + 2 <= n) {
                     val len = buf[p].toInt() and 255
                     val type = buf[p + 1].toInt() and 255
-                    if (len <= 0 || p + len > n) break
+                    if (len < 2 || p + len > n) break
                     when (type) {
-                        4 -> out.append("\nIF").append(buf[p + 2].toInt() and 255)
+                        4 -> if (len >= 9) out.append("\nIF").append(buf[p + 2].toInt() and 255)
                             .append(" Alt").append(buf[p + 3].toInt() and 255)
                             .append(" eps=").append(buf[p + 4].toInt() and 255)
                             .append(" class=").append(buf[p + 5].toInt() and 255)
                             .append('/').append(buf[p + 6].toInt() and 255)
                             .append('/').append(buf[p + 7].toInt() and 255)
-                        0x24 -> when (buf[p + 2].toInt() and 255) {
+                        0x24 -> if (len >= 3) when (buf[p + 2].toInt() and 255) {
                             0x01 -> if (len >= 10) out.append(" AS_GENERAL fmtType=")
                                 .append(buf[p + 5].toInt() and 255)
                                 .append(" bmFormats=0x").append(Integer.toHexString(u32(p + 6)))
@@ -174,14 +239,17 @@ object UsbDacManager {
         }
     }
 
-    fun probe(context: Context, dac: DacDeviceInfo): String {
+    fun probe(context: Context, dac: DacDeviceInfo, protectedNegotiation: Boolean = false): String {
         if (!UsbDac.hasPermission(context, dac)) {
             return "尚未授予 USB 权限：请先点“授权并探测”"
         }
+        if (UsbDirectStore.snapshot().active) return "直连占用中，未进行探测"
         val raw = rawDescriptorSummary(context, dac)
+        if (!protectedNegotiation) return "只读描述符 · 未调用驱动 open，未协商或开流。\n$raw"
         return try {
             val mode = UsbDirectPlayer.dsdMode(context)
-            val session = UsbDac.open(context, dac, config(dac, mode))
+            val claim = openProtected(context, dac, mode)
+            val session = claim.session
             try {
                 val c = session.capabilities
                 buildString {
@@ -203,14 +271,19 @@ object UsbDacManager {
                                     else negotiateNative(session, rate, 2)
                                 append("协商通过 · ${fmt.sampleRate} Hz · IF ${fmt.interfaceNumber}/Alt ${fmt.altSetting}")
                             } catch (e: Exception) {
+                                claim.onFailure(e)
                                 append("未通过 · ").append(e.message.orEmpty().take(100))
+                                if (!claim.authorized) break
                             }
                         }
                     }
                     append("\nRAW · ").append(raw)
                 }
+            } catch (e: Throwable) {
+                claim.onFailure(e)
+                throw e
             } finally {
-                session.close()
+                claim.close()
             }
         } catch (t: Throwable) {
             "DAC 打开失败：${t.javaClass.simpleName}: ${t.message}"
@@ -228,14 +301,18 @@ object UsbDacManager {
         if (!UsbDac.hasPermission(context, dac)) {
             return "尚未授予 USB 权限：请先点“授权并探测”"
         }
-        var session: dev.usbdac.DacSession? = null
+        if (UsbDirectStore.snapshot().let { it.active || it.enabled }) return "请先退出 USB 直连播放模式，再进行独立测试音检查"
+        var claim: ProtectedSession? = null
         return try {
-            session = UsbDac.open(context, dac, DacConfig(requireHardwareVolume = false))
+            val activeClaim = openProtected(context, dac, DsdOutputMode.AUTO)
+            claim = activeClaim
+            val session = activeClaim.session
             val request = StreamRequest.pcm(sampleRate, channels, bits)
             val format = session.negotiate(request)
             if (format.rateDiffersFromRequest) {
                 return "DAC 不支持 ${sampleRate}Hz（协商结果 ${format.sampleRate}Hz），已拒绝重采样，不播放"
             }
+            check(activeClaim.authorized) { "当前 DAC 连接授权已失效" }
             val stream = session.openStream(format)
             val ch = format.channels
             val subslot = format.subslotBytes
@@ -263,6 +340,7 @@ object UsbDacManager {
                 }
                 chunk.flip()
                 while (chunk.hasRemaining()) {
+                    check(activeClaim.authorized) { "当前 DAC 连接授权已失效" }
                     val accepted = stream.write(chunk)
                     if (accepted == 0) Thread.sleep(2)
                 }
@@ -281,10 +359,11 @@ object UsbDacManager {
                 "subslot=${format.subslotBytes}B interface=${format.interfaceNumber}/alt=${format.altSetting} " +
                 "bitPerfect=$bp"
         } catch (t: Throwable) {
+            claim?.onFailure(t)
             "UAC 播放失败：${t.javaClass.simpleName}: ${t.message}"
         } finally {
             try {
-                session?.close()
+                claim?.close()
             } catch (_: Throwable) {
             }
         }

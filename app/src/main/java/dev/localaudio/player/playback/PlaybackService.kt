@@ -30,6 +30,8 @@ import dev.localaudio.player.audio.ExclusiveProbe
 import dev.localaudio.player.audio.OboeAudioOutputProvider
 import dev.localaudio.player.audio.OboeNative
 import dev.localaudio.player.audio.OboeRenderersFactory
+import dev.localaudio.player.audio.SystemOutputGate
+import dev.localaudio.player.audio.UsbDirectStore
 import dev.localaudio.player.audio.OutputMode
 import dev.localaudio.player.audio.OutputStateStore
 import kotlinx.coroutines.CoroutineScope
@@ -47,6 +49,28 @@ class PlaybackService : MediaSessionService() {
     private lateinit var audioManager: AudioManager
     private val prefs by lazy { getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
     private var outputRequest = 0L
+    private var probeRequest = 0L
+    private val gate get() = UsbDirectStore.outputGate
+    private var served: SystemOutputGate.Stamp? = null
+
+    // Snapshot the generation at session binding, not when a delayed play reaches the delegate.
+    private fun sessionPlayer(exo: ExoPlayer): Player {
+        val stamp = gate.ticket()
+        return OwnedSessionPlayer(exo) { player === exo && gate.admits(stamp) }
+    }
+
+    // Main looper. Retire the previous Exo (and its managed overlap child), preserving
+    // the queue and cursor. Returning from USB may prepare a queue but never autoplays it.
+    private fun syncOutputOwner() {
+        val now = gate.changes.value
+        val before = served ?: return
+        if (before === now) return
+        served = now
+        ++outputRequest
+        if (before.owner == SystemOutputGate.Owner.SYSTEM || now.owner == SystemOutputGate.Owner.SYSTEM) {
+            rebuildPlayer(OutputStateStore.state.value.mode, prefs.getInt(KEY_DEVICE_ID, -1), resume = false)
+        }
+    }
 
     // Main thread only. Never start the next route automatically if it requires another
     // rate, gain or transition policy. Preserve the queue and require explicit resume.
@@ -61,7 +85,7 @@ class PlaybackService : MediaSessionService() {
     private val checkRateAfterRoute = Runnable {
         val old = player ?: return@Runnable
         val direct = dev.localaudio.player.audio.UsbDirectStore.snapshot()
-        if (direct.enabled || direct.active || OutputStateStore.state.value.mode != OutputMode.MIXER) return@Runnable
+        if (gate.ticket() == null || direct.enabled || direct.active || OutputStateStore.state.value.mode != OutputMode.MIXER) return@Runnable
         val route = dev.localaudio.player.ui.outputRoute(this)
         if (route.key == builtRouteKey) return@Runnable
         val prefs = getSharedPreferences("system_mix", 0)
@@ -141,7 +165,15 @@ class PlaybackService : MediaSessionService() {
             if (!isOwnUiController(controller)) {
                 return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
             }
-            when (customCommand.customAction) {
+            val action = customCommand.customAction
+            val owner = gate.changes.value.owner
+            // The normal "system output" card explicitly deselects USB before SET_MODE.
+            // Accept that selection while the retiring USB task drains, but cannot open yet.
+            val exitingToMixer = owner == SystemOutputGate.Owner.DRAINING &&
+                action == ACTION_SET_MODE && args.getString(EXTRA_MODE) == OutputMode.MIXER.key
+            if (owner != SystemOutputGate.Owner.SYSTEM && !exitingToMixer)
+                return Futures.immediateFuture(SessionResult(SessionError.ERROR_INVALID_STATE))
+            when (action) {
                 ACTION_SET_MODE -> handleSetMode(args.getString(EXTRA_MODE) ?: "")
                 ACTION_APPLY_MIXER -> {
                     val direct = dev.localaudio.player.audio.UsbDirectStore.snapshot()
@@ -195,6 +227,8 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        dev.localaudio.player.audio.UsbDirectPlayer.restoreOutputSelection(this)
+        served = gate.changes.value
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         audioManager.registerAudioDeviceCallback(routeCallback, routeHandler)
         val savedKey = prefs.getString(KEY_MODE, OutputMode.MIXER.key) ?: OutputMode.MIXER.key
@@ -228,10 +262,15 @@ class PlaybackService : MediaSessionService() {
             intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        session = MediaSession.Builder(this, exo)
+        session = MediaSession.Builder(this, sessionPlayer(exo))
             .setCallback(sessionCallback)
             .setSessionActivity(pending)
             .build()
+        ownerService = this
+        scope.launch {
+            // Flow conflation is safe: each transition into SYSTEM receives a new stamp.
+            gate.changes.collect { routeHandler.post { if (ownerService === this@PlaybackService) syncOutputOwner() } }
+        }
     }
 
     private fun isTrustedController(controller: MediaSession.ControllerInfo): Boolean =
@@ -267,9 +306,10 @@ class PlaybackService : MediaSessionService() {
 
     private fun attachMixer(p: ExoPlayer, mode: OutputMode) {
         mixer = null
-        if (mode != OutputMode.MIXER) return
+        if (mode != OutputMode.MIXER || gate.ticket() == null) return
         val group = dev.localaudio.player.ui.outputGroup(this)
-        mixer = MixerTransitions(this, group, scope, p, { player === p },
+        val stamp = gate.ticket() ?: return
+        mixer = MixerTransitions(this, group, scope, p, { player === p && gate.admits(stamp) },
             { buildPlayer(OutputMode.MIXER, -1, false) },
             { boundary ->
                 android.util.Log.i("ChengyinMixer", boundary)
@@ -282,7 +322,7 @@ class PlaybackService : MediaSessionService() {
                 OutputStateStore.update { if (it.mode == OutputMode.MIXER) it.copy(activeEvidence = detail) else it }
             }) { next ->
             val current = checkNotNull(session)
-            current.setPlayer(next)
+            current.setPlayer(sessionPlayer(next))
             player = next
             CommandReceiver.followMixerHandoff(p, next)
             commandPlayer = next
@@ -323,7 +363,7 @@ class PlaybackService : MediaSessionService() {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying && player === p && mode == OutputMode.MIXER) recheckRoute()
                 if (player === p) AudioTrace.record(if (isPlaying) AudioTrace.Event.SYSTEM_PLAY else AudioTrace.Event.SYSTEM_IDLE)
-                if (isPlaying && OutputStateStore.state.value.mode == OutputMode.EXCLUSIVE) {
+                if (isPlaying && player === p && OutputStateStore.state.value.mode == OutputMode.EXCLUSIVE) {
                     OutputStateStore.update {
                         it.copy(
                             lastMessage = "正在以 AAudio 独占播放",
@@ -336,7 +376,7 @@ class PlaybackService : MediaSessionService() {
         return p
     }
 
-    private fun rebuildPlayer(newMode: OutputMode, newDeviceId: Int) {
+    private fun rebuildPlayer(newMode: OutputMode, newDeviceId: Int, resume: Boolean = true) {
         mixer?.close()
         val old = player
         val items: List<MediaItem> = if (old == null) {
@@ -348,7 +388,8 @@ class PlaybackService : MediaSessionService() {
         }
         val index = old?.currentMediaItemIndex ?: 0
         val position = old?.currentPosition?.coerceAtLeast(0L) ?: 0L
-        val playWhenReady = old?.playWhenReady ?: false
+        val system = gate.ticket() != null
+        val playWhenReady = system && resume && old?.playWhenReady == true
         val repeatMode = old?.repeatMode ?: Player.REPEAT_MODE_OFF
         val shuffle = old?.shuffleModeEnabled ?: false
         val newPlayer = buildPlayer(newMode, newDeviceId)
@@ -356,15 +397,15 @@ class PlaybackService : MediaSessionService() {
             newPlayer.setMediaItems(items, index.coerceIn(0, items.size - 1), position)
             newPlayer.repeatMode = repeatMode
             newPlayer.shuffleModeEnabled = shuffle
-            newPlayer.prepare()
         }
-        newPlayer.playWhenReady = playWhenReady
-        session?.setPlayer(newPlayer)
         player = newPlayer
+        session?.setPlayer(sessionPlayer(newPlayer))
         commandPlayer = newPlayer
+        old?.release()
+        if (items.isNotEmpty() && system) newPlayer.prepare()
+        newPlayer.playWhenReady = playWhenReady
         attachMixer(newPlayer,newMode)
         mixer?.onMediaItemTransition(newPlayer.currentMediaItem, Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED)
-        old?.release()
     }
 
     private fun handlePlaybackError(error: PlaybackException) {
@@ -390,14 +431,21 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private fun usbOwnsOutput(): Boolean = dev.localaudio.player.audio.UsbDirectStore.snapshot().let { it.active || it.enabled }
+
     private fun requestExclusive(id: Int, name: String?) {
+        if (usbOwnsOutput()) {
+            OutputStateStore.update { it.copy(lastMessage = "请先退出 USB 直连，再请求 AAudio 独占") }
+            return
+        }
+        val generation = gate.ticket() ?: return
         val ticket = ++outputRequest
         OutputStateStore.update { it.copy(lastMessage = "正在探测 AAudio 独占支持…") }
         scope.launch {
             val attempts = withContext(Dispatchers.IO) {
-                ExclusiveProbe.probe(id, intArrayOf(48000))
+                ExclusiveProbe.probe(id, intArrayOf(48000), generation = generation)
             }
-            if (ticket != outputRequest) return@launch
+            if (ticket != outputRequest || !gate.admits(generation)) return@launch
             if (attempts.none { it.success }) {
                 OutputStateStore.update {
                     it.copy(attempts = attempts, lastMessage = "独占探测未通过，保留原设备和输出模式")
@@ -428,11 +476,19 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun handleTestExclusive(devId: Int) {
+        if (usbOwnsOutput()) {
+            OutputStateStore.update { it.copy(lastMessage = "USB 直连已启用，未执行 AAudio 探测") }
+            return
+        }
+        val generation = gate.ticket() ?: return
+        val request = outputRequest
+        val probe = ++probeRequest
         scope.launch {
             OutputStateStore.update {
                 it.copy(lastMessage = "正在探测 AAudio 独占（44100/48000/96000/192000 Hz）…", attempts = emptyList())
             }
-            val attempts = withContext(Dispatchers.IO) { ExclusiveProbe.probe(devId) }
+            val attempts = withContext(Dispatchers.IO) { ExclusiveProbe.probe(devId, generation = generation) }
+            if (!gate.admits(generation) || request != outputRequest || probe != probeRequest) return@launch
             val okCount = attempts.count { it.success }
             OutputStateStore.update {
                 it.copy(
@@ -460,6 +516,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        if (ownerService === this) ownerService = null
         audioManager.unregisterAudioDeviceCallback(routeCallback)
         routeHandler.removeCallbacks(checkRateAfterRoute)
         mixer?.close()
@@ -476,8 +533,13 @@ class PlaybackService : MediaSessionService() {
     }
 
     companion object {
+        private var ownerService: PlaybackService? = null
+        // Called on the main looper before DirectService grants a new/resumed USB worker.
+        internal fun beforeDirectGrant() { ownerService?.syncOutputOwner() }
+
         private var mixer: MixerTransitions? = null
         internal fun toggleMixer(): Boolean {
+            if (UsbDirectStore.outputGate.ticket() == null) return true
             val active = mixer ?: return false
             active.toggle()
             return true

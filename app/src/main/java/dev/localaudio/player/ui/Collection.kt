@@ -26,6 +26,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -112,9 +113,12 @@ private fun LibraryCategoryBar(tabOrder: List<LibraryTab>, tab: LibraryTab,
 internal fun LibraryQueryField(
     query: String, change: (String) -> Unit, modifier: Modifier, hint: String,
     shape: androidx.compose.ui.graphics.Shape = MaterialTheme.shapes.extraSmall,
+    compact: Boolean = false,
+    alwaysShowActions: Boolean = false,
     clear: @Composable () -> Unit
 ) {
     val input = remember { MutableInteractionSource() }
+    val ime = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focused by input.collectIsFocusedAsState()
     val colors = MaterialTheme.colorScheme
     BasicTextField(query, change, modifier,
@@ -123,17 +127,18 @@ internal fun LibraryQueryField(
         cursorBrush = SolidColor(colors.primary),
         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
             autoCorrectEnabled = false, imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { ime?.hide() }),
         singleLine = true
     ) { editor ->
-        Row(Modifier.heightIn(min = 56.dp).border(if (focused) 2.dp else 1.dp,
+        Row(Modifier.heightIn(min = if (compact) 48.dp else 56.dp).border(if (focused) 2.dp else 1.dp,
             if (focused) colors.primary else colors.outline, shape)
             .padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f).padding(vertical = 12.dp)) {
+            Box(Modifier.weight(1f).padding(vertical = if (compact) 0.dp else 12.dp)) {
                 if (query.isEmpty()) Text(hint, color = colors.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 editor()
             }
-            if (query.isNotEmpty()) clear() else Spacer(Modifier.size(48.dp))
+            if (alwaysShowActions || query.isNotEmpty()) clear() else Spacer(Modifier.size(48.dp))
         }
     }
 }
@@ -174,8 +179,10 @@ internal fun LibraryScreen(
         if (old != null && old != next) edits.record(name, old, next)
         notifyPlaylist(context, "$name · ${next.size} 首，跳过 ${ids.size-next.size} 首重复")
     }
+    val viewPrefs = rememberPrefs("library_view")
+    var tabOrder by remember { mutableStateOf(LibraryTab.parseOrder(viewPrefs.getString(LibraryTab.PREFS_KEY, null))) }
     var tabName by rememberSaveable { mutableStateOf(initialPage) }
-    val tab = LibraryTab.fromId(tabName) ?: LibraryTab.SONGS
+    val tab = LibraryTab.fromId(tabName) ?: tabOrder.first()
     var group by rememberSaveable { mutableStateOf("") }
     var search by rememberSaveable { mutableStateOf(query.isNotEmpty()) }
     val scope = rememberCoroutineScope()
@@ -201,8 +208,6 @@ internal fun LibraryScreen(
         }
     }
     LaunchedEffect(tab) { onPage(tab) }
-    val viewPrefs = rememberPrefs("library_view")
-    var tabOrder by remember { mutableStateOf(LibraryTab.parseOrder(viewPrefs.getString(LibraryTab.PREFS_KEY, null))) }
     var tabEditor by remember { mutableStateOf(false) }
     if (tabEditor) {
         TabOrderDialog(tabOrder, tab, { tabEditor = false }) { order ->
@@ -212,22 +217,31 @@ internal fun LibraryScreen(
             tabEditor = false
         }
     }
+    val albumDetailLayout = tab == LibraryTab.ALBUMS && group.isNotBlank()
     val styleKey = when {
+        albumDetailLayout -> "style_3_group"
         tab == LibraryTab.FOLDERS && group.isNotBlank() -> "style_1_group"
         tab == LibraryTab.PLAYLISTS && group.isNotBlank() -> "style_4_group"
         else -> "style_${tab.legacyIndex}"
     }
     val styleLabel = when {
+        albumDetailLayout -> "专辑内"
         tab == LibraryTab.FOLDERS && group.isNotBlank() -> "文件夹内"
         tab == LibraryTab.PLAYLISTS && group.isNotBlank() -> "歌单内"
         else -> tab.label
     }
-    var style by remember(styleKey) { mutableStateOf(LibraryStyle.read(viewPrefs.getString(styleKey, null),tab.legacyIndex)) }
+    var style by remember(styleKey) {
+        val saved = viewPrefs.getString(styleKey, null)
+            ?: if (albumDetailLayout) viewPrefs.getString("style_3", null) else null
+        val loaded = LibraryStyle.read(saved, tab.legacyIndex)
+        mutableStateOf(if (albumDetailLayout && loaded.columns == AlbumWallLayout.MODE) loaded.copy(columns=2) else loaded)
+    }
     var styleOpen by remember { mutableStateOf(false) }
     if(styleOpen) LibraryDisplayDialog(tab.legacyIndex,styleLabel,style,{
         style=it
         viewPrefs.edit().putString(styleKey,it.encode()).apply()
-    }, onEditTabs = { styleOpen=false; tabEditor=true }) { styleOpen=false }
+    }, onEditTabs = { styleOpen=false; tabEditor=true },
+        albumWallAvailable = tab == LibraryTab.ALBUMS && !albumDetailLayout) { styleOpen=false }
     val columns=style.columnsForScreen()
     var flat by remember { mutableStateOf(viewPrefs.getBoolean("flat",true)) }
     var recursive by remember { mutableStateOf(viewPrefs.getBoolean("recursive",false)) }
@@ -340,6 +354,7 @@ internal fun LibraryScreen(
     }
     if (sortingList) ReorderDialog("歌单",lists[group].orEmpty(),data,{ sortingList=false }) {
         if (it != lists[group]) save(group,it)
+        true
     }
     val albumView = tab == LibraryTab.ALBUMS && !root
     val albumKey = remember(group) { AlbumKey.decode(group) }
@@ -355,7 +370,7 @@ internal fun LibraryScreen(
     val pages = remember(trackSearch, albumIndex) { RootPages() }
     val prepareTrackSearch = search && !(tab == LibraryTab.ALBUMS && group.isEmpty())
     LaunchedEffect(trackSearch, prepareTrackSearch) {
-        if (prepareTrackSearch) withContext(Dispatchers.Default) { trackSearch.prepare() }
+        if (prepareTrackSearch) trackSearch.onOpen(this)
     }
     val snapshot = remember(trackSearch,tab,group,sort,lists,historyIds,verified?.order,albumIndex,flat,recursive) {
         BrowseSnapshot(data,tab,group,sort,lists,historyIds,verified?.order,albumIndex,flat,recursive,lookup,trackSearch,pages)
@@ -413,15 +428,23 @@ internal fun LibraryScreen(
             }
         }
     }
+    val shortConfig = androidx.compose.ui.platform.LocalConfiguration.current
+    val shortIme = search && WindowInsets.ime.getBottom(LocalDensity.current) > 0 &&
+        shortConfig.screenHeightDp <= 420 && shortConfig.screenWidthDp >= 480
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         // Bound the toolbar independently so landscape, search and selection leave room for songs.
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val controls = rememberScrollState()
             val density = LocalDensity.current
             val keyboardSearch = search && WindowInsets.ime.getBottom(density) > 0
+            val ime = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+            val shortWindow = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp <= 420
+            val inlineActions = keyboardSearch && !choosing && maxWidth >= 480.dp &&
+                (maxHeight < 210.dp || shortWindow)
             LaunchedEffect(tab,group,search,choosing,keyboardSearch) { controls.scrollTo(0) }
             val railHeight=maxOf(48.dp,(26f*LocalDensity.current.fontScale+16f).dp)
             val compactRail=maxHeight*.43f < 56.dp+railHeight && maxWidth>=480.dp
+            val albumSearchMaxWidth = maxWidth * .42f
             val categories: @Composable () -> Unit = {
                 LibraryCategoryBar(tabOrder, tab, { item ->
                     tabName = item.id
@@ -430,7 +453,8 @@ internal fun LibraryScreen(
                 }, { tabEditor = true })
             }
             // While typing, spend the available height on the editor, actions and results.
-            val toolbarLimit=if (keyboardSearch) (maxHeight-64.dp).coerceAtLeast(104.dp)
+            val toolbarLimit=if (inlineActions) (maxHeight-48.dp).coerceAtLeast(48.dp)
+                else if (keyboardSearch) (maxHeight-64.dp).coerceAtLeast(104.dp)
                 else maxOf(maxHeight*.43f,if(compactRail) railHeight else 56.dp+railHeight)
                 .coerceAtMost((maxHeight-48.dp).coerceAtLeast(railHeight))
             Column(Modifier.fillMaxWidth().heightIn(max=toolbarLimit).verticalScroll(controls)) {
@@ -438,15 +462,18 @@ internal fun LibraryScreen(
         Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
             if(compactRail) {
                 Box(Modifier.weight(1f)) { categories() }
-            } else if (tab == LibraryTab.ALBUMS && group.isEmpty()) {
-                TextButton(onClick = { openSearch() }, modifier = Modifier.weight(1f)) {
+            }
+            if (tab == LibraryTab.ALBUMS && group.isEmpty()) {
+                // A compact header keeps both its scrollable tabs and a real album-search entry.
+                val searchSlot = if (compactRail) Modifier.widthIn(max = albumSearchMaxWidth) else Modifier.weight(1f)
+                TextButton(onClick = { openSearch() }, modifier = searchSlot) {
                     Text(when {
                         current == null -> "查找专辑"
                         search -> "${groups.size} 张专辑"
                         else -> "找专辑 · ${groups.size}"
                     }, maxLines = 1, overflow = TextOverflow.Ellipsis, color = TextPrimary)
                 }
-            } else Text("曲库 · ${tracks.size}",Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis,color=TextPrimary,style=MaterialTheme.typography.titleMedium)
+            } else if (!compactRail) Text("曲库 · ${tracks.size}",Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis,color=TextPrimary,style=MaterialTheme.typography.titleMedium)
             if (verified != null) verified.action() else if (tab in setOf(LibraryTab.SONGS, LibraryTab.FOLDERS, LibraryTab.ARTISTS, LibraryTab.ALBUMS)) {
                 var sorting by remember(orderKey) { mutableStateOf(false) }
                 Box {
@@ -465,7 +492,7 @@ internal fun LibraryScreen(
                     }
                 }
             }
-            LibraryAction(if (search) Icons.Rounded.Close else Icons.Rounded.Search,
+            LibraryAction(if (search) Icons.AutoMirrored.Rounded.ArrowBack else Icons.Rounded.Search,
                 if (search) "退出搜索" else "搜索") { if (search) closeSearch() else openSearch() }
             LibraryAction(Icons.Rounded.GridView,"曲库显示") { styleOpen=true }
             var extra by remember { mutableStateOf(false) }
@@ -480,23 +507,32 @@ internal fun LibraryScreen(
         }
         }
         if (search) {
-            OutlinedTextField(query, { text ->
+            LibraryQueryField(query, { text ->
                 // Start filtering during the edit, not after the next layout pass.
+                if (prepareTrackSearch && text != query && text.isNotBlank()) trackSearch.onOpen(scope)
                 snapshot.request(scope, text)
                 onQueryChange(text)
             },
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp).focusRequester(searchFocus),
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                    autoCorrectEnabled = false, imeAction = androidx.compose.ui.text.input.ImeAction.Search),
-                placeholder = { Text(if (tab == LibraryTab.ALBUMS) "专辑、歌手、年份、拼音或首字母" else "歌曲、歌手、文件夹或拼音") },
-                label = if (keyboardSearch && tab == LibraryTab.ALBUMS && group.isEmpty() && current != null)
-                    ({ Text("${groups.size} 张专辑", maxLines = 1) }) else null,
-                trailingIcon = {
+                hint = if (tab == LibraryTab.ALBUMS) "专辑、歌手、年份、拼音或首字母" else "歌曲、歌手、文件夹或拼音",
+                compact = inlineActions,
+                alwaysShowActions = true) {
                     Row {
+                        // Short landscape: put the primary action in the editor row, not below the IME.
+                        // Keep the same text field/focus throughout IME animation; other actions remain
+                        // available by folding the keyboard without losing the query or results.
+                        if (inlineActions && songs.isNotEmpty() && !albumPending)
+                            TextButton(onClick={onPlay(batch,0)}, modifier=Modifier.heightIn(min=48.dp),
+                                contentPadding=PaddingValues(horizontal=12.dp)) {
+                                Text("全部播放 · ${songs.size}", maxLines=1)
+                            }
+                        if (keyboardSearch && tab == LibraryTab.ALBUMS && group.isEmpty() && current != null)
+                            Text("${groups.size} 张专辑", maxLines = 1, modifier=Modifier.align(Alignment.CenterVertically))
                         if (query.isNotEmpty()) LibraryAction(Icons.Rounded.Clear,"清空搜索") { onQueryChange("") }
-                        if (keyboardSearch) LibraryAction(Icons.Rounded.Close,"退出搜索") { closeSearch() }
+                        if (inlineActions) LibraryAction(Icons.Rounded.KeyboardArrowDown,"收起键盘，保留搜索") { ime?.hide() }
+                        if (keyboardSearch) LibraryAction(Icons.AutoMirrored.Rounded.ArrowBack,"退出搜索") { closeSearch() }
                     }
-                }, singleLine = true)
+            }
             LaunchedEffect(focusSearch) {
                 if (focusSearch) {
                     searchFocus.requestFocus()
@@ -575,7 +611,7 @@ internal fun LibraryScreen(
             if(current != null && group.isNotBlank() && query.isEmpty() && lists[group].orEmpty().size > songs.size) TextButton({ cleaning=group }, enabled=tracks.isNotEmpty()) { Text("检查失效引用 · ${lists[group].orEmpty().size - songs.size} 首") }
         }
         }
-        if(!albumPending && songs.isNotEmpty() && (!hidden || choosing || search || transport.rows.isEmpty())) {
+        if(!inlineActions && !albumPending && songs.isNotEmpty() && (!hidden || choosing || search || transport.rows.isEmpty())) {
             val actionScroll = rememberScrollState()
             Row(Modifier.fillMaxWidth().heightIn(min=48.dp)
                 .then(if (keyboardSearch) Modifier.horizontalScroll(actionScroll) else Modifier)
@@ -641,7 +677,7 @@ internal fun LibraryScreen(
             } else LinearProgressIndicator(Modifier.fillMaxWidth())
         }
         else if(groups.isEmpty() && songs.isEmpty()) Column(Modifier.fillMaxWidth().padding(20.dp).verticalScroll(rememberScrollState())) {
-            Text(when {tab==LibraryTab.RECENT && query.isBlank()->if(latest)"最近添加为空" else "最近播放为空";tab==LibraryTab.FOLDERS && recentFolders->"暂无最近访问的音乐文件夹";query.isNotBlank()->"未找到匹配的曲目";tab==LibraryTab.PLAYLISTS->"歌单里还没有可用歌曲";else->"选择本机音频文件或音乐目录开始收听"},color=TextSecondary)
+            Text(when {tab==LibraryTab.RECENT && query.isBlank()->if(latest)"最近添加为空" else "最近播放为空";tab==LibraryTab.FOLDERS && recentFolders->"暂无最近访问的音乐文件夹";query.isNotBlank() && tab == LibraryTab.ALBUMS && group.isEmpty()->"未找到匹配的专辑，可试试专辑名、拼音或年份";query.isNotBlank()->"未找到匹配的曲目";tab==LibraryTab.PLAYLISTS->"歌单里还没有可用歌曲";else->"选择本机音频文件或音乐目录开始收听"},color=TextSecondary)
             if (query.isNotBlank()) TextButton({onQueryChange("")}) {Text("清空搜索")} else if (tab==LibraryTab.PLAYLISTS && group.isNotBlank() && tracks.isNotEmpty()) Button({ picking=group }) {Text("添加歌曲")} else TextButton(onScan){Text("导入音乐")}
         }
         val systemDensity=LocalDensity.current
@@ -654,56 +690,67 @@ internal fun LibraryScreen(
                     if (query != previousQuery && query.isNotBlank()) grid.requestScrollToItem(0)
                     previousQuery = query
                 }
-                val denseFont = columns==1
+                val wall = style.columns == AlbumWallLayout.MODE
                 IndexedPane(stops, { grid.firstVisibleItemIndex }, { grid.requestScrollToItem(it) }) {
-                    androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
-                        columns = GridCells.Fixed(columns),
-                        state = grid, modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(18.dp)
-                    ) {
-                        items(groups.size, key={ groups[it].first }) { index ->
-                            val (encoded, groupMembers) = groups[index]
-                            val key = AlbumKey.decode(encoded) ?: AlbumKey.UNKNOWN
-                            val title = AlbumGrouping.albumTitle(key, groupMembers)
-                            val artist = AlbumGrouping.artistLabel(groupMembers, key)
-                            val cover = groupMembers.firstOrNull { !enrichments[it.id]?.coverFile.isNullOrBlank() }
-                                ?: groupMembers.firstOrNull { it.hasEmbeddedArt } ?: groupMembers.first()
-                            if (denseFont) {
-                                LibraryRowCard(
-                                    title = title,
-                                    subtitle = "$artist · ${groupMembers.size} 首",
-                                    onClick = { if (onOpenAlbum != null) onOpenAlbum(key) else group = encoded },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    leading = {
+                    BoxWithConstraints(Modifier.fillMaxSize()) {
+                        val hasIndex = stops.size >= 2
+                        val scale = LocalDensity.current.fontScale
+                        val preferred = if (wall) AlbumWallLayout.columns(maxWidth.value, scale, hasIndex) else columns
+                        val count = AlbumWallLayout.visibleColumns(preferred, maxWidth.value, maxHeight.value, scale, hasIndex)
+                        val compactRow = count == 1
+                        androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                            columns = GridCells.Fixed(count),
+                            state = grid, modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(start = AlbumWallLayout.START_DP.dp, end = AlbumWallLayout.endDp(hasIndex).dp,
+                                top = 8.dp, bottom = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(if (wall) AlbumWallLayout.GAP_DP.dp else 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(((if (wall) 4 else 8) + 4 * style.density).dp)
+                        ) {
+                            items(groups.size, key={ groups[it].first }) { index ->
+                                val (encoded, groupMembers) = groups[index]
+                                val key = AlbumKey.decode(encoded) ?: AlbumKey.UNKNOWN
+                                val title = AlbumGrouping.albumTitle(key, groupMembers)
+                                val artist = AlbumGrouping.artistLabel(groupMembers, key)
+                                val cover = groupMembers.firstOrNull { !enrichments[it.id]?.coverFile.isNullOrBlank() }
+                                    ?: groupMembers.firstOrNull { it.hasEmbeddedArt } ?: groupMembers.first()
+                                if (compactRow) {
+                                    LibraryRowCard(
+                                        title = title,
+                                        subtitle = "$artist · ${groupMembers.size} 首",
+                                        onClick = { if (onOpenAlbum != null) onOpenAlbum(key) else group = encoded },
+                                        modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {
+                                            contentDescription = "专辑：$title；艺人：$artist；共 ${groupMembers.size} 首"
+                                        },
+                                        leading = {
+                                            TrackArtwork(
+                                                cover.id,
+                                                LibraryRepository.trackUri(cover.id),
+                                                64.dp,
+                                                12.dp,
+                                                modifier = LocalAlbumMotion.current(encoded),
+                                                coverFile = enrichments[cover.id]?.coverFile
+                                            )
+                                        }
+                                    )
+                                } else {
+                                    AlbumCard(
+                                        title = title,
+                                        artist = artist,
+                                        count = groupMembers.size,
+                                        compact = wall,
+                                        onClick = { if (onOpenAlbum != null) onOpenAlbum(key) else group = encoded },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
                                         TrackArtwork(
                                             cover.id,
                                             LibraryRepository.trackUri(cover.id),
-                                            64.dp,
-                                            12.dp,
-                                            modifier = LocalAlbumMotion.current(encoded),
-                                            coverFile = enrichments[cover.id]?.coverFile
+                                            180.dp,
+                                            14.dp,
+                                            LocalAlbumMotion.current(encoded).fillMaxSize(),
+                                            enrichments[cover.id]?.coverFile
                                         )
                                     }
-                                )
-                            } else {
-                            AlbumCard(
-                                title = title,
-                                artist = artist,
-                                count = groupMembers.size,
-                                onClick = { if (onOpenAlbum != null) onOpenAlbum(key) else group = encoded },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                TrackArtwork(
-                                    cover.id,
-                                    LibraryRepository.trackUri(cover.id),
-                                    if (denseFont) 240.dp else 180.dp,
-                                    14.dp,
-                                    LocalAlbumMotion.current(encoded).fillMaxSize(),
-                                    enrichments[cover.id]?.coverFile
-                                )
-                            }
+                                }
                             }
                         }
                     }
@@ -719,7 +766,8 @@ internal fun LibraryScreen(
                 LibrarySong(t, enrichments[t.id]?.coverFile, style, columns > 1, currentMediaId == t.id.toString(),
                     isPlaying, choosing, t.id in selected, query.isNotBlank(),
                     click = { if (choosing) toggle() else onPlay(songs, i) },
-                    hold = { choosing = true; toggle() }, more = { detail = t })
+                    hold = { choosing = true; toggle() }, more = { detail = t },
+                    compactSearch = shortIme && columns == 1)
             }
             // Tiny, single-section result sets don't need a lazy grid or a letter rail.
             // Keep the same cells, keys, controls, scrolling and large-font behaviour.
@@ -729,7 +777,7 @@ internal fun LibraryScreen(
                     if (previousQuery != query) offset.scrollTo(0)
                     previousQuery = query
                 }
-                Column(Modifier.fillMaxSize().verticalScroll(offset).padding(horizontal = 12.dp, vertical = 4.dp)) {
+                Column(Modifier.fillMaxSize().verticalScroll(offset).padding(horizontal = 12.dp, vertical = if(shortIme) 0.dp else 4.dp)) {
                     // Recycle layout nodes, but reset remembered state on identity change.
                     for (i in songs.indices) ReusableContent(songs[i].id) { songCell(i) }
                 }
@@ -1059,8 +1107,11 @@ private class BrowseSnapshot(val data: List<TrackEntity>, val tab:LibraryTab, va
             val c = ordering.text(x, y)
             if (c != 0) c else a.first.compareTo(b.first)
         }
-        val letters = if (indexed) ordered.associate { it.first to lookup.section(names.getValue(it.first)) }
+        // Search relevance is an explicit prefix, not a change to stored sorting or membership.
+        val ranked = if (albums && terms.isNotEmpty()) exactAlbumFirst(ordered, query) { context.ensureActive(); names.getValue(it.first) } else ordered
+        // A relevance-ranked prefix may no longer be contiguous in A–Z. Never show a misleading rail.
+        val letters = if (indexed && ranked == ordered) ordered.associate { it.first to lookup.section(names.getValue(it.first)) }
             else emptyMap()
-        return BrowseResult(query, ordered, songs, letters, songIndex.map { LetterStop(it.key, it.value) })
+        return BrowseResult(query, ranked, songs, letters, songIndex.map { LetterStop(it.key, it.value) })
     }
 }

@@ -60,7 +60,8 @@ internal class Transport(
 
 @Composable
 internal fun rememberTransport(
-    controller: MediaController?, usb: UsbDirectState, metadata: Map<Long, TrackEnrichment>, library: Map<Long, TrackEntity>
+    controller: MediaController?, usb: UsbDirectState, metadata: Map<Long, TrackEnrichment>, library: Map<Long, TrackEntity>,
+    onBrowse: () -> Unit = {}
 ): Transport {
     val context = LocalContext.current.applicationContext
     val prefs = remember { context.getSharedPreferences("transport", Context.MODE_PRIVATE) }
@@ -226,7 +227,7 @@ internal fun rememberTransport(
             }
             return true
         }
-        QueueSheet(transport,library,metadata,::reorder) { visible = false }
+        QueueSheet(transport,library,metadata,::reorder,onBrowse) { visible = false }
     }
     return transport
 }
@@ -282,7 +283,7 @@ internal fun TransportBar(t: Transport, compact: Boolean = false) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun QueueSheet(t: Transport, library:Map<Long,TrackEntity>, metadata:Map<Long,TrackEnrichment>,
-    reorder:(List<Long>)->Boolean, dismiss: () -> Unit) {
+    reorder:(List<Long>)->Boolean, onBrowse: () -> Unit, dismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     val state = rememberLazyListState(initialFirstVisibleItemIndex = t.index.coerceAtLeast(0))
     val latest by rememberUpdatedState(t)
@@ -329,12 +330,17 @@ private fun QueueSheet(t: Transport, library:Map<Long,TrackEntity>, metadata:Map
             val ids = remember(t.rows) { t.rows.map { it.id.toLong() } }
             val tracks = remember(ids,library,metadata) { ids.map { library.getValue(it).resolved(metadata[it]) } }
             ReorderDialog("队列",ids,tracks,{sorting=false}) { next ->
-            if (next != ids && reorder(next)) {
-                undoText="已按指定顺序排列"
-                undo={
-                    if(latest.rows.size!=next.size || next.indices.any { latest.rows[it].id.toLongOrNull()!=next[it] }) false
-                    else reorder(ids)
+            when {
+                next == ids -> true
+                reorder(next) -> {
+                    undoText="已按指定顺序排列"
+                    undo={
+                        if(latest.rows.size!=next.size || next.indices.any { latest.rows[it].id.toLongOrNull()!=next[it] }) false
+                        else reorder(ids)
+                    }
+                    true
                 }
+                else -> false
             }
             }
         }
@@ -349,17 +355,22 @@ private fun QueueSheet(t: Transport, library:Map<Long,TrackEntity>, metadata:Map
                 Text(t.mode.label,color=TextSecondary,maxLines=1,overflow=TextOverflow.Ellipsis,
                     style=MaterialTheme.typography.bodySmall)
             }
-            IconButton({finding=true;expanded=null},enabled=t.rows.isNotEmpty()) {
-                Icon(Icons.Rounded.Search,"队列内查找",tint=TextPrimary)
+            val canFind = t.rows.isNotEmpty()
+            val canSave = t.rows.isNotEmpty() && localIds
+            val canSort = t.rows.size > 1 && unique && localIds
+            val canLocate = t.index in t.rows.indices
+            val offTint = TextTertiary.copy(alpha = .38f)
+            IconButton({finding=true;expanded=null},enabled=canFind) {
+                Icon(Icons.Rounded.Search,"队列内查找",tint=if (canFind) TextPrimary else offTint)
             }
-            IconButton({saving=t.rows.mapNotNull { it.id.toLongOrNull() }},enabled=t.rows.isNotEmpty() && localIds) {
-                Icon(Icons.Rounded.PlaylistAdd,"将队列保存为歌单",tint=TextPrimary)
+            IconButton({saving=t.rows.mapNotNull { it.id.toLongOrNull() }},enabled=canSave) {
+                Icon(Icons.Rounded.PlaylistAdd,"将队列保存为歌单",tint=if (canSave) TextPrimary else offTint)
             }
-            IconButton({sorting=true},enabled=t.rows.size>1 && unique && localIds) {
-                Icon(Icons.Rounded.Sort,"排列队列",tint=TextPrimary)
+            IconButton({sorting=true},enabled=canSort) {
+                Icon(Icons.Rounded.Sort,"排列队列",tint=if (canSort) TextPrimary else offTint)
             }
-            IconButton({locate(t.index)},enabled=t.index in t.rows.indices) {
-                Icon(Icons.Rounded.MyLocation,"定位当前",tint=Amber)
+            IconButton({locate(t.index)},enabled=canLocate) {
+                Icon(Icons.Rounded.MyLocation,"定位当前",tint=if (canLocate) Amber else offTint)
             }
         }
 
@@ -400,7 +411,11 @@ private fun QueueSheet(t: Transport, library:Map<Long,TrackEntity>, metadata:Map
                 if (!restore()) android.widget.Toast.makeText(toastContext,"队列已变化，无法撤销",android.widget.Toast.LENGTH_SHORT).show()
                 undo=null
             }) { Text("撤销") }
-        } else if(!finding) Text(if(unique) "左滑展开操作 · 拖动手柄排序" else "存在重复曲目，已停用排序和移除",
+        } else if(!finding) Text(when {
+            !unique -> "存在重复曲目，已停用排序和移除"
+            !localIds -> "队列含曲库外条目，已停用保存歌单与排列"
+            else -> "左滑展开操作 · 拖动手柄排序"
+        },
             Modifier.padding(horizontal = 20.dp, vertical = 10.dp), color = TextSecondary,
             style = MaterialTheme.typography.bodySmall)
         LazyColumn(Modifier.fillMaxWidth().weight(1f,fill=false).heightIn(max=620.dp), state = state) {
@@ -416,6 +431,8 @@ private fun QueueSheet(t: Transport, library:Map<Long,TrackEntity>, metadata:Map
                         Spacer(Modifier.height(6.dp))
                         Text("从曲库选择歌曲开始播放", color = TextSecondary,
                             style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                        Spacer(Modifier.height(16.dp))
+                        Button(onClick = { dismiss(); onBrowse() }) { Text("去曲库选歌") }
                     }
                 }
             }

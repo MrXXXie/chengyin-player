@@ -94,8 +94,14 @@ internal fun AfterglowHome(loaded: Boolean, tracks:List<TrackEntity>, index:Lazy
         }
     }
     val list = results?.takeIf { it.first == mask }?.second
-    val clock = remember { java.util.Calendar.getInstance() }
-    val greeting = when (clock.get(java.util.Calendar.HOUR_OF_DAY)) {
+    var hour by remember { mutableIntStateOf(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+            delay(60_000)
+        }
+    }
+    val greeting = when (hour) {
         in 5..10 -> "早上好"
         in 11..13 -> "中午好"
         in 14..17 -> "下午好"
@@ -222,6 +228,15 @@ internal fun AfterglowHome(loaded: Boolean, tracks:List<TrackEntity>, index:Lazy
                         val bit = 1 shl i
                         FilterChip(selected=mask and bit != 0,onClick={ mask = mask xor bit },
                             label={Text(label)},shape=CircleShape)
+                    }
+                }
+            }
+            if (mask != 0 && list == null) {
+                item {
+                    Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text("正在筛选…", color = TextSecondary)
                     }
                 }
             }

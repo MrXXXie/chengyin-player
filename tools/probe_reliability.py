@@ -153,9 +153,10 @@ def main():
             if args.suite in ("search", "all"):
                 proof = run("search")
                 results["search"] = [s for s in proof.splitlines() if s.startswith("PASS search-")]
-                results["extra"] = [s for s in proof.splitlines() if s.startswith(("PASS queue-", "PASS scale-"))]
+                results["extra"] = [s for s in proof.splitlines() if s.startswith(("PASS queue-", "PASS scale-", "PASS exact ", "PASS foreground "))]
                 if results["extra"] != ["PASS scale-rows projection, tags, order, updates, deletion and restart",
-                                        "PASS scale-index 32768 32769 50000 65536 65537 ICU parity",
+                                        "PASS exact indexed/fallback boundaries through 131073; ICU parity",
+                                        "PASS foreground demand: trim / stale publication / coalescing / recovery",
                                         "PASS scale-browser fields, album witnesses, artist counts and trim",
                                         "PASS queue-lookup corrections, DSD exclusion, missing, duplicate and resume"]:
                     raise SystemExit("Missing library row, indexed search or system queue equivalence checks")

@@ -4,6 +4,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -31,6 +33,7 @@ import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -39,6 +42,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -136,8 +140,11 @@ fun LyricsScreen(
     val activeIndex = remember(synced, lyricClock) {
         synced.activeLyricAt(lyricClock)
     }
-    LaunchedEffect(activeIndex,focus) {
-        if (activeIndex >= 0) {
+    val dragged by listState.interactionSource.collectIsDraggedAsState()
+    var following by rememberSaveable { mutableStateOf(true) }
+    LaunchedEffect(dragged) { if (dragged && synced.isNotEmpty()) following = false }
+    LaunchedEffect(activeIndex, focus, following) {
+        if (following && activeIndex >= 0) {
             val target = (activeIndex - if (focus==1) 1 else 2).coerceAtLeast(0)
             if (focus==1) listState.scrollToItem(target) else listState.animateScrollToItem(target)
         }
@@ -241,9 +248,10 @@ fun LyricsScreen(
                         }
                     }
                 } else if (synced.isNotEmpty()) {
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 36.dp, bottom = 160.dp),
                         verticalArrangement = Arrangement.spacedBy(if(focus==1) 36.dp else 24.dp)
                     ) {
@@ -257,8 +265,9 @@ fun LyricsScreen(
                             }
                             val rowModifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                                 .let { m ->
-                                    if (onSeek != null) m.clickable { onSeek(lyricTarget(line.timeMs,offset,durationMs)) } else m
+                                    if (onSeek != null) m.clickable { following = true; onSeek(lyricTarget(line.timeMs,offset,durationMs)) } else m
                                 }
                             Box(modifier = rowModifier) {
                                 if (isActive && (sweep == 0 || focus == 1)) {
@@ -284,16 +293,21 @@ fun LyricsScreen(
                                         ),
                                         color = TextSecondary.copy(
                                             alpha = when {
-                                                focus==1 && distance>1 -> .22f
-                                                distance <= 1 -> 0.82f
-                                                distance == 2 -> 0.58f
-                                                else -> 0.40f
+                                                focus==1 && distance>1 -> 0.80f
+                                                distance <= 1 -> 0.92f
+                                                distance == 2 -> 0.84f
+                                                else -> 0.80f
                                             }
                                         )
                                     )
                                 }
                             }
                         }
+                    }
+                    if (!following) FilledTonalButton(
+                        onClick = { following = true },
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp)
+                    ) { Text("回到当前行") }
                     }
                 } else {
                     Column(
@@ -335,7 +349,7 @@ fun LyricsScreen(
                             .padding(horizontal = 12.dp)
                             .height(2.dp)
                             .clip(RoundedCornerShape(1.dp))
-                            .background(TextTertiary.copy(alpha = 0.28f))
+                    .background(TextTertiary.copy(alpha = 0.38f))
                     ) {
                         val frac = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
                         Box(
@@ -396,7 +410,7 @@ internal fun KaraokeLine(
                 .fillMaxWidth()
                 .height(lineHeightDp)
         ) {
-            val baseColor = TextPrimary.copy(alpha = 0.42f)
+            val baseColor = TextPrimary.copy(alpha = 0.66f)
             drawText(
                 textLayoutResult = layout,
                 color = baseColor,

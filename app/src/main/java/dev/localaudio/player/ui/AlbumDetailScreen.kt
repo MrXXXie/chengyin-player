@@ -61,6 +61,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.localaudio.player.data.AlbumGrouping
@@ -202,9 +203,17 @@ internal fun AlbumDetailScreen(
     BoxWithConstraints(modifier = Modifier.fillMaxSize().background(Obsidian)) {
         val split = (maxWidth >= 680.dp && sacd) || (maxWidth >= 580.dp && maxWidth > maxHeight)
         val side = if (split) minOf(maxWidth * 0.40f, 420.dp) else 0.dp
+        // Keep the original split/tablet artwork. On short phones reserve space for tracks.
+        val coverSize = if (split || maxWidth >= 600.dp) 206.dp
+            else ((maxHeight - 570.dp) * 0.8f).coerceIn(96.dp, 206.dp)
+        // Inline only a short action/status pair with enough room. Long failures, large type
+        // and narrow layouts retain the full-width presentation; use the existing action.
+        val inlineVerify = coverSize < 160.dp && maxWidth >= 340.dp &&
+            LocalDensity.current.fontScale <= 1.2f && albumMessage.length in 1..12 && albumAction != null
         val hero: @Composable () -> Unit = {
                 AlbumHero(
                     title = title,
+                    coverSize = coverSize,
                     sharedArt = LocalAlbumMotion.current(albumKey.encode()),
                     artist = artist,
                     artistClickable = artistClickable,
@@ -286,9 +295,10 @@ internal fun AlbumDetailScreen(
                             message = albumMessage,
                             actionLabel = if (albumAction != null) null else albumActionLabel,
                             onAction = if (albumAction != null) null else onAlbumAction,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth(),
+                            trailingAction = if (inlineVerify) albumAction else null
                         )
-                        if (albumAction != null) {
+                        if (albumAction != null && !inlineVerify) {
                             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { albumAction() }
                         }
                     }
@@ -410,6 +420,7 @@ private fun buildAlbumEntries(ordered: List<TrackEntity>): List<AlbumEntry> {
 @Composable
 private fun AlbumHero(
     title: String,
+    coverSize: Dp,
     artist: String,
     artistClickable: Boolean,
     year: Int,
@@ -421,6 +432,7 @@ private fun AlbumHero(
     accent: Color, ink:SleeveInk, artworkMotion:Modifier, sharedArt:Modifier,
     onOpenArtist: (String) -> Unit
 ) {
+    val printSize = minOf(176.dp, coverSize * 0.86f)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -435,15 +447,15 @@ private fun AlbumHero(
                 )
             )
             .statusBarsPadding()
-            .padding(top = 56.dp, start = 20.dp, end = 20.dp, bottom = 16.dp),
+            .padding(top = 56.dp, start = 20.dp, end = 20.dp, bottom = if (coverSize < 160.dp) 8.dp else 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(Modifier.fillMaxWidth().then(artworkMotion),contentAlignment=Alignment.Center) {
-            DotPrint(ink,Modifier.align(Alignment.CenterStart).size(176.dp))
-            DotPrint(ink,Modifier.align(Alignment.CenterEnd).size(176.dp).graphicsLayer { scaleX=-1f })
+            DotPrint(ink,Modifier.align(Alignment.CenterStart).size(printSize))
+            DotPrint(ink,Modifier.align(Alignment.CenterEnd).size(printSize).graphicsLayer { scaleX=-1f })
         Box(
             modifier = Modifier
-                .size(206.dp)
+                .size(coverSize)
                 .shadow(
                     elevation = 24.dp,
                     shape = RoundedCornerShape(24.dp),
@@ -456,7 +468,7 @@ private fun AlbumHero(
                 TrackArtwork(
                     trackId = coverTrack.id,
                     uri = LibraryRepository.trackUri(coverTrack.id),
-                    size = 206.dp,
+                    size = coverSize,
                     corner = 24.dp,
                     modifier = sharedArt,
                     coverFile = enrichments[coverTrack.id]?.coverFile
@@ -464,7 +476,7 @@ private fun AlbumHero(
             } else {
                 Box(
                     modifier = Modifier
-                        .size(224.dp)
+                        .size(coverSize)
                         .clip(RoundedCornerShape(24.dp))
                         .background(Surface2)
                         .border(1.dp, Amber.copy(alpha = 0.28f), RoundedCornerShape(24.dp)),
@@ -480,7 +492,7 @@ private fun AlbumHero(
             }
         }
         }
-        Spacer(Modifier.height(15.dp))
+        Spacer(Modifier.height(if (coverSize < 160.dp) 8.dp else 15.dp))
         Text(
             text = "专辑",
             style = MaterialTheme.typography.labelMedium,
@@ -560,7 +572,8 @@ private fun AlbumVerifyRow(
     message: String,
     actionLabel: String?,
     onAction: (() -> Unit)?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    trailingAction: (@Composable () -> Unit)? = null
 ) {
     val shape = RoundedCornerShape(14.dp)
     val verified = message.contains("已核对")
@@ -610,7 +623,9 @@ private fun AlbumVerifyRow(
         } else {
             Spacer(Modifier.weight(1f))
         }
-        if (actionLabel != null && onAction != null) {
+        if (trailingAction != null) {
+            trailingAction()
+        } else if (actionLabel != null && onAction != null) {
             TextButton(
                 onClick = onAction,
                 modifier = Modifier.heightIn(min = 48.dp)

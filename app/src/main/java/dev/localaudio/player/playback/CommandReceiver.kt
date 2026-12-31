@@ -35,6 +35,9 @@ class CommandReceiver : BroadcastReceiver() {
         val usb = UsbDirectStore.snapshot()
         val direct = usb.enabled || usb.active
         val cmd = i.getIntExtra("cmd", -1)
+        // stop() cancels asynchronously; never send transport commands to a parked
+        // system player while the previous USB writer is finishing its final close.
+        if (!direct && UsbDirectStore.outputGate.ticket() == null && cmd in listOf(1, 2, 3, 4, 5, 15)) return
         fun number(key: String) = (i.extras?.get(key) as? Number)
         if (cmd in 50..53) DspStore.init(app)
         when (cmd) {

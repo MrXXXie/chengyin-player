@@ -146,8 +146,9 @@ internal fun PulseBrowser(
     folder: (String) -> Unit, options:(TrackEntity)->Unit, activeId:Long, transport:Transport,
     play: (List<TrackEntity>, Int) -> Unit
 ) {
+    val searchScope = rememberCoroutineScope()
     LaunchedEffect(searching, trackSearch) {
-        if (searching) withContext(Dispatchers.Default) { trackSearch.prepare() }
+        if (searching) trackSearch.onOpen(this)
     }
     val focus = remember { FocusRequester() }
     val keyboard=LocalFocusManager.current
@@ -172,6 +173,7 @@ internal fun PulseBrowser(
         if(text.isBlank() && directory.isEmpty()) filter=Group.ALL
         resetPosition()
         val next = text.take(100)
+        if (next != edits.value.query && next.isNotBlank()) trackSearch.onOpen(searchScope)
         edits.value = BrowserEdit(next, directory)
         update(next)
     }

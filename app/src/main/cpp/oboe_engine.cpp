@@ -27,7 +27,8 @@ oboe::AudioFormat toOboeFormat(int code) {
         case 1: return oboe::AudioFormat::Float;
         case 2: return oboe::AudioFormat::I24;
         case 3: return oboe::AudioFormat::I32;
-        default: return oboe::AudioFormat::I16;
+        case 0: return oboe::AudioFormat::I16;
+        default: return oboe::AudioFormat::Unspecified;
     }
 }
 
@@ -36,7 +37,8 @@ int fromOboeFormat(oboe::AudioFormat f) {
         case oboe::AudioFormat::Float: return 1;
         case oboe::AudioFormat::I24: return 2;
         case oboe::AudioFormat::I32: return 3;
-        default: return 0;
+        case oboe::AudioFormat::I16: return 0;
+        default: return -1;
     }
 }
 
@@ -45,7 +47,8 @@ int bytesPerSample(int formatCode) {
         case 1: return 4;
         case 2: return 3;
         case 3: return 4;
-        default: return 2;
+        case 0: return 2;
+        default: return 0;
     }
 }
 
@@ -66,6 +69,11 @@ Java_dev_localaudio_player_audio_OboeNative_nativeOpen(
         jint sampleRate, jint channelCount, jint formatCode,
         jint deviceId, jint performanceMode, jint sharingMode, jint bufferFrames) {
     gLastOpenResult.store(0);
+    if (formatCode < 0 || formatCode > 3 || channelCount < 1 || channelCount > 2 ||
+        sampleRate < 8000 || sampleRate > 384000) {
+        gLastOpenResult.store(static_cast<int>(oboe::Result::ErrorInvalidFormat));
+        return 0;
+    }
     auto *engine = new Engine();
     engine->sampleRate = sampleRate;
     engine->channelCount = channelCount;
@@ -157,23 +165,17 @@ Java_dev_localaudio_player_audio_OboeNative_nativeWrite(
     auto *base = static_cast<uint8_t *>(env->GetDirectBufferAddress(buffer));
     if (base == nullptr) return -2;
     const int bpf = bytesPerSample(e->formatCode) * e->channelCount;
-    if (bpf <= 0) return -3;
-    uint8_t *ptr = base + offset;
-    const int32_t totalFrames = size / bpf;
-    int32_t written = 0;
-    while (written < totalFrames) {
-        oboe::ResultWithValue<int32_t> r = e->stream->write(
-                ptr + written * bpf, totalFrames - written,
-                timeoutNanos > 0 ? timeoutNanos : 1000000000LL);
-        if (!r) {
-            return static_cast<jint>(r.error());
-        }
-        int32_t n = r.value();
-        if (n <= 0) {
-            break;
-        }
-        written += n;
-    }
+    const jlong capacity = env->GetDirectBufferCapacity(buffer);
+    if (bpf <= 0 || offset < 0 || size < 0 || size % bpf != 0 ||
+        static_cast<jlong>(offset) + size > capacity || timeoutNanos < 0) return -3;
+    if (size == 0) return 0;
+    // One native operation per acknowledgement: never hide a consumed prefix behind
+    // an error from a subsequent call. Media3 owns retries for the remaining suffix.
+    const int32_t requested = size / bpf;
+    auto r = e->stream->write(base + offset, requested, timeoutNanos);
+    if (!r) return static_cast<jint>(r.error());
+    const int32_t written = r.value();
+    if (written < 0 || written > requested) return -3;
     e->framesWritten.fetch_add(written);
     return written;
 }
