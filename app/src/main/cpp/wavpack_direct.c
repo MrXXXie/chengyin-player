@@ -164,3 +164,29 @@ JNIEXPORT jint JNICALL JNI(read)(JNIEnv *env, jobject self, jlong handle, jobjec
 JNIEXPORT void JNICALL JNI(close)(JNIEnv *env, jobject self, jlong h) {
     release((Decoder *)(intptr_t)h);
 }
+
+// Read the optional original-audio checksum from the PRIMARY bounded descriptor only.
+// A second view starts at its own position; pread does not disturb the playback reader.
+JNIEXPORT jbyteArray JNICALL JNI(sourceDigest)(JNIEnv *env, jobject self, jlong handle) {
+    Decoder *d = (Decoder *)(intptr_t)handle;
+    if (!d || !d->hybrid) return NULL;
+    View v = { .fd = -1 };
+    if (!attach(&v, d->main.fd, d->main.base, d->main.size)) return NULL;
+    char err[128] = {0};
+    unsigned char md5[16];
+    WavpackContext *wv = WavpackOpenFileInputEx64(&reader, &v, NULL, err, 0, 0);
+    // The reference is the original signed little-endian integer PCM byte layout,
+    // not the left-aligned 32-bit transport slots and never a companion's metadata.
+    int ok = wv && (WavpackGetMode(wv) & MODE_HYBRID) && !(WavpackGetMode(wv) & MODE_FLOAT) &&
+        !(WavpackGetQualifyMode(wv) & 0xff) &&
+        WavpackGetBitsPerSample(wv) == d->bits && WavpackGetBytesPerSample(wv) == d->bits / 8 &&
+        WavpackGetNumChannels(wv) == d->channels && WavpackGetSampleRate(wv) == d->rate &&
+        WavpackGetNumSamples64(wv) == d->total &&
+        WavpackGetMD5Sum(wv, md5) && !WavpackGetNumErrors(wv) && !v.failed;
+    if (wv) WavpackCloseFile(wv);
+    close(v.fd);
+    if (!ok) return NULL;
+    jbyteArray result = (*env)->NewByteArray(env, sizeof md5);
+    if (result) (*env)->SetByteArrayRegion(env, result, 0, sizeof md5, (const jbyte *)md5);
+    return result;
+}

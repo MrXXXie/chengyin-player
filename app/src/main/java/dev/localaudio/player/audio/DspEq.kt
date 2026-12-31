@@ -106,25 +106,53 @@ object DspStore {
 
     private fun load() {
         if (!::prefs.isInitialized) return
-        val mode = prefs.getString(K_MODE, "graphic") ?: "graphic"
-        val gains = prefs.getString(K_GRAPHIC, "")
-            ?.split(',')
-            ?.map { safeGraphicGain(it.trim().toFloatOrNull() ?: 0f) }
-            ?.takeIf { it.size == GRAPHIC_FREQS.size }
-            ?: List(GRAPHIC_FREQS.size) { 0f }
-        val bands = parseBands(prefs.getString(K_BANDS, ""))
-        _state.value = DspSnapshot(
-            enabled = prefs.getBoolean(K_ENABLED, false),
-            mode = mode,
-            presetId = prefs.getString(K_PRESET, "graphic_flat") ?: "graphic_flat",
-            label = prefs.getString(K_LABEL, "平直") ?: "平直",
-            preampDb = safeEqPreamp(prefs.getFloat(K_PREAMP, 0f)).toFloat(),
-            graphicGains = gains,
-            bands = safePresetBands(bands),
-            // The previous schema cannot distinguish a user-set 0 dB from a default.
-            // Preserve existing selections; new selection explicitly enables protection.
-            autoHeadroom = mode == "headphone" && prefs.getBoolean(K_AUTO_HEADROOM, false)
-        )
+        _state.value = snapshotFromPreferences(prefs.all)
+    }
+
+    /** Read once without typed Android getters (legacy keys can have another type).
+     * Preserve usable fields for the editor, but never turn on processing for an invalid record.
+     * Restoring this snapshot does not rewrite the user's stored preferences. */
+    internal fun snapshotFromPreferences(values: Map<String, *>): DspSnapshot {
+        var valid = true
+        fun malformed() { valid = false }
+        fun text(key: String, fallback: String): String = when (val v = values[key]) {
+            null -> fallback
+            is String -> v
+            else -> { malformed(); fallback }
+        }
+        fun flag(key: String): Boolean = when (val v = values[key]) {
+            null -> false
+            is Boolean -> v
+            else -> { malformed(); false }
+        }
+        val requested = flag(K_ENABLED)
+        val automatic = flag(K_AUTO_HEADROOM)
+        val mode = text(K_MODE, "graphic").takeIf { it == "graphic" || it == "headphone" }
+            ?: "graphic".also { malformed() }
+        val id = text(K_PRESET, "graphic_flat")
+        val label = text(K_LABEL, "平直")
+        val preamp = when (val v = values[K_PREAMP]) {
+            null -> 0f
+            is Float -> if (v in -24f..12f) v else 0f.also { malformed() }
+            else -> 0f.also { malformed() }
+        }
+        val rawGains = text(K_GRAPHIC, "")
+        val zero = List(GRAPHIC_FREQS.size) { 0f }
+        val gains = when {
+            rawGains.isEmpty() && K_GRAPHIC !in values -> zero
+            rawGains.length > 256 -> zero.also { malformed() }
+            else -> rawGains.split(',', limit = GRAPHIC_FREQS.size + 1).takeIf { it.size == zero.size }?.map { token ->
+                token.trim().toFloatOrNull()?.takeIf { it in -12f..12f } ?: 0f.also { malformed() }
+            } ?: zero.also { malformed() }
+        }
+        val rawBands = text(K_BANDS, "")
+        val bands = if (rawBands.length > 65536) {
+            malformed()
+            emptyList()
+        } else parseStoredBands(rawBands, ::malformed)
+        return DspSnapshot(enabled = requested && valid, mode = mode, presetId = id, label = label,
+            preampDb = preamp, graphicGains = gains, bands = bands,
+            autoHeadroom = mode == "headphone" && automatic)
     }
 
     private fun persist(s: DspSnapshot) {
@@ -154,16 +182,20 @@ object DspStore {
             "${b.type.id},${b.freqHz},${b.gainDb},${b.q}"
         }
 
-    private fun parseBands(raw: String?): List<EqBand> {
-        if (raw.isNullOrBlank()) return emptyList()
-        return raw.split(';').mapNotNull { part ->
-            val p = part.split(',')
-            if (p.size < 4) return@mapNotNull null
-            val freq = p[1].toFloatOrNull() ?: return@mapNotNull null
-            val gain = p[2].toFloatOrNull() ?: return@mapNotNull null
-            val q = p[3].toFloatOrNull() ?: 1.41f
-            EqBand(EqBandType.fromId(p[0]), freq, gain, q)
-        }
+    private fun parseStoredBands(raw: String, malformed: () -> Unit): List<EqBand> {
+        if (raw.isEmpty()) return emptyList()
+        return raw.splitToSequence(';').mapNotNull { part ->
+            val p = part.split(',', limit = 5)
+            val type = EqBandType.entries.firstOrNull { it.id.equals(p.first(), ignoreCase = true) }
+            val f = p.getOrNull(1)?.toFloatOrNull()
+            val gain = p.getOrNull(2)?.toFloatOrNull()
+            val q = p.getOrNull(3)?.toFloatOrNull()
+            if (p.size != 4 || type == null || f == null || f !in 10f..22000f ||
+                gain == null || gain !in -20f..20f || q == null || q !in 0.1f..20f) {
+                malformed()
+                null
+            } else EqBand(type, f, gain, q)
+        }.toList()
     }
 
     fun setEnabled(enabled: Boolean) = update { it.copy(enabled = enabled) }
