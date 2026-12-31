@@ -107,10 +107,11 @@ internal object AlbumGrouping {
     private val spaces = Regex("\\s+")
 
     /** NFKC + trim + lowercase + whitespace collapse. */
-    fun fold(raw: String): String = Normalizer.normalize(raw, Normalizer.Form.NFKC)
-        .trim()
-        .lowercase(Locale.ROOT)
-        .replace(spaces, " ")
+    fun fold(raw: String): String {
+        // Plain ASCII with single spaces is already NFKC and needs no regex matcher.
+        if (raw.all { it in ' '..'~' } && !raw.contains("  ")) return raw.trim().lowercase(Locale.ROOT)
+        return Normalizer.normalize(raw, Normalizer.Form.NFKC).trim().lowercase(Locale.ROOT).replace(spaces, " ")
+    }
 
     internal fun isPlaceholderFolded(folded: String): Boolean =
         folded.isEmpty() || folded.startsWith("未知") || folded == "<unknown>" ||
@@ -130,12 +131,17 @@ internal object AlbumGrouping {
         fun normalized(raw: String) = folded.getOrPut(raw) { fold(raw) }
         fun artistOf(track: TrackEntity) = normalized(track.albumArtist).takeUnless(::isPlaceholderFolded).orEmpty()
         // Pre-pass: album name -> distinct normalized non-empty albumArtist values in all data.
-        val owners = HashMap<String, MutableSet<String>>()
+        // Missing = none; nonempty = sole owner; empty = permanently ambiguous.
+        val owners = HashMap<String, String>()
         for (t in data) {
             val album = normalized(t.album)
             if (isPlaceholderFolded(album)) continue
             val artist = artistOf(t)
-            if (artist.isNotEmpty()) owners.getOrPut(album) { linkedSetOf() }.add(artist)
+            if (artist.isNotEmpty()) {
+                val prior = owners[album]
+                if (prior == null) owners[album] = artist
+                else if (prior.isNotEmpty() && prior != artist) owners[album] = ""
+            }
         }
         // Only byKey is ordered. The ID lookup is never iterated.
         val keyById = HashMap<Long, AlbumKey>(data.size + data.size / 3 + 1)
@@ -147,7 +153,7 @@ internal object AlbumGrouping {
             val key = when {
                 isPlaceholderFolded(album) -> AlbumKey.UNKNOWN
                 else -> {
-                    val artist = artistOf(t).ifEmpty { owners[album]?.singleOrNull().orEmpty() }
+                    val artist = artistOf(t).ifEmpty { owners[album].orEmpty() }
                     lastKey?.takeIf { it.album == album && it.albumArtist == artist }
                         ?: keys.getOrPut(album to artist) { AlbumKey(album, artist) }
                 }
@@ -169,7 +175,7 @@ internal object AlbumGrouping {
 
     /** Display title for a key: the shared unknown bucket always reads "未知专辑". */
     fun albumTitle(key: AlbumKey, members: List<TrackEntity>): String {
-        if (key.album.isEmpty() || key.album == fold(UNKNOWN_ALBUM)) return UNKNOWN_ALBUM
+        if (key.album.isEmpty() || key.album == UNKNOWN_ALBUM) return UNKNOWN_ALBUM
         return members.firstNotNullOfOrNull { t ->
             val raw = t.album.trim()
             raw.takeIf { it.isNotEmpty() && !isPlaceholder(raw) }

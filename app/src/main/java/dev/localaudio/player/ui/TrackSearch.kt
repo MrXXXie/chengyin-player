@@ -12,6 +12,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+private val separators = Regex("""\s+""")
+
+internal fun searchTerms(trimmed: String): List<String> =
+    if (trimmed.isEmpty()) emptyList() else trimmed.split(separators).filter { it.isNotEmpty() }
+
 /**
  * A lossy *candidate* filter for one immutable post-correction library. A hit is
  * never a result until the original field/initials rules agree. A missing index,
