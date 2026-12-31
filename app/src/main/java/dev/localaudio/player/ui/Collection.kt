@@ -113,6 +113,8 @@ private fun LibraryCategoryBar(tabOrder: List<LibraryTab>, tab: LibraryTab,
 internal fun LibraryQueryField(
     query: String, change: (String) -> Unit, modifier: Modifier, hint: String,
     shape: androidx.compose.ui.graphics.Shape = MaterialTheme.shapes.extraSmall,
+    compact: Boolean = false,
+    alwaysShowActions: Boolean = false,
     clear: @Composable () -> Unit
 ) {
     val input = remember { MutableInteractionSource() }
@@ -128,15 +130,15 @@ internal fun LibraryQueryField(
         keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { ime?.hide() }),
         singleLine = true
     ) { editor ->
-        Row(Modifier.heightIn(min = 56.dp).border(if (focused) 2.dp else 1.dp,
+        Row(Modifier.heightIn(min = if (compact) 48.dp else 56.dp).border(if (focused) 2.dp else 1.dp,
             if (focused) colors.primary else colors.outline, shape)
             .padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f).padding(vertical = 12.dp)) {
+            Box(Modifier.weight(1f).padding(vertical = if (compact) 0.dp else 12.dp)) {
                 if (query.isEmpty()) Text(hint, color = colors.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 editor()
             }
-            if (query.isNotEmpty()) clear() else Spacer(Modifier.size(48.dp))
+            if (alwaysShowActions || query.isNotEmpty()) clear() else Spacer(Modifier.size(48.dp))
         }
     }
 }
@@ -425,6 +427,9 @@ internal fun LibraryScreen(
             }
         }
     }
+    val shortConfig = androidx.compose.ui.platform.LocalConfiguration.current
+    val shortIme = search && WindowInsets.ime.getBottom(LocalDensity.current) > 0 &&
+        shortConfig.screenHeightDp <= 420 && shortConfig.screenWidthDp >= 480
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         // Bound the toolbar independently so landscape, search and selection leave room for songs.
         BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -446,7 +451,7 @@ internal fun LibraryScreen(
                 }, { tabEditor = true })
             }
             // While typing, spend the available height on the editor, actions and results.
-            val toolbarLimit=if (inlineActions) (maxHeight-48.dp).coerceAtLeast(56.dp)
+            val toolbarLimit=if (inlineActions) (maxHeight-48.dp).coerceAtLeast(48.dp)
                 else if (keyboardSearch) (maxHeight-64.dp).coerceAtLeast(104.dp)
                 else maxOf(maxHeight*.43f,if(compactRail) railHeight else 56.dp+railHeight)
                 .coerceAtMost((maxHeight-48.dp).coerceAtLeast(railHeight))
@@ -497,20 +502,16 @@ internal fun LibraryScreen(
         }
         }
         if (search) {
-            OutlinedTextField(query, { text ->
+            LibraryQueryField(query, { text ->
                 // Start filtering during the edit, not after the next layout pass.
                 if (prepareTrackSearch && text != query && text.isNotBlank()) trackSearch.onOpen(scope)
                 snapshot.request(scope, text)
                 onQueryChange(text)
             },
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp).focusRequester(searchFocus),
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                    autoCorrectEnabled = false, imeAction = androidx.compose.ui.text.input.ImeAction.Search),
-                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { ime?.hide() }),
-                placeholder = { Text(if (tab == LibraryTab.ALBUMS) "专辑、歌手、年份、拼音或首字母" else "歌曲、歌手、文件夹或拼音") },
-                label = if (keyboardSearch && tab == LibraryTab.ALBUMS && group.isEmpty() && current != null)
-                    ({ Text("${groups.size} 张专辑", maxLines = 1) }) else null,
-                trailingIcon = {
+                hint = if (tab == LibraryTab.ALBUMS) "专辑、歌手、年份、拼音或首字母" else "歌曲、歌手、文件夹或拼音",
+                compact = inlineActions,
+                alwaysShowActions = true) {
                     Row {
                         // Short landscape: put the primary action in the editor row, not below the IME.
                         // Keep the same text field/focus throughout IME animation; other actions remain
@@ -519,11 +520,13 @@ internal fun LibraryScreen(
                             TextButton(onClick={onPlay(batch,0)}, modifier=Modifier.heightIn(min=48.dp)) {
                                 Text("全部播放 · ${songs.size}", maxLines=1)
                             }
+                        if (keyboardSearch && tab == LibraryTab.ALBUMS && group.isEmpty() && current != null)
+                            Text("${groups.size} 张专辑", maxLines = 1, modifier=Modifier.align(Alignment.CenterVertically))
                         if (query.isNotEmpty()) LibraryAction(Icons.Rounded.Clear,"清空搜索") { onQueryChange("") }
                         if (inlineActions) LibraryAction(Icons.Rounded.KeyboardArrowDown,"收起键盘，保留搜索") { ime?.hide() }
                         if (keyboardSearch) LibraryAction(Icons.AutoMirrored.Rounded.ArrowBack,"退出搜索") { closeSearch() }
                     }
-                }, singleLine = true)
+            }
             LaunchedEffect(focusSearch) {
                 if (focusSearch) {
                     searchFocus.requestFocus()
@@ -755,7 +758,8 @@ internal fun LibraryScreen(
                 LibrarySong(t, enrichments[t.id]?.coverFile, style, columns > 1, currentMediaId == t.id.toString(),
                     isPlaying, choosing, t.id in selected, query.isNotBlank(),
                     click = { if (choosing) toggle() else onPlay(songs, i) },
-                    hold = { choosing = true; toggle() }, more = { detail = t })
+                    hold = { choosing = true; toggle() }, more = { detail = t },
+                    compactSearch = shortIme && columns == 1)
             }
             // Tiny, single-section result sets don't need a lazy grid or a letter rail.
             // Keep the same cells, keys, controls, scrolling and large-font behaviour.
@@ -765,7 +769,7 @@ internal fun LibraryScreen(
                     if (previousQuery != query) offset.scrollTo(0)
                     previousQuery = query
                 }
-                Column(Modifier.fillMaxSize().verticalScroll(offset).padding(horizontal = 12.dp, vertical = 4.dp)) {
+                Column(Modifier.fillMaxSize().verticalScroll(offset).padding(horizontal = 12.dp, vertical = if(shortIme) 0.dp else 4.dp)) {
                     // Recycle layout nodes, but reset remembered state on identity change.
                     for (i in songs.indices) ReusableContent(songs[i].id) { songCell(i) }
                 }

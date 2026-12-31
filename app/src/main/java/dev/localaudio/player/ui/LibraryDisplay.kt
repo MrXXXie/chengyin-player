@@ -134,10 +134,11 @@ private fun Options(labels:List<String>, selected:Int, action:(Int)->Unit) {
 @Composable
 internal fun LibrarySong(
     t:TrackEntity, cover:String?, style:LibraryStyle, grid:Boolean, active:Boolean, playing:Boolean,
-    choosing:Boolean, selected:Boolean, searching:Boolean, click:()->Unit, hold:()->Unit, more:()->Unit
+    choosing:Boolean, selected:Boolean, searching:Boolean, click:()->Unit, hold:()->Unit, more:()->Unit,
+    compactSearch:Boolean = false
 ) {
-    val gap=(3 + 4 * style.density).dp
-    val size=(40 + 10 * style.density).dp
+    val gap=if (compactSearch) 0.dp else (3 + 4 * style.density).dp
+    val size=if (compactSearch) 40.dp else (40 + 10 * style.density).dp
     val title = cleanText(t.title, "").ifEmpty { LocalTagReader.cleanFilename(t.displayName) }
     val sub=buildList {
         if(style.artist) add(MatchRules.artistLabel(t.artist,t.albumArtist).ifBlank{"未知歌手"})
@@ -178,7 +179,13 @@ internal fun LibrarySong(
             TrackArtwork(t.id,LibraryRepository.trackUri(t.id),size,9.dp,coverFile=cover,deferRead=searching)
             Spacer(Modifier.width(10.dp))
         }
-        Column(Modifier.weight(1f)) { labels() }
+        if (compactSearch) Row(Modifier.weight(1f),verticalAlignment=Alignment.CenterVertically) {
+            Text(title, Modifier.weight(2f), color=if(active) Amber else TextPrimary,
+                fontWeight=FontWeight.Medium, style=MaterialTheme.typography.bodyLarge,
+                maxLines=1, overflow=TextOverflow.Ellipsis)
+            if(sub.isNotBlank()) Text(sub,Modifier.weight(1f).padding(start=8.dp),color=TextSecondary,
+                style=MaterialTheme.typography.bodySmall,maxLines=1,overflow=TextOverflow.Ellipsis)
+        } else Column(Modifier.weight(1f)) { labels() }
         if(active && playing) Icon(Icons.Rounded.GraphicEq,"播放中",Modifier.size(18.dp),tint=Amber)
         if(style.duration) Text(formatMs(t.durationMs),Modifier.padding(start=4.dp),style=MaterialTheme.typography.labelSmall,color=TextSecondary)
         action()
