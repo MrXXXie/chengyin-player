@@ -114,6 +114,11 @@ internal class LibrarySearchProbe(private val runner: Instrumentation, private v
         val ids = listOf(Long.MIN_VALUE, -1, 0, 1, 1L shl 32, Long.MAX_VALUE, -1)
         val edge = ids.mapIndexed { i, id -> song.copy(id = id, title = i.toString()) }
         check(LibrarySnapshot(edge).byId == edge.associateBy { it.id })
+        val edgeQueue = SystemQueueLookup(LibrarySnapshot(edge).byId, emptyMap())
+        for (id in ids) {
+            check(edgeQueue[id]?.uri == LibraryRepository.trackUri(id).toString())
+            check(edgeQueue[id] === edgeQueue[id])
+        }
         val lazy = SystemQueueLookup(indexed, correction)
         val original = library.filterNot { it.looksLikeDsd() }.associate { t ->
             val info = t.resolved(correction[t.id])

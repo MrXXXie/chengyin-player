@@ -406,6 +406,16 @@ class LibraryRepository(private val context: Context) {
         private fun stableId(key: String) = (ByteBuffer.wrap(MessageDigest.getInstance("SHA-256")
             .digest(key.toByteArray())).long and Long.MAX_VALUE) or (1L shl 62)
         fun trackUri(id: Long): Uri = locations[id] ?: ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,id)
+
+        // Text-only queue snapshots do not need a Uri.Builder for each row.
+        // Keep document URIs verbatim. Derive the media prefix on this device
+        // and fall back for a nonstandard URI with e.g. a query or fragment.
+        private val mediaPrefix by lazy {
+            ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, 0L)
+                .toString().takeIf { it.endsWith("/0") }?.dropLast(1)
+        }
+        internal fun queueUri(id: Long): String = locations[id]?.toString()
+            ?: mediaPrefix?.let { it + id } ?: trackUri(id).toString()
     }
 }
 
