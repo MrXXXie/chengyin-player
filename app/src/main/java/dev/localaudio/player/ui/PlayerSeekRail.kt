@@ -72,14 +72,7 @@ internal fun PlayerSeekRail(id: Long, uri: Uri?, position: Long, duration: Long,
     val seconds by remember(timeline, enabled) { derivedStateOf { (preview ?: display) / 1000L } }
     val accessibilityPosition by remember(timeline,enabled) { derivedStateOf { accessibleFraction(preview ?: display,ceiling) } }
     Column(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-        .semantics(mergeDescendants = true) {
-            contentDescription = "播放进度"
-            stateDescription = formatMs(seconds * 1000) + " / " + formatMs(ceiling)
-            progressBarRangeInfo = ProgressBarRangeInfo(accessibilityPosition, 0f..1f)
-            if (!enabled || !foreground) disabled() else setProgress { f ->
-                if (!f.isFinite()) false else commit((f.coerceIn(0f, 1f).toDouble() * ceiling).toLong())
-            }
-        }.onKeyEvent {
+        .onKeyEvent {
             val delta = when (it.key) {
                 Key.DirectionLeft -> -5000L
                 Key.DirectionRight -> 5000L
@@ -90,6 +83,15 @@ internal fun PlayerSeekRail(id: Long, uri: Uri?, position: Long, duration: Long,
                 true
             }
         }.focusable(enabled && foreground)
+        // An accessible slider is one node, not a merged content-description-only child.
+        .clearAndSetSemantics {
+            contentDescription = "播放进度"
+            stateDescription = formatMs(seconds * 1000) + " / " + formatMs(ceiling)
+            progressBarRangeInfo = ProgressBarRangeInfo(accessibilityPosition, 0f..1f)
+            if (!enabled || !foreground) disabled() else setProgress { f ->
+                if (!f.isFinite()) false else commit((f.coerceIn(0f, 1f).toDouble() * ceiling).toLong())
+            }
+        }
         .pointerInput(timeline, enabled, foreground) {
             if (!enabled || !foreground) return@pointerInput
             awaitEachGesture {
@@ -143,7 +145,7 @@ internal fun PlayerSeekRail(id: Long, uri: Uri?, position: Long, duration: Long,
             drawLine(color, Offset(left,cy), Offset(tip,cy), 3.dp.toPx(), StrokeCap.Round)
             if (enabled) drawCircle(color,r,Offset(tip,cy))
         }
-        Row(Modifier.fillMaxWidth().clearAndSetSemantics {}, horizontalArrangement = Arrangement.SpaceBetween,
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
             Text(formatMs(seconds*1000), color=secondary, fontSize=11.sp, maxLines=1)
             if (hint.isNotEmpty()) Text(hint,color=color,fontSize=11.sp,maxLines=1)

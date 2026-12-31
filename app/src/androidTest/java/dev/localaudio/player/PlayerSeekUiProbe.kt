@@ -101,6 +101,9 @@ internal class PlayerSeekUiProbe(private val runner: Instrumentation) {
             val args=Bundle().apply { putFloat(Node.ACTION_ARGUMENT_PROGRESS_VALUE,.25f) }
             val node=rail()
             report.appendLine("Accessibility before: callbacks=${count.get()} last=${last.get()} range=${node.rangeInfo?.current} enabled=${node.isEnabled} actions=${node.actionList.map { it.id }}")
+            check(node.className?.toString()=="android.widget.SeekBar") { "Not an accessible seek bar: ${node.className}" }
+            check(node.rangeInfo?.let { it.min==0f && it.max==1f && it.current in 0f..1f }==true)
+            check(node.actionList.any { it.id==Node.AccessibilityAction.ACTION_SET_PROGRESS.id })
             check(node.performAction(Node.AccessibilityAction.ACTION_SET_PROGRESS.id,args))
             // Accessibility bridge dispatches actions across Binder. Wait for the callback, not just
             // the instrumentation thread waking up; then allow any duplicate dispatch to surface.
