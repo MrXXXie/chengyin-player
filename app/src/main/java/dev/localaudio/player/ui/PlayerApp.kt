@@ -1668,7 +1668,8 @@ private fun AppBottomBar(
 @Composable
 private fun ModePill(mode: OutputMode) {
     val isExclusive = mode == OutputMode.EXCLUSIVE
-    val color = if (isExclusive) Teal else Amber
+    // This enum selects the requested path. It does not establish an opened/verified stream.
+    val color = TextSecondary
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
@@ -1678,14 +1679,14 @@ private fun ModePill(mode: OutputMode) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
-                imageVector = if (isExclusive) Icons.Rounded.Usb else Icons.Rounded.Speaker,
+                imageVector = Icons.Rounded.Speaker,
                 contentDescription = null,
                 tint = color,
                 modifier = Modifier.size(13.dp)
             )
             Spacer(Modifier.width(4.dp))
             Text(
-                text = if (isExclusive) "AAudio 独占" else "系统混音",
+                text = if (isExclusive) "AAudio 独占请求" else "系统混音",
                 style = MaterialTheme.typography.labelSmall,
                 color = color,
                 fontWeight = FontWeight.Bold

@@ -271,7 +271,7 @@ private fun ScopeReadout(usb:Boolean,expanded:Boolean,chartHeight:Dp,sleeve:Colo
                     }
                 }) { change,amount -> change.consume();swipe+=amount }
         }) {
-        if(frame==null || level==null) Text("等待有效 PCM 样本",Modifier.align(Alignment.Center),color=TextSecondary)
+        if(frame==null) Text("等待有效 PCM 样本",Modifier.align(Alignment.Center),color=TextSecondary)
         else if(mode==Plot.METERS) ChannelReadings(frame,level,ink,warm)
         else if(mode==Plot.PHASE && frame.mono) Text("单声道没有声道间相位",Modifier.align(Alignment.Center),color=TextSecondary)
         else Canvas(Modifier.fillMaxWidth().height(chartHeight).padding(12.dp)) {
@@ -335,7 +335,7 @@ private fun ScopeReadout(usb:Boolean,expanded:Boolean,chartHeight:Dp,sleeve:Colo
             }
         }
     }
-    if(frame!=null && level!=null) {
+    if(frame!=null) {
         val note=when(mode) {
             Plot.PHASE -> "纵轴同相 · 横轴反相"
             Plot.WAVE -> "%.2f ms / 窗 · ".format(frame.xy.size*500.0/frame.rate)+if(frame.mono)"单声道" else "上 L · 下 R"
