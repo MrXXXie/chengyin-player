@@ -14,7 +14,7 @@ import org.json.JSONObject
 internal class HomeBenchmark(private val runner: Instrumentation, private val rows: Int) {
     private val context = runner.targetContext
     init {
-        require(rows == 10000 || rows == 30000 || rows == 50000)
+        requireBenchmarkSize(rows)
         check(File(context.filesDir, "cy-synthetic-${rows / 1000}k-v1").isFile)
     }
 
@@ -49,7 +49,7 @@ internal class HomeBenchmark(private val runner: Instrumentation, private val ro
             val tap = now()
             ui.click(button)
             repeat(25) { j ->
-                val i = (101 + 374 * j * (rows / 10000)) % rows + 1
+                val i = benchmarkSong(rows, j)
                 val prefix = listOf("", "星河 ", "xinghe ", "xh ")[j % 4]
                 val target = "星河 " + key(i)
                 val field = ui.await("home editor") { it.isEditable }

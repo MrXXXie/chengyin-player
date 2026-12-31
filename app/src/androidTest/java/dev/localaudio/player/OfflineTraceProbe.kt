@@ -57,6 +57,8 @@ class OfflineTraceProbe : Instrumentation() {
                     "owner" -> OwnerAdmissionProbe(this, report).run()
                     "albumwall" -> AlbumWallProbe(this, report).run(options.getString("rows", "10000").toInt())
                     "search" -> LibrarySearchProbe(this, report).run()
+                    "cost" -> LibraryCostProbe(this).run(options.getString("rows", "10000").toInt(), report)
+                    "home-routes" -> NavigationCostProbe(this).run(options.getString("rows", "10000").toInt(), report)
                     "home-complete" -> HomeCompletionProbe(this).run(report)
                     "memory" -> SearchMemoryProbe(this).measure(options.getString("surface").orEmpty(), report)
                     else -> error("Unknown suite")

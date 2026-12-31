@@ -15,6 +15,7 @@ EXPECTED_LIBRARY_CHECKS = ["PASS scale-rows projection, tags, order, updates, de
     "PASS exact indexed/fallback boundaries through 131073; ICU parity",
     "PASS foreground demand: trim / stale publication / coalescing / recovery",
     "PASS scale-browser fields, album witnesses, artist counts and trim",
+    "PASS scale-property seed=160048 scan/full/denied/retry both surfaces",
     "PASS queue-lookup corrections, DSD exclusion, missing, duplicate and resume"]
 
 
@@ -40,16 +41,16 @@ def main():
     ap.add_argument("--adb", default="adb")
     ap.add_argument("--wavpack", default="wavpack")
     ap.add_argument("--suite", choices=("saf", "library", "home", "search", "all",
-                                       "library-memory", "home-memory", "home-complete"), default="all",
-                    help="home: Nova; library/all: original style 3; *-memory: separate 75-edit run; "
+                                       "library-memory", "home-memory", "home-complete", "cost", "home-routes"), default="all",
+                    help="home: Nova; library/all: original style 3; *-memory: separate 100-edit run; "
                          "home-complete: Nova title + category latency and allocation samples")
     ap.add_argument("--rounds", type=int, default=3)
-    ap.add_argument("--rows", type=int, choices=(10000, 30000, 50000), default=10000,
+    ap.add_argument("--rows", type=int, choices=(1000, 10000, 30000, 50000, 100000), default=10000,
                     help="dedicated fresh emulator per size; larger runs require --suite library or home")
     ap.add_argument("--output", type=Path, required=True)
     args = ap.parse_args()
-    if args.rows != 10000 and args.suite not in ("library", "home"):
-        ap.error("Use --suite library or home for a scaled benchmark")
+    if args.rows != 10000 and args.suite not in ("library", "home", "cost", "home-routes"):
+        ap.error("Use --suite library, home, home-routes or cost for a scaled benchmark")
     if not re.fullmatch(r"emulator-[0-9]+", args.serial) or not 1 <= args.rounds <= 20:
         ap.error("Specify emulator-N and 1..20 rounds")
     if args.output.exists():
@@ -113,6 +114,20 @@ def main():
             if args.suite != "saf":
                 run("seed")
                 results["surface"] = surface
+            if args.suite == "home-routes":
+                for _ in range(args.rounds):
+                    proof = run(args.suite)
+                    record = json.loads(next(s[7:] for s in proof.splitlines() if s.startswith("ROUTES ")))
+                    if record["rows"] != args.rows or min(record["us"].values()) <= 0:
+                        raise SystemExit("Incomplete navigation breakdown")
+                    results["rounds"].append(record)
+            if args.suite == "cost":
+                for _ in range(args.rounds):
+                    proof = run("cost")
+                    record = json.loads(next(s[5:] for s in proof.splitlines() if s.startswith("COST ")))
+                    if record["rows"] != args.rows or record["us"].keys() != record["allocated"].keys():
+                        raise SystemExit("Incomplete cost breakdown")
+                    results["rounds"].append(record)
             if args.suite == "home-complete":
                 for _ in range(args.rounds):
                     proof = run(args.suite)
@@ -129,7 +144,7 @@ def main():
                 for _ in range(args.rounds):
                     proof = run("memory")
                     samples = json.loads(next(s[7:] for s in proof.splitlines() if s.startswith("MEMORY ")))
-                    if (list(samples) != ["loaded", "search25", "search50", "search75", "closed"]
+                    if (list(samples) != ["loaded", "search25", "search50", "search75", "search100", "closed"]
                             or any(min(s["pss_kib"], s["java_used_kib"], s["native_used_kib"]) <= 0
                                    or s["gc_count"] < 0 for s in samples.values())):
                         raise SystemExit("Incomplete memory samples")

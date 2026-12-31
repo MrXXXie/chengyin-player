@@ -46,6 +46,8 @@ internal class LibrarySearchProbe(private val runner: Instrumentation, private v
             checkIndexDemand()
             report.appendLine("PASS foreground demand: trim / stale publication / coalescing / recovery")
             compareBrowser()
+            searchProperty()
+            report.appendLine("PASS scale-property seed=160048 scan/full/denied/retry both surfaces")
         }
         queueLookup()
         latestResult()
