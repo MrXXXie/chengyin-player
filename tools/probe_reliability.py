@@ -11,6 +11,13 @@ import tempfile
 from probe_direct_android import PACKAGE, hybrid_fixtures
 
 
+EXPECTED_LIBRARY_CHECKS = ["PASS scale-rows projection, tags, order, updates, deletion and restart",
+    "PASS exact indexed/fallback boundaries through 131073; ICU parity",
+    "PASS foreground demand: trim / stale publication / coalescing / recovery",
+    "PASS scale-browser fields, album witnesses, artist counts and trim",
+    "PASS queue-lookup corrections, DSD exclusion, missing, duplicate and resume"]
+
+
 def prepare(tmp, wavpack):
     hybrid_fixtures(tmp, wavpack)
     docs = tmp / "docs"
@@ -154,11 +161,7 @@ def main():
                 proof = run("search")
                 results["search"] = [s for s in proof.splitlines() if s.startswith("PASS search-")]
                 results["extra"] = [s for s in proof.splitlines() if s.startswith(("PASS queue-", "PASS scale-", "PASS exact ", "PASS foreground "))]
-                if results["extra"] != ["PASS scale-rows projection, tags, order, updates, deletion and restart",
-                                        "PASS exact indexed/fallback boundaries through 131073; ICU parity",
-                                        "PASS foreground demand: trim / stale publication / coalescing / recovery",
-                                        "PASS scale-browser fields, album witnesses, artist counts and trim",
-                                        "PASS queue-lookup corrections, DSD exclusion, missing, duplicate and resume"]:
+                if results["extra"] != EXPECTED_LIBRARY_CHECKS:
                     raise SystemExit("Missing library row, indexed search or system queue equivalence checks")
                 if len(results["search"]) != 2 or "PASS search-latest-clear-albums" not in results["search"]:
                     raise SystemExit("Missing search regression evidence")
