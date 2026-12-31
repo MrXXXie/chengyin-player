@@ -9,6 +9,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -35,7 +36,9 @@ import java.io.File
 
 internal val LocalLook = staticCompositionLocalOf { 0 }
 
-internal data class Look(val style:Int=4,val photo:String="",val scope:Int=2,val fit:Boolean=false,val opacity:Float=.55f,val light:Boolean=false,val themeMode:String="system") {
+internal val LocalPlayerModules = staticCompositionLocalOf { PlayerModules.defaults }
+
+internal data class Look(val style:Int=4,val photo:String="",val scope:Int=2,val fit:Boolean=false,val opacity:Float=.55f,val light:Boolean=false,val themeMode:String="system", val modules:Int=PlayerModules.defaults) {
     fun save(context:Context) {
         val mode = themeMode.takeIf { it=="light" || it=="dark" || it=="system" } ?: "system"
         // "light" is what MainActivity reads at startup; system mode is resolved by the caller.
@@ -47,7 +50,7 @@ internal data class Look(val style:Int=4,val photo:String="",val scope:Int=2,val
         lightPalette.value=effectiveLight
         context.getSharedPreferences("appearance",0).edit().putBoolean("light", mode=="light")
             .putString("themeMode", mode).putInt("preview162Style",style).putString("photo",photo)
-            .putInt("scope",scope).putBoolean("fit",fit).putFloat("opacity",opacity).apply()
+            .putInt("playerModules1",modules).putInt("scope",scope).putBoolean("fit",fit).putFloat("opacity",opacity).apply()
     }
     companion object {
         fun load(context:Context): Look = context.getSharedPreferences("appearance",0).let {
@@ -60,7 +63,7 @@ internal data class Look(val style:Int=4,val photo:String="",val scope:Int=2,val
                 else -> if (light) "light" else "dark"
             }
             Look(it.getInt("preview162Style", it.getInt("preview160Style",3).let { n -> if (n == 3) 4 else n }).coerceIn(0,4),it.getString("photo","").orEmpty(),it.getInt("scope",2),
-                it.getBoolean("fit",false),it.getFloat("opacity",.55f),light,mode)
+                it.getBoolean("fit",false),it.getFloat("opacity",.55f),light,mode,it.getInt("playerModules1",PlayerModules.defaults))
         }
     }
 }
@@ -104,7 +107,7 @@ private val AppearanceStyleHints = listOf(
     "黄铜强调色 · 居中布局",
     "黑白极简 · 圆润控件",
     "封面氛围 · 左对齐布局",
-    "律动 · 封面叠字、波形控制、快捷导航",
+    "律动 · 封面叠字、连续拖动进度、快捷导航",
     "余晖 · 封面三色、点阵首页和沉浸歌词"
 )
 private val AppearanceThemeModes = listOf(
@@ -235,6 +238,18 @@ internal fun AppearanceScreen(original: Look, apply: (Look) -> Unit, close: () -
                         )
                         AppearanceCaption("播放页会随专辑封面动态取色；界面风格决定控制页与背景的呈现方式。")
 
+                        AppearanceSectionHeader("此样式的播放器模块")
+                        AppearanceCaption("只更改「" + AppearanceStyleLabels[draft.style] + "」，不会改变音频输出。")
+                        PlayerModule.values().forEach { module ->
+                            val on = PlayerModules.on(draft.modules,draft.style,module)
+                            Row(Modifier.fillMaxWidth().heightIn(min=48.dp)
+                                .toggleable(value=on,role=Role.Switch) { checked ->
+                                    draft=draft.copy(modules=PlayerModules.set(draft.modules,draft.style,module,checked))
+                                },verticalAlignment=Alignment.CenterVertically) {
+                                Text(module.label,Modifier.weight(1f),color=TextPrimary)
+                                Switch(checked=on,onCheckedChange=null)
+                            }
+                        }
                         AppearanceSectionHeader("本地壁纸")
                         Row(
                             modifier = Modifier.fillMaxWidth(),

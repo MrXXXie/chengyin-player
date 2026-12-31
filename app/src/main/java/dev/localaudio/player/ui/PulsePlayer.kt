@@ -67,15 +67,10 @@ internal fun PulsePlayer(
     position: Long, duration: Long, accent: Color, dock: @Composable () -> Unit,
     canSeek: Boolean, seek: (Long) -> Unit, back: () -> Unit, lyrics: () -> Unit,
     albumLink:(()->Unit)?, artistLinks:List<String>, artistLink:(String)->Unit, folderLink:(()->Unit)?,
-    usb:Boolean, dsd:Boolean, unobscured:Boolean, info: () -> Unit, more: () -> Unit, appearance: () -> Unit
+    usb:Boolean, dsd:Boolean, unobscured:Boolean, advancing:Boolean, info: () -> Unit, more: () -> Unit, appearance: () -> Unit
 ) {
-    var analysis by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    val display=rememberPrefs("signal-view")
-    var pinned by remember { mutableStateOf(display.getBoolean("sleeveDots",false)) }
-    if(analysis) SignalView(id,usb,dsd,t.playing,title,pinned,{ show ->
-        pinned=show
-        display.edit().putBoolean("sleeveDots",show).apply()
-    },{ TransportBar(t,compact=true) }) { analysis=false }
+    val module=rememberSignalModule(id,usb,dsd,advancing,title,t)
+    val analysis=module?.open==true
     val reduced=rememberReduceMotion()
     val tint by animateColorAsState(accent, tween(if(reduced) 0 else 500), label = "sleeveTint")
     val ink = if (LocalLook.current==4) rememberSleeveInk(rememberArtworkBitmap(id,uri,coverFile=file)) else null
@@ -149,10 +144,10 @@ internal fun PulsePlayer(
                 SleeveMotion(id,uri,file,direction,reduced,glow)
                 Box(Modifier.matchParentSize().background(Brush.verticalGradient(
                     listOf(Color.Transparent, Color.Transparent, Color.Black.copy(.35f)))))
-                if(pinned && !analysis && unobscured && t.playing && !dsd && id>=0 && !reduced && side>=228.dp) {
+                if(module?.pinned==true && !analysis && unobscured && t.playing && !dsd && id>=0 && !reduced && side>=228.dp) {
                     Box(Modifier.align(Alignment.TopStart).padding(12.dp)
                         .graphicsLayer { alpha=if(hint.isBlank()) 1f else 0f }) {
-                        SleeveSpectrum(id,usb,glow)
+                        SleeveSpectrum(id,usb,glow,side*.65f)
                     }
                 }
                 if(hint.isNotEmpty()) Text(hint,Modifier.align(Alignment.TopCenter).padding(top=12.dp)
@@ -196,7 +191,7 @@ internal fun PulsePlayer(
                     horizontalArrangement = Arrangement.SpaceBetween) {
                     Row(Modifier.background(Ink.copy(.42f), CircleShape)) {
                         PulseKey(Icons.Rounded.Subtitles, "歌词", if (id >= 0) lyrics else null)
-                        PulseKey(Icons.Rounded.GraphicEq, "信号分析", { analysis=true })
+                        if(module!=null) PulseKey(Icons.Rounded.GraphicEq, "信号分析", module.show)
                     }
                     Text(if (t.index in t.rows.indices) "${t.index+1} / ${t.rows.size}" else "队列",
                         Modifier.weight(1f).heightIn(min = 48.dp).clickable(onClick = t.show)
@@ -215,7 +210,7 @@ internal fun PulsePlayer(
                         }, selected = t.mode == PlayMode.SHUFFLE)
                     }
                 }
-                PulseTimeline(Modifier.weight(1f).fillMaxWidth(), t, id, uri, position, duration, canSeek, seek, glow)
+                PulseTimeline(Modifier.weight(1f).fillMaxWidth(), t, id, uri, position, duration, canSeek, seek, glow, advancing, unobscured && !analysis)
                 Text(summary, Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = info)
                     .wrapContentSize().background(Ink.copy(.66f), CircleShape).padding(horizontal = 10.dp, vertical = 4.dp),
                     fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1,
@@ -227,11 +222,11 @@ internal fun PulsePlayer(
             art()
             Spacer(Modifier.width(12.dp))
             BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
-                val h = maxOf(maxHeight, 282.dp)
+                val h = maxOf(maxHeight, 300.dp)
                 Column(Modifier.verticalScroll(rememberScrollState())) { controls(Modifier.height(h)) }
             }
         } else {
-            val h = maxOf(282.dp, maxHeight - side)
+            val h = maxOf(300.dp, maxHeight - side)
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 art()
@@ -250,125 +245,17 @@ private fun SleeveLink(name:String, label:String, action:(()->Unit)?) {
 
 @Composable
 private fun PulseTimeline(modifier: Modifier, t: Transport, id: Long, uri: Uri?, position: Long,
-                          duration: Long, canSeek: Boolean, seek: (Long) -> Unit, glow:Color) {
+                          duration: Long, canSeek: Boolean, seek: (Long) -> Unit, glow:Color, advancing:Boolean, visible:Boolean) {
     val enabled = canSeek && duration > 0
-    val latest by rememberUpdatedState(seek)
-    var preview by remember(id, uri) { mutableStateOf<Long?>(null) }
-    var precise by remember(id,uri) { mutableStateOf(false) }
-    var abort by remember(id,uri) { mutableStateOf(false) }
-    val shown = (preview ?: position).coerceIn(0L, duration.coerceAtLeast(0L))
-    val fraction = if (duration > 0) shown.toFloat() / duration else 0f
-    val contextForPeaks = androidx.compose.ui.platform.LocalContext.current.applicationContext
-    val peaks by produceState<FloatArray?>(null, id, uri, duration) {
-        value = null
-        if (id >= 0 && duration > 0 && uri != null) {
-            kotlinx.coroutines.delay(700)
-            value = PulsePeaks.load(contextForPeaks, id, uri, duration)
+    Column(modifier,verticalArrangement=Arrangement.SpaceEvenly,horizontalAlignment=Alignment.CenterHorizontally) {
+        Row(Modifier.fillMaxWidth(),Arrangement.SpaceEvenly,Alignment.CenterVertically) {
+            PulseKey(Icons.Rounded.Replay10, "后退十秒", if (enabled) ({ seek((position-10000).coerceAtLeast(0)) }) else null, disc=42.dp)
+            PulseKey(Icons.Rounded.SkipPrevious, "上一首", t.previous, disc=48.dp)
+            PulseKey(if(t.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                if(t.playing) "暂停" else "播放",t.toggle.takeIf { t.rows.isNotEmpty() },60.dp,60.dp)
+            PulseKey(Icons.Rounded.SkipNext, "下一首",t.next,disc=48.dp)
+            PulseKey(Icons.Rounded.Forward10, "前进十秒", if (enabled) ({ seek((position+10000).coerceAtMost(duration)) }) else null,disc=42.dp)
         }
-    }
-    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
-        val button = minOf(78.dp, (maxWidth - 192.dp).coerceAtLeast(48.dp), (maxHeight - 36.dp).coerceAtLeast(48.dp))
-        val middle = minOf(60.dp, ((maxWidth - button - 96.dp) / 2).coerceAtLeast(48.dp))
-        Canvas(Modifier.fillMaxSize().semantics {
-            contentDescription = "播放进度 " + formatMs(shown)
-            progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
-            if (enabled) setProgress { f ->
-                if (!f.isFinite()) false else { latest((f.coerceIn(0f,1f) * duration).toLong()); true }
-            }
-        }.scrubRail(id,uri,duration,enabled,false,
-            { time,fine,cancel -> preview=time;precise=fine;abort=cancel }, { latest(it) })) {
-            val data = peaks
-            val count = data?.size ?: 48
-            val step = size.width / count
-            val mid = size.height * .47f
-            for (i in 0 until count) {
-                val amplitude = data?.get(i)?.let { .065f + .935f * it } ?: if (i % 5 == 0) .70f else .49f
-                val half = amplitude * size.height * .435f
-                val x = step * (i + .5f)
-                drawLine(if (x < size.width * fraction) glow.copy(.92f) else Snow.copy(.36f),
-                    Offset(x, mid-half), Offset(x, mid+half), step * .78f, StrokeCap.Round)
-            }
-            if (enabled && preview != null) drawLine(Color(0xFFFFCB76), Offset(size.width*fraction, 0f),
-                Offset(size.width*fraction, size.height), 2.dp.toPx())
-        }
-        Row(Modifier.fillMaxWidth().scrubRail(id,uri,duration,enabled,true,
-            { time,fine,cancel -> preview=time;precise=fine;abort=cancel }, { latest(it) }),
-            Arrangement.SpaceEvenly, Alignment.CenterVertically) {
-            PulseKey(Icons.Rounded.Replay10, "后退十秒", if (enabled) ({ seek((position-10000).coerceAtLeast(0)) }) else null, disc = 42.dp)
-            PulseKey(Icons.Rounded.SkipPrevious, "上一首", t.previous, middle, middle)
-            PulseKey(if (t.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                if (t.playing) "暂停" else "播放", t.toggle.takeIf { t.rows.isNotEmpty() }, button, button)
-            PulseKey(Icons.Rounded.SkipNext, "下一首", t.next, middle, middle)
-            PulseKey(Icons.Rounded.Forward10, "前进十秒", if (enabled) ({ seek((position+10000).coerceAtMost(duration)) }) else null, disc = 42.dp)
-        }
-        if(preview!=null) {
-            val difference=shown-position
-            val delta=if(difference>=0) "+" else "−"
-            val label=when {
-                abort -> "松开取消"
-                precise -> "精调 ×0.1   "+formatMs(shown)
-                else -> formatMs(shown)+"   "+delta+formatMs(abs(difference))
-            }
-            Text(label,Modifier.align(Alignment.Center).background(Ink,CircleShape)
-                .padding(horizontal=16.dp,vertical=10.dp),color=glow,fontWeight=FontWeight.Bold,
-                maxLines=1,fontSize=16.sp)
-        }
-        Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 6.dp),
-            Arrangement.SpaceBetween) {
-            listOf(shown,duration.coerceAtLeast(0)).forEach { ms ->
-                Text(formatMs(ms), Modifier.background(Ink, CircleShape).padding(horizontal = 8.dp, vertical = 3.dp),
-                    color = Snow, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-            }
-        }
+        PlayerSeekRail(id,uri,position,duration,advancing,enabled,glow,Snow,seek,visible)
     }
 }
-
-// A tap on a button always belongs to transport. After horizontal intent is clear,
-// lift to slow down or pull down to cancel. Only the final release can issue a seek.
-private fun Modifier.scrubRail(id:Long,uri:Uri?,duration:Long,enabled:Boolean,overButtons:Boolean,
-    show:(Long?,Boolean,Boolean)->Unit,commit:(Long)->Unit):Modifier =
-    pointerInput(id,uri,duration,enabled,overButtons) {
-        if(!enabled || duration<=0) return@pointerInput
-        val initial=androidx.compose.ui.input.pointer.PointerEventPass.Initial
-        val pass=if(overButtons) initial else androidx.compose.ui.input.pointer.PointerEventPass.Main
-        awaitEachGesture {
-            val down=awaitFirstDown(requireUnconsumed=!overButtons,pass=pass)
-            val width=size.width.coerceAtLeast(1).toDouble()
-            var fraction=(down.position.x/width).coerceIn(0.0,1.0)
-            var lastX=down.position.x
-            var captured=false
-            var dragged=false
-            try {
-                while(true) {
-                    val event=awaitPointerEvent(pass)
-                    val change=event.changes.singleOrNull()?.takeIf { it.id==down.id } ?: break
-                    if(change.isConsumed) break
-                    val delta=change.position-down.position
-                    if(!captured) {
-                        if(abs(delta.y)>viewConfiguration.touchSlop && abs(delta.y)>abs(delta.x)) break
-                        if(abs(delta.x)>viewConfiguration.touchSlop) {
-                            captured=true
-                            dragged=true
-                        } else if(!change.pressed) {
-                            if(overButtons) break
-                            captured=true
-                        } else continue
-                    }
-                    change.consume()
-                    val fine=dragged && delta.y < -36.dp.toPx()
-                    val cancel=delta.y > 52.dp.toPx()
-                    val multiplier=if(fine) .1 else 1.0
-                    if(!cancel) fraction=(fraction+(change.position.x-lastX)/width*multiplier).coerceIn(0.0,1.0)
-                    lastX=change.position.x
-                    val target=(fraction*duration).toLong()
-                    show(target,fine,cancel)
-                    if(!change.pressed) {
-                        if(!cancel) commit(target)
-                        break
-                    }
-                }
-            } finally {
-                if(captured) show(null,false,false)
-            }
-        }
-    }

@@ -35,12 +35,32 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collect
 import kotlin.math.*
 
+internal data class SignalModuleUi(val open: Boolean, val pinned: Boolean, val show: () -> Unit)
+
+@Composable
+internal fun rememberSignalModule(id:Long,usb:Boolean,dsd:Boolean,active:Boolean,title:String,t:Transport): SignalModuleUi? {
+    val style = LocalLook.current
+    if (!PlayerModules.on(LocalPlayerModules.current,style,PlayerModule.ANALYSIS)) return null
+    val prefs = rememberPrefs("signal-view")
+    val pinKey = "sleeveDotsStyle$style"
+    var open by rememberSaveable(style) { mutableStateOf(false) }
+    var pinned by remember(style) {
+        mutableStateOf(prefs.getBoolean(pinKey,style in 3..4 && prefs.getBoolean("sleeveDots",false)))
+    }
+    if (open) SignalView(id,usb,dsd,active,title,pinned,{
+        pinned=it; prefs.edit().putBoolean(pinKey,it).apply()
+    },{ TransportBar(t,compact=true) }) { open=false }
+    return SignalModuleUi(open,pinned){open=true}
+}
+
 @Composable
 internal fun SignalView(id:Long, usb:Boolean, dsd:Boolean, active:Boolean, title:String,
     pinned:Boolean, pin:(Boolean)->Unit, controls:@Composable ()->Unit, close:()->Unit) {
     Dialog(onDismissRequest=close,properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
         SyncDialogBars()
         var expanded by rememberSaveable { mutableStateOf(false) }
+        val prefs=rememberPrefs("signal-view")
+        var size by remember { mutableStateOf(SignalSize.from(prefs.getString("panelSize",null))) }
         androidx.activity.compose.BackHandler(expanded) { expanded=false }
         Column(Modifier.fillMaxSize().background(Obsidian).windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(horizontal=16.dp)) {
@@ -63,8 +83,18 @@ internal fun SignalView(id:Long, usb:Boolean, dsd:Boolean, active:Boolean, title
             val scroll=rememberScrollState()
             LaunchedEffect(expanded) { scroll.scrollTo(0) }
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-              val chartHeight=if(expanded) (maxHeight-64.dp).coerceAtLeast(120.dp) else 202.dp
+              val chartHeight=if(expanded) (maxHeight-64.dp).coerceAtLeast(120.dp) else minOf(size.chart.dp, maxHeight.coerceAtLeast(112.dp))
               Column(Modifier.fillMaxWidth().verticalScroll(scroll)) {
+                if(!expanded && !dsd) {
+                    Text("图表与封面频谱大小",color=TextSecondary,fontSize=12.sp)
+                    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        SignalSize.values().forEach { next ->
+                            FilterChip(size==next,{
+                                size=next; prefs.edit().putString("panelSize",next.name).apply()
+                            },{Text(next.label)})
+                        }
+                    }
+                }
                 val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
                 if(lifecycle.isAtLeast(Lifecycle.State.STARTED)) key(id,usb,dsd,active) {
                     when {
@@ -85,15 +115,17 @@ private enum class Plot(val title:String) {
 }
 
 @Composable
-internal fun SleeveSpectrum(id:Long,usb:Boolean,tone:Color) {
+internal fun SleeveSpectrum(id:Long,usb:Boolean,tone:Color,maxWidth:Dp) {
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val prefs=rememberPrefs("signal-view")
+    val size=remember { SignalSize.from(prefs.getString("panelSize",null)) }
     if(lifecycle.isAtLeast(Lifecycle.State.RESUMED)) key(id,usb) {
-        ScopeReadout(usb,false,38.dp,tone)
+        ScopeReadout(usb,false,size.sleeveHeight.dp,tone,minOf(maxWidth,size.sleeveWidth.dp))
     }
 }
 
 @Composable
-private fun ScopeReadout(usb:Boolean,expanded:Boolean,chartHeight:Dp,sleeve:Color?=null) {
+private fun ScopeReadout(usb:Boolean,expanded:Boolean,chartHeight:Dp,sleeve:Color?=null,sleeveWidth:Dp=142.dp) {
     val prefs=rememberPrefs("signal-view")
     val plots=remember { Plot.values() }
     var mode by remember { mutableStateOf(plots.firstOrNull { it.name==prefs.getString("plot","") } ?: Plot.FFT) }
@@ -184,7 +216,7 @@ private fun ScopeReadout(usb:Boolean,expanded:Boolean,chartHeight:Dp,sleeve:Colo
     }
     if(sleeve!=null) {
         if(latest?.window!=null && bands.isNotEmpty()) {
-            Canvas(Modifier.width(142.dp).height(chartHeight).clip(RoundedCornerShape(12.dp))
+            Canvas(Modifier.width(sleeveWidth).height(chartHeight).clip(RoundedCornerShape(12.dp))
                 .background(Color.Black.copy(.66f)).padding(horizontal=9.dp,vertical=6.dp)) {
                 dotBands(bands,peaks,gain,sleeve,Color.White,8)
             }

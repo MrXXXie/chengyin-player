@@ -79,6 +79,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -670,7 +671,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
                         )
                     )
             )
-            androidx.compose.runtime.CompositionLocalProvider(LocalLook provides look.style, LocalReducedMotion provides observeReducedMotion(), LocalCovered provides (showEq || lyricsTrackId != null || showBottomNav || showTools || importing || matching != null || showAuto)) {
+            androidx.compose.runtime.CompositionLocalProvider(LocalLook provides look.style, LocalPlayerModules provides look.modules, LocalReducedMotion provides observeReducedMotion(), LocalCovered provides (showEq || lyricsTrackId != null || showBottomNav || showTools || importing || matching != null || showAuto)) {
             val motion = pulse && !rememberReduceMotion()
             // Nova's first full-screen window covers the entire scene, not
             // just the list. Defer hidden shared transitions, bottom bars and
@@ -1041,6 +1042,8 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
                                             },
                                             lyrics = { if (activeId >= 0) lyricsTrackId = activeId },
                                             usb = useUacTrack, dsd = (useUacTrack && usbState.dsd) || item?.looksLikeDsd() == true,
+                                            advancing = if(useUacTrack) usbState.active && !usbState.paused && usbState.streamReady &&
+                                                !usbState.isError && usbState.focusRequest==0L else snapshot.isPlaying,
                                             unobscured = !LocalCovered.current && !pulseInfo && !settingsOpen && !appearanceOpen,
                                             info = { pulseInfo = true },
                                             more = { item?.let { moreTrack = it } },
@@ -1253,7 +1256,7 @@ fun PlayerApp(controller: MediaController?, repository: LibraryRepository,
                 androidx.compose.runtime.key(lyricsId) {
                     LyricsScreen(
                         album = le?.album ?: lt?.album.orEmpty(), local = lt?.localLyrics?.isNotBlank()==true,
-                        immersive = nova, moving = playbackWasPlaying && !showEq && !settingsOpen,
+                        immersive = PlayerModules.on(look.modules,look.style,PlayerModule.IMMERSIVE_LYRICS), moving = playbackWasPlaying && !showEq && !settingsOpen,
                         controls = { TransportBar(transport, compact = true) },
                         title = cleanText(le?.title ?: lt?.title ?: usbState.title, "歌词"),
                         artist = cleanText(le?.artist ?: lt?.artist ?: usbState.artist, "未知艺术家"),
@@ -1721,22 +1724,6 @@ private fun PlayerScreen(
         }
         return
     }
-    var dragValue by remember { mutableFloatStateOf(-1f) }
-    var optimisticSeekMs by remember { mutableStateOf(-1L) }
-    var optimisticAt by remember { mutableStateOf(0L) }
-    LaunchedEffect(snapshot.mediaId) {
-        dragValue = -1f
-        optimisticSeekMs = -1L
-    }
-    LaunchedEffect(snapshot.positionMs, optimisticSeekMs) {
-        if (optimisticSeekMs >= 0 && (
-                kotlin.math.abs(snapshot.positionMs - optimisticSeekMs) < 750L ||
-                    System.currentTimeMillis() - optimisticAt > 1800L
-                )
-        ) {
-            optimisticSeekMs = -1L
-        }
-    }
     val isPlaying = snapshot.isPlaying
     val displayTitle = cleanText(
         enrichment?.title ?: snapshot.title,
@@ -1750,6 +1737,8 @@ private fun PlayerScreen(
         animationSpec = tween(450),
         label = "artScale"
     )
+    val isDsd=snapshot.mimeType.contains("dsd",true) || snapshot.mimeType.contains("dsf",true) || snapshot.mimeType.contains("dff",true)
+    val signal=rememberSignalModule(snapshot.mediaId.toLongOrNull() ?: -1L,false,isDsd,isPlaying,displayTitle,transport)
     val coverSize = playerCoverSize()
 
     Column(
@@ -1815,7 +1804,7 @@ private fun PlayerScreen(
         }
         Spacer(Modifier.height(8.dp))
         PlayerCover(snapshot.mediaId.toLongOrNull() ?: -1L, snapshot.uri, coverFile, coverSize, artScale, accent,
-            coverModifier, transport, onBack, onShowLyrics)
+            coverModifier, transport, onBack, onShowLyrics, signal, isPlaying && !isDsd, false)
         Spacer(Modifier.height(14.dp))
         TrackHeading(displayTitle, listOf(displayArtist,displayAlbum).joinToString(" · "))
         Spacer(Modifier.height(12.dp))
@@ -1828,6 +1817,7 @@ private fun PlayerScreen(
             horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             TraceMarkers()
             ListeningActions(snapshot.mediaId.toLongOrNull() ?: -1L)
+            if(signal!=null) SmallActionChip(Icons.Rounded.GraphicEq,"信号分析",onClick=signal.show)
             SmallActionChip(
                 icon = Icons.Rounded.Subtitles,
                 label = "歌词",
@@ -1841,116 +1831,16 @@ private fun PlayerScreen(
             )
         }
         Spacer(Modifier.height(14.dp))
-        val duration = snapshot.durationMs.coerceAtLeast(1L).toFloat()
-        val value = when {
-            dragValue >= 0f -> dragValue
-            optimisticSeekMs >= 0L -> optimisticSeekMs.toFloat().coerceIn(0f, duration)
-            else -> snapshot.positionMs.toFloat().coerceIn(0f, duration)
-        }
-        AppSeekBar(
-            value = value,
-            range = 0f..duration,
-            enabled = snapshot.hasItem && snapshot.durationMs > 0,
-            modifier = Modifier.fillMaxWidth(),
-            onValueChange = { dragValue = it },
-            onValueChangeFinished = {
-                val target = dragValue
-                dragValue = -1f
-                if (target >= 0f) {
-                    controller.seekTo(target.toLong())
-                    optimisticSeekMs = target.toLong()
-                    optimisticAt = System.currentTimeMillis()
-                }
-            },
-            onDragCancelled = { dragValue = -1f }
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 2.dp),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(formatMs(value.toLong()), style = TimeStyle, color = TextSecondary)
-            Text(formatMs(snapshot.durationMs), style = TimeStyle, color = TextTertiary)
-        }
+        PlayerSeekRail(snapshot.mediaId.toLongOrNull() ?: -1L,snapshot.uri,snapshot.positionMs,
+            snapshot.durationMs,isPlaying,snapshot.hasItem,accent,TextSecondary,{ target ->
+                if (!UsbDirectStore.snapshot().enabled && controller.currentMediaItem?.mediaId==snapshot.mediaId)
+                    controller.seekTo(target)
+            },visible=signal?.open!=true)
         Spacer(Modifier.height(8.dp))
         TransportBar(transport)
         TransportCaption(transport)
         Spacer(Modifier.height(24.dp))
     }
-}
-
-@Composable
-private fun AppSeekBar(
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    accent: Color = Amber,
-    accentDeep: Color = AmberDeep,
-    onValueChange: (Float) -> Unit,
-    onValueChangeFinished: () -> Unit,
-    onDragCancelled: () -> Unit = {}
-) {
-    var dragging by remember { mutableStateOf(false) }
-    val curRange by rememberUpdatedState(range)
-    val curOnValueChange by rememberUpdatedState(onValueChange)
-    val curOnFinished by rememberUpdatedState(onValueChangeFinished)
-    val curOnCancelled by rememberUpdatedState(onDragCancelled)
-    val thumbRadius by animateDpAsState(
-        targetValue = if (dragging) 9.dp else 6.dp,
-        label = "seekThumb"
-    )
-    val span = (range.endInclusive - range.start).takeIf { it > 0f } ?: 1f
-    val fraction = ((value - range.start) / span).coerceIn(0f, 1f)
-    Box(
-        modifier = modifier
-            .height(48.dp)
-            .pointerInput(enabled) {
-                if (!enabled) return@pointerInput
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    dragging = true
-                    var completed = false
-                    try {
-                        val r = curRange
-                        val sp = (r.endInclusive - r.start).takeIf { it > 0f } ?: 1f
-                        fun report(x: Float) {
-                            if (size.width <= 0) return
-                            val f = (x / size.width.toFloat()).coerceIn(0f, 1f)
-                            curOnValueChange(r.start + f * sp)
-                        }
-                        report(down.position.x)
-                        drag(down.id) { change -> report(change.position.x) }
-                        completed = true
-                    } finally {
-                        dragging = false
-                        if (completed) curOnFinished() else curOnCancelled()
-                    }
-                }
-            }
-            .drawBehind {
-                val cy = size.height / 2f
-                val trackH = 4.dp.toPx()
-                val r = thumbRadius.toPx()
-                val x = (size.width * fraction).coerceIn(r, size.width - r)
-                drawRoundRect(
-                    color = Surface3,
-                    topLeft = Offset(0f, cy - trackH / 2f),
-                    size = Size(size.width, trackH),
-                    cornerRadius = CornerRadius(trackH / 2f)
-                )
-                drawRoundRect(
-                    brush = Brush.horizontalGradient(listOf(accentDeep, accent)),
-                    topLeft = Offset(0f, cy - trackH / 2f),
-                    size = Size(x.coerceAtLeast(0f), trackH),
-                    cornerRadius = CornerRadius(trackH / 2f)
-                )
-                drawCircle(color = accent.copy(alpha = .22f), radius = r * 2.2f, center = Offset(x, cy))
-                drawCircle(color = Color(0xFF1D1300), radius = r + 1.5.dp.toPx(), center = Offset(x, cy))
-                drawCircle(color = accent, radius = r, center = Offset(x, cy))
-            }
-    )
 }
 
 @Composable
@@ -1973,13 +1863,14 @@ private fun UsbDirectPlayerScreen(
         if (state.title.isNotBlank() || enrichment != null) "未知艺术家" else "从曲库选择曲目以 UAC 直连播放"
     )
     val coverFile = enrichment?.coverFile?.takeIf { it.isNotBlank() }
-    var dragSeek by remember(state.trackId) { mutableStateOf<Float?>(null) }
     var detailsOpen by remember { mutableStateOf(false) }
     val artScale by animateFloatAsState(
         targetValue = if (isPlaying) 1f else 0.97f,
         animationSpec = tween(450),
         label = "uacArtScale"
     )
+    val advancing=isPlaying && state.streamReady && state.focusRequest==0L && !state.isError
+    val signal=rememberSignalModule(state.trackId,true,state.dsd,advancing,displayTitle,transport)
     val coverSize = playerCoverSize()
     val statusDot by if (!state.active || LocalCovered.current) rememberUpdatedState(.4f) else rememberInfiniteTransition(label = "uacStatusDot").animateFloat(
         initialValue = 0.35f,
@@ -2087,7 +1978,7 @@ private fun UsbDirectPlayerScreen(
         }
         Spacer(Modifier.height(8.dp))
         PlayerCover(state.trackId, artworkUri, coverFile, coverSize, artScale, accent,
-            coverModifier, transport, onBack, onShowLyrics)
+            coverModifier, transport, onBack, onShowLyrics, signal, advancing && !state.dsd, true)
         Spacer(Modifier.height(12.dp))
         TrackHeading(displayTitle, listOf(displayArtist, albumName).filter { it.isNotBlank() }.joinToString(" · "))
         Spacer(Modifier.height(12.dp))
@@ -2125,6 +2016,7 @@ private fun UsbDirectPlayerScreen(
             horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             TraceMarkers()
             ListeningActions(state.trackId)
+            if(signal!=null) SmallActionChip(Icons.Rounded.GraphicEq,"信号分析",onClick=signal.show)
             SmallActionChip(
                 icon = Icons.Rounded.Subtitles,
                 label = "歌词",
@@ -2144,39 +2036,16 @@ private fun UsbDirectPlayerScreen(
                 Text(if (state.streamReady) "DSD · ${state.dsdTransport} 原样直通  /  DSP 自动旁路"
                     else "DSD · 暂无活动传输", color = if (state.streamReady) Teal else TextSecondary,
                     style = MaterialTheme.typography.labelMedium)
-            } else {
+            } else if(signal?.open!=true) {
                 SpectrumPanel(active = isPlaying, dsp = state.dsp, modifier = Modifier.fillMaxWidth())
             }
         }
         Spacer(Modifier.height(6.dp))
-        val totalMs = state.durationMs.coerceAtLeast(0L)
-        val shownPosMs = dragSeek?.toLong() ?: state.positionMs
-        AppSeekBar(
-            value = if (totalMs > 0) shownPosMs.toFloat().coerceIn(0f, totalMs.toFloat()) else 0f,
-            range = 0f..(if (totalMs > 0) totalMs.toFloat() else 1f),
-            enabled = state.active && totalMs > 0,
-            modifier = Modifier.fillMaxWidth(),
-            accent = Teal,
-            accentDeep = TealDeep,
-            onValueChange = { dragSeek = it },
-            onValueChangeFinished = {
-                val target = dragSeek
-                dragSeek = null
-                if (target != null && state.active) {
-                    UsbDirectPlayer.seekTo(target.toLong())
-                }
-            },
-            onDragCancelled = { dragSeek = null }
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 2.dp),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(formatMs(shownPosMs), style = TimeStyle, color = TextSecondary)
-            Text(formatMs(totalMs), style = TimeStyle, color = TextTertiary)
-        }
+        PlayerSeekRail(state.trackId,artworkUri,state.positionMs,state.durationMs,advancing,
+            state.active,Teal,TextSecondary,{ target ->
+                val live = UsbDirectStore.snapshot()
+                if(live.enabled && live.active && live.trackId==state.trackId) UsbDirectPlayer.seekTo(target)
+            },visible=signal?.open!=true)
         Spacer(Modifier.height(14.dp))
         TransportBar(transport)
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2516,7 +2385,7 @@ private data class CoverSource(val id: Long, val uri: Uri?, val file: String?)
 private fun PlayerCover(
     id: Long, uri: Uri?, file: String?, size: androidx.compose.ui.unit.Dp,
     scale: Float, accent: Color, modifier: Modifier, transport: Transport,
-    onBack: () -> Unit, onLyrics: () -> Unit
+    onBack: () -> Unit, onLyrics: () -> Unit, signal:SignalModuleUi?, showScope:Boolean, usb:Boolean
 ) {
     val corner = when(LocalLook.current) { 1 -> size / 2; 2 -> 28.dp; else -> 18.dp }
     Box(modifier.size(size)
@@ -2532,6 +2401,11 @@ private fun PlayerCover(
             if (LocalLook.current==2) {
                 Box(Modifier.size(size).background(Brush.verticalGradient(
                     listOf(Color.Transparent,Color.Transparent,accent.copy(alpha=.12f),Obsidian.copy(alpha=.58f)))))
+            }
+        }
+        if (signal?.pinned==true && !signal.open && showScope && !LocalCovered.current && !rememberReduceMotion()) {
+            Box(Modifier.align(Alignment.TopCenter).padding(top=14.dp)) {
+                SleeveSpectrum(id,usb,accent,size*.65f)
             }
         }
     }
