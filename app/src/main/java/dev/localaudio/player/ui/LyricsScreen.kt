@@ -284,10 +284,10 @@ fun LyricsScreen(
                                         ),
                                         color = TextSecondary.copy(
                                             alpha = when {
-                                                focus==1 && distance>1 -> .22f
-                                                distance <= 1 -> 0.82f
-                                                distance == 2 -> 0.58f
-                                                else -> 0.40f
+                                                focus==1 && distance>1 -> 0.80f
+                                                distance <= 1 -> 0.92f
+                                                distance == 2 -> 0.84f
+                                                else -> 0.80f
                                             }
                                         )
                                     )
@@ -335,7 +335,7 @@ fun LyricsScreen(
                             .padding(horizontal = 12.dp)
                             .height(2.dp)
                             .clip(RoundedCornerShape(1.dp))
-                            .background(TextTertiary.copy(alpha = 0.28f))
+                    .background(TextTertiary.copy(alpha = 0.38f))
                     ) {
                         val frac = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
                         Box(
@@ -396,7 +396,7 @@ internal fun KaraokeLine(
                 .fillMaxWidth()
                 .height(lineHeightDp)
         ) {
-            val baseColor = TextPrimary.copy(alpha = 0.42f)
+            val baseColor = TextPrimary.copy(alpha = 0.66f)
             drawText(
                 textLayoutResult = layout,
                 color = baseColor,

@@ -1391,7 +1391,7 @@ private fun AppTopBar(
             )
             Text(
                 text = "CHENGYIN",
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                style = MaterialTheme.typography.labelSmall,
                 color = TextTertiary,
                 letterSpacing = 2.2.sp,
                 maxLines = 1,
