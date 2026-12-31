@@ -11,7 +11,7 @@ private val groups=linkedMapOf<String,Group>()
 internal fun verify(id:String, ok:Boolean, info:()->String){val g=groups.getOrPut(id){Group()};g.n++;if(!ok){if(g.failures++==0)g.first=info()}}
 private fun near(a:Float,b:Float)=abs(a-b)<0.0001f
 
-private fun playbackChecks() {
+private fun playbackChecks(smooth: Boolean) {
     // Exo repeats at the natural end when repeat-one is selected AND pause-at-end is false.
     // We check the flag we give Exo, not the sound produced by the simulated player.
     for(mode in 0..3)for(first in 0..2)for(next in 0..2)for(last in 0..2){
@@ -43,8 +43,26 @@ private fun playbackChecks() {
         if(cancel)p.pause()
         r.time.until(r.time.t+wait);p.playbackState=Player.STATE_READY
         if(cancel)p.play() else r.mx.onIsPlayingChanged(true)
-        val t=r.time.t;val duration=if(cancel)360 else 120;r.time.until(t+60);val mid=p.volume;r.time.until(t+duration);val end=p.volume
-        verify("handoff/cause survives buffering; pause revokes",near(mid,60f/duration)&&near(end,1f)){"mode=$mode bufferFirst=$buffer wait=$wait cancel=$cancel mid=$mid end=$end"}
+        val t=r.time.t;val duration=if(cancel)360 else 120
+        if (smooth) {
+            // P16 60d5c72: zero endpoint slopes. Check every scheduled tick,
+            // including the old 60 ms sample, and both fixed durations.
+            var previous = 0f
+            for (ms in 0..duration step 12) {
+                r.time.until(t + ms)
+                val x = ms.toDouble() / duration
+                val expected = (3 * x * x - 2 * x * x * x).toFloat()
+                val gain = p.volume
+                verify("handoff/P16 buffered fade and pause revoke",
+                    gain in previous..1f && near(gain, expected) && (ms != duration || gain == 1f)) {
+                    "mode=$mode bufferFirst=$buffer wait=$wait cancel=$cancel ms=$ms gain=$gain expected=$expected"
+                }
+                previous = gain
+            }
+        } else {
+            r.time.until(t+60);val mid=p.volume;r.time.until(t+duration);val end=p.volume
+            verify("handoff/cause survives buffering; pause revokes",near(mid,60f/duration)&&near(end,1f)){"mode=$mode bufferFirst=$buffer wait=$wait cancel=$cancel mid=$mid end=$end"}
+        }
         r.close()
     }
     // Preserve existing repeat/playlist-changed fade while already playing; natural AUTO stays at unity.
@@ -98,7 +116,7 @@ fun main(args:Array<String>){
         verify("apply/no direct or stale-route write; replacement snapshots paused",ok==want &&
             calls==(if(want) listOf("pause","paused-rebuild") else emptyList()) && playing!=want){"$sys/$direct/$active/$key/$clicked"}
     }
-    playbackChecks();ownershipChecks();pcmAccountingChecks();probes()
+    playbackChecks("--p16-smoothstep" in args);ownershipChecks();pcmAccountingChecks();probes()
     groups.forEach{(k,v)->println("${if(v.failures==0)"PASS" else "FAIL"} ${v.n-v.failures}/${v.n} $k ${v.first}")}
     println("TOTAL ${groups.values.sumOf{it.n}} failures=${groups.values.sumOf{it.failures}}")
     check(groups.values.none{it.failures>0})
