@@ -2,6 +2,8 @@
 
 package dev.localaudio.player.ui
 
+import androidx.compose.ui.semantics.*
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
@@ -342,7 +344,7 @@ private fun EqCurveCard(
                             .background(Amber.copy(alpha = 0.16f))
                             .padding(horizontal = 9.dp, vertical = 4.dp)
                     ) {
-                        Text("DSP 生效", style = MaterialTheme.typography.labelSmall, color = Amber)
+                        Text("DSP 已配置 · 下次开流应用", style = MaterialTheme.typography.labelSmall, color = Amber)
                     }
                 } else {
                     Text("旁路直通", style = MaterialTheme.typography.labelSmall, color = TextTertiary)
@@ -493,6 +495,23 @@ private fun GraphicTab(state: dev.localaudio.player.audio.DspSnapshot, onDismiss
                         Canvas(
                             modifier = Modifier
                                 .fillMaxSize()
+                                .semantics {
+                                    contentDescription = "第${i+1}段 ${GRAPHIC_LABELS[i]} 赫兹"
+                                    stateDescription = formatGain(currentGain) + " 分贝"
+                                    progressBarRangeInfo = ProgressBarRangeInfo(currentGain.coerceIn(-12f,12f), -12f..12f)
+                                    fun adjust(value: Float): Boolean {
+                                        if (!value.isFinite()) return false
+                                        val v = value.coerceIn(-12f, 12f)
+                                        if (v == currentGain) return false
+                                        currentOnChange(v)
+                                        return true
+                                    }
+                                    setProgress { adjust(it) }
+                                    customActions = listOf(
+                                        CustomAccessibilityAction("降低 0.5 分贝") { adjust(currentGain - .5f) },
+                                        CustomAccessibilityAction("提高 0.5 分贝") { adjust(currentGain + .5f) }
+                                    )
+                                }
                                 .pointerInput(heightPx) {
                                     detectTapGestures { off -> currentOnChange(yToGain(off.y)) }
                                 }

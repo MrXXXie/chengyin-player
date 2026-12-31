@@ -1938,7 +1938,7 @@ private fun PlayerScreen(
                     controller.currentMediaItem?.localConfiguration?.uri==snapshot.uri &&
                     controller.currentMediaItemIndex==transport.index && controller.duration==snapshot.durationMs)
                     controller.seekTo(target)
-            },visible=signal?.open!=true,occurrence=transport.index)
+            },visible=signal?.open!=true,occurrence=transport.index,showSteps=true)
         Spacer(Modifier.height(8.dp))
         TransportBar(transport)
         TransportCaption(transport)
@@ -2150,7 +2150,7 @@ private fun UsbDirectPlayerScreen(
                 val queue=UsbDirectPlayer.queue.value
                 if(live.enabled && live.active && live.trackId==state.trackId && live.durationMs==state.durationMs &&
                     queue.items.indexOf(queue.selected)==transport.index) UsbDirectPlayer.seekTo(target)
-            },visible=signal?.open!=true,occurrence=transport.index)
+            },visible=signal?.open!=true,occurrence=transport.index,showSteps=true)
         Spacer(Modifier.height(14.dp))
         TransportBar(transport)
         Row(verticalAlignment = Alignment.CenterVertically) {
