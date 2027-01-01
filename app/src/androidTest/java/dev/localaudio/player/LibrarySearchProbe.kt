@@ -465,6 +465,28 @@ internal class LibrarySearchProbe(private val runner: Instrumentation, private v
             }
             click("歌曲")
             expect("全部播放 · 10000")
+            // Android can reject shell trim requests for a foreground app.
+            // Exercise the registered library listener and Activity artwork
+            // callback directly, without forcing a GC or faking free memory.
+            click("搜索")
+            val callbacks = listOf(
+                android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN,
+                android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW,
+                android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL,
+                android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL,
+                android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE
+            )
+            callbacks.forEachIndexed { i, level ->
+                runner.runOnMainSync {
+                    activity.application.onTrimMemory(level)
+                    activity.onTrimMemory(level)
+                }
+                val key = "QA00" + (102 + 2 * i)
+                change(ui.await("editor after trim $level") { it.isEditable }, "xh $key")
+                expect("星河 $key")
+                expect("全部播放 · 1")
+            }
+            report.appendLine("TRIM_CALLBACKS exact rows after $callbacks")
             report.appendLine("PASS search-latest-clear-albums")
         } finally {
             runner.runOnMainSync { activity.finishAndRemoveTask() }
