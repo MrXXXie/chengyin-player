@@ -120,6 +120,10 @@ import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -210,6 +214,25 @@ private sealed interface DetailRoute {
     data class Album(val key: String) : DetailRoute
     data class Artist(val name: String) : DetailRoute
 }
+
+// Both brushes are functions of y only. Compose the same layers once at
+// device height, then stretch horizontally without filtering. Never sample
+// wallpaper or album art here; their sampling and blur stay on the old path.
+private fun libraryBackground(base: Color, accent: Color, surface: Color, shade: Color) =
+    Modifier.drawWithCache {
+        val height = size.height.toInt()
+        if (height < 1) return@drawWithCache onDrawBehind {}
+        val strip = ImageBitmap(1, height)
+        CanvasDrawScope().draw(this, layoutDirection, androidx.compose.ui.graphics.Canvas(strip),
+            Size(1f, height.toFloat())) {
+            drawRect(base)
+            drawRect(Brush.verticalGradient(listOf(accent, surface, base)))
+            drawRect(Brush.verticalGradient(listOf(shade, base.copy(alpha = .80f), base)))
+        }
+        onDrawBehind {
+            drawImage(strip, dstSize = IntSize(size.width.toInt(), height), filterQuality = FilterQuality.None)
+        }
+    }
 
 private fun initSystemTheme(look: Look, systemDark: Boolean) {
     val light = when (look.themeMode) {
@@ -686,12 +709,17 @@ internal fun PlayerApp(controller: MediaController?, repository: LibraryReposito
             } else selectTab(MainTab.LIBRARY)
         }
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Obsidian)
-        ) {
-            if (!browserRoot) {
+        val base = Obsidian
+        val tint = accent.copy(alpha = if (look.light) .1f else if (look.style == 2) .65f else .22f)
+        val shade = base.copy(alpha = if (look.light) .84f else if (wall) .62f else .34f)
+        val flatLibrary = !browserRoot && !wall && backdrop == null && !inPlayer &&
+            tab == MainTab.LIBRARY && detail == null
+        val background = if (flatLibrary) {
+            val surface = Surface1
+            remember(base, tint, surface, shade) { libraryBackground(base, tint, surface, shade) }
+        } else Modifier.background(base)
+        Box(Modifier.fillMaxSize().then(background)) {
+            if (!browserRoot && !flatLibrary) {
                 if (wall) Wallpaper(look)
                 else if (look.style == 1 && inPlayer) Box(Modifier.fillMaxSize().background(Surface1))
                 else if (backdrop != null) {
@@ -716,7 +744,7 @@ internal fun PlayerApp(controller: MediaController?, repository: LibraryReposito
                             .background(
                                 Brush.verticalGradient(
                                     listOf(
-                                        accent.copy(alpha = if(look.light) .1f else if(look.style==2) .65f else .22f),
+                                        tint,
                                         Surface1,
                                         Obsidian
                                     )
@@ -730,7 +758,7 @@ internal fun PlayerApp(controller: MediaController?, repository: LibraryReposito
                         .background(
                             Brush.verticalGradient(
                                 listOf(
-                                    Obsidian.copy(alpha = if(look.light) .84f else if(wall) .62f else .34f),
+                                    shade,
                                     Obsidian.copy(alpha = if (pulse && inPlayer) .32f else .80f),
                                     Obsidian.copy(alpha = if (pulse && inPlayer) .5f else 1f)
                                 )
