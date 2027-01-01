@@ -23,20 +23,27 @@ internal class SearchMemoryProbe(private val runner: Instrumentation) {
             it.text?.toString() == if (home) "Delta QA09999" else "全部播放 · 10000"
         }
         val samples = JSONObject()
+        var observer: EditorObserver? = null
         fun sample(stage: String) {
             val info = Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }
             val rt = Runtime.getRuntime()
             samples.put(stage, JSONObject().put("pss_kib", info.totalPss)
+                .put("allocated", Debug.getRuntimeStat("art.gc.bytes-allocated")?.toLongOrNull())
+                .put("freed", Debug.getRuntimeStat("art.gc.bytes-freed")?.toLongOrNull())
+                .put("gc_ms", Debug.getRuntimeStat("art.gc.gc-time")?.toLongOrNull())
+                .put("blocking_gc_ms", Debug.getRuntimeStat("art.gc.blocking-gc-time")?.toLongOrNull())
                 .put("java_used_kib", (rt.totalMemory() - rt.freeMemory()) / 1024)
                 .put("native_used_kib", Debug.getNativeHeapAllocatedSize() / 1024)
                 .put("gc_count", Debug.getRuntimeStat("art.gc.gc-count")?.toLongOrNull()))
+            observer?.sample(samples.getJSONObject(stage))
         }
         val activity = ui.start()
         try {
             ready()
+            observer = EditorObserver()
             sample("loaded")
             tap(if (home) "搜索曲库" else "搜索")
-            repeat(75) { j ->
+            repeat(100) { j ->
                 val key = "QA" + (102 + j * 374).rem(10000).toString().padStart(5, '0')
                 val prefix = listOf("", "星河 ", "xinghe ", "xh ")[j % 4]
                 val field = ui.await("editor") { it.isEditable }
@@ -52,7 +59,10 @@ internal class SearchMemoryProbe(private val runner: Instrumentation) {
             sample("closed")
             report.appendLine("MEMORY $samples")
         } finally {
-            runner.runOnMainSync { activity.finishAndRemoveTask() }
+            runner.runOnMainSync {
+                observer?.stop()
+                activity.finishAndRemoveTask()
+            }
         }
     }
 }

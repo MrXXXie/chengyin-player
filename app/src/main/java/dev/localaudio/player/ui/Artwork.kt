@@ -78,18 +78,17 @@ private val artCache = newBitmapLru(artBudgetKb)
 private val bgCache = newBitmapLru(2 * 1024)
 private val colorCache = LruCache<String, Color>(96)
 
-private fun cacheKey(trackId: Long, coverFile: String?, px: Int, uri: String? = null): String {
-    val stamp = if (!coverFile.isNullOrBlank()) {
-        val f = File(coverFile)
-        if (f.exists()) f.lastModified() else 0L
-    } else 0L
-    return "$trackId|$px|$stamp|${coverFile.orEmpty()}|${uri.orEmpty()}"
-}
+// lastModified already returns zero on a missing file. Use one stamp per
+// lookup, including the fallback sizes, but detect replacements on recomposition.
+private fun stamp(file: String?) = if (file.isNullOrBlank()) 0L else File(file).lastModified()
+
+private fun cacheKey(trackId: Long, coverFile: String?, px: Int, uri: String?, modified: Long = stamp(coverFile)) =
+    "$trackId|$px|$modified|${coverFile.orEmpty()}|${uri.orEmpty()}"
 
 // Only a successful explicit-file decode is shared across tracks. Embedded fallbacks stay isolated.
-private fun artKey(trackId: Long, coverFile: String?, px: Int, uri: String?): String =
+private fun artKey(trackId: Long, coverFile: String?, px: Int, uri: String?, modified: Long = stamp(coverFile)): String =
     if (coverFile.isNullOrBlank()) cacheKey(trackId,null,px,uri)
-    else "file|" + cacheKey(0,coverFile,px)
+    else "file|" + cacheKey(0,coverFile,px,null,modified)
 
 private suspend fun loadDisplayBitmap(cache:LruCache<String,Bitmap>, context:Context, trackId:Long,
     uri:Uri?, file:String?, px:Int):Bitmap? {
@@ -195,9 +194,10 @@ private suspend fun <T:Any> cachedArt(cache:LruCache<String,T>,key:String,load:s
 internal fun peekSleeve(id:Long, uri:Uri?, file:String?):Bitmap? {
     if(id<0) return null
     val path=uri?.toString()
-    return artCache.get(artKey(id,file,COVER_PX,path))
-        ?: artCache.get(artKey(id,file,GRID_PX,path))
-        ?: artCache.get(artKey(id,file,THUMB_PX,path))
+    val modified = stamp(file)
+    return artCache.get(artKey(id,file,COVER_PX,path,modified))
+        ?: artCache.get(artKey(id,file,GRID_PX,path,modified))
+        ?: artCache.get(artKey(id,file,THUMB_PX,path,modified))
 }
 
 @Composable
@@ -238,14 +238,17 @@ fun TrackArtwork(
         size <= 220.dp -> GRID_PX
         else -> COVER_PX
     }
-    val key = artKey(trackId, coverFile, px, uri?.toString())
+    val modified = stamp(coverFile)
+    val key = remember(trackId, coverFile, px, uri, modified) {
+        artKey(trackId, coverFile, px, uri?.toString(), modified)
+    }
     var art by remember(trackId,uri,key) {
         val fallback = when (px) {
             COVER_PX -> GRID_PX
             GRID_PX -> THUMB_PX
             else -> COVER_PX
         }
-        mutableStateOf(artCache.get(key) ?: artCache.get(artKey(trackId,coverFile,fallback,uri?.toString())))
+        mutableStateOf(artCache.get(key) ?: artCache.get(artKey(trackId,coverFile,fallback,uri?.toString(),modified)))
     }
     LaunchedEffect(key, uri, trackId) {
         if (uri != null || !coverFile.isNullOrBlank()) {

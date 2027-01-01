@@ -78,7 +78,7 @@ internal class SystemQueueLookup(
         resolved[id]?.let { return it }
         val t = library[id]?.takeUnless { it.looksLikeDsd() } ?: return null
         val info = t.resolved(corrections[id])
-        return PlaybackQueueItem(id, LibraryRepository.trackUri(id).toString(), info.title,
+        return PlaybackQueueItem(id, LibraryRepository.queueUri(id), info.title,
             info.artist, info.album, t.durationMs.coerceAtLeast(0L)).also { resolved[id] = it }
     }
 

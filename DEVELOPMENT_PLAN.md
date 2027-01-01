@@ -2,6 +2,8 @@
 
 ## 当前交接点
 
+**P16-PERF / [草稿 #12](https://github.com/MrXXXie/chengyin-player/pull/12)** · 按用户优先级复验直入首搜和热搜。独立分支 `perf/p16-performance-invariants`，最终应用源码 `af5822f19cf2d279d0bb497451df360f78c6fe45`，基于下列维护者冻结版。万首直入 6/6 轮首行和热搜达标；首页首行 1/6 轮超线，另有非配对直入热搜 1/3 轮超线。软件音频 20+6+20 通过，非物理验收。[第二次对照与回退](docs/P16_PERFORMANCE_RESULTS.md) · [缺陷覆盖](docs/P16_BUG_PROPERTY_MATRIX.md)。下一步评审 #12、复核首页与大库尾部及真机输出，不更改 #11 的发布状态。
+
 **Preview 16 / 48** · 源码 `f7d3517c3fe56f80642522f0c1492b20d17ae36b` · 分支 `fix/preview16-continuity`。独立 QA 复核冻结源码，性能协作者另开分支按 [P16-PERF](docs/P16_PERFORMANCE.md) 推进。代码进入主线前需评审，公开下载仍以 Releases 为准。
 
 优先恢复编译和回归门禁，再对比 FLAC 定位与供数、恢复撤销和内存。原失败用例必须保留，独立报告返回前不升正式版。 [独立验收交接 · f7d3517](docs/P16_HANDOFF.md)

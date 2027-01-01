@@ -27,10 +27,18 @@ import kotlinx.coroutines.flow.first
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal fun requireBenchmarkSize(rows: Int) {
+    require(rows in setOf(1000, 10000, 30000, 50000, 100000))
+}
+
+// Preserve the original 10/30/50k sequence. The stride must not be zero at 1k.
+internal fun benchmarkSong(rows: Int, edit: Int) =
+    (102 + 374 * edit * (rows / 10000).coerceAtLeast(1)) % rows
+
 /** Disposable emulator only. Never overwrite, migrate by hand, or clear an existing library. */
 internal class LibraryBenchmark(private val runner: Instrumentation, private val report: StringBuilder,
                                 private val rows: Int) {
-    init { require(rows == 10000 || rows == 30000 || rows == 50000) }
+    init { requireBenchmarkSize(rows) }
     private val ctx = runner.targetContext
     private val marker = File(ctx.filesDir, "cy-synthetic-${rows / 1000}k-v1")
     private val albums = rows / 20
@@ -79,6 +87,7 @@ internal class LibraryBenchmark(private val runner: Instrumentation, private val
             .put("java_used_kib", (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / 1024)
             .put("native_used_kib", Debug.getNativeHeapAllocatedSize() / 1024)
             .put("gc_count", Debug.getRuntimeStat("art.gc.gc-count")?.toLongOrNull())
+            .put("allocated", Debug.getRuntimeStat("art.gc.bytes-allocated")?.toLongOrNull())
             .put("gc_ms", Debug.getRuntimeStat("art.gc.gc-time")?.toLongOrNull())
             .put("blocking_gc_ms", Debug.getRuntimeStat("art.gc.blocking-gc-time")?.toLongOrNull())
     }
@@ -110,12 +119,13 @@ internal class LibraryBenchmark(private val runner: Instrumentation, private val
             row()
             stats.put("launch_to_row_us", now() - begin)
             ui.await("$rows library") { it.text?.toString() == "曲库 · $rows" }
+            stats.put("full_us", now() - begin)
             sample("loaded")
             click("搜索")
             val search = JSONArray()
             repeat(25) { j ->
                 // Same 25 inputs at 10k; spread the larger runs across their full ranges.
-                val i = (101 + 374 * j * (rows / 10000)) % rows + 1
+                val i = benchmarkSong(rows, j)
                 val prefix = listOf("", "星河 ", "xinghe ", "xh ")[j % 4]
                 val term = prefix + key(i)
                 val field = ui.await("search") { it.isEditable }
@@ -138,10 +148,12 @@ internal class LibraryBenchmark(private val runner: Instrumentation, private val
             }
             SystemClock.sleep(350)
             check(first != row().text.toString()) { "Scroll did not change the visible row" }
+            val albumsStart = now()
             repeat(30) { i ->
                 click("专辑")
                 ui.await("$albums albums") { it.text?.toString() == "找专辑 · $albums" }
                 ui.await("album") { it.contentDescription?.startsWith("专辑：Series ") == true }
+                if (i == 0) stats.put("albums_us", now() - albumsStart)
                 click("歌曲")
                 row()
                 if ((i + 1) % 5 == 0) sample("cycle${i + 1}")
@@ -151,6 +163,8 @@ internal class LibraryBenchmark(private val runner: Instrumentation, private val
             val sorted = synchronized(frames) { frames.sorted() }
             fun pct(n: Int) = sorted[(sorted.size * n + 99) / 100 - 1]
             stats.put("frames", sorted.size).put("missed_metrics", dropped.get())
+                .put("over_16667us", sorted.count { it > 16_667 })
+                .put("frame_max_us", sorted.last())
                 .put("frame_p95_us", pct(95)).put("frame_p99_us", pct(99))
             val rotation = ui.automation
             try {

@@ -446,14 +446,20 @@ internal fun LibraryScreen(
         }
     }
     val shortConfig = androidx.compose.ui.platform.LocalConfiguration.current
-    val shortIme = search && WindowInsets.ime.getBottom(LocalDensity.current) > 0 &&
-        shortConfig.screenHeightDp <= 420 && shortConfig.screenWidthDp >= 480
+    // Only visibility matters here. Recompose this screen at the edges, not
+    // for every pixel of the IME animation. The layout still owns its insets.
+    val keyboardSearch = if (search) {
+        val imeInsets = WindowInsets.ime
+        val density = LocalDensity.current
+        remember(imeInsets, density) {
+            derivedStateOf { imeInsets.getBottom(density) > 0 }
+        }.value
+    } else false
+    val shortIme = keyboardSearch && shortConfig.screenHeightDp <= 420 && shortConfig.screenWidthDp >= 480
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         // Bound the toolbar independently so landscape, search and selection leave room for songs.
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val controls = rememberScrollState()
-            val density = LocalDensity.current
-            val keyboardSearch = search && WindowInsets.ime.getBottom(density) > 0
             val ime = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
             val shortWindow = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp <= 420
             val inlineActions = keyboardSearch && !choosing && maxWidth >= 480.dp &&
@@ -992,60 +998,59 @@ private class BrowseSnapshot(val data: List<TrackEntity>, val tab:LibraryTab, va
     val albumIndex: Lazy<AlbumIndex>, val flat:Boolean, val recursive:Boolean, val lookup: LibraryLookup,
     val trackSearch: TrackSearch, val pages: RootPages) {
     private var unfiltered = if (group.isEmpty()) pages.get(tab, sort) else null
-    var result by mutableStateOf(unfiltered)
-        private set
+    private var slot by mutableStateOf(mutableStateOf(unfiltered), referentialEqualityPolicy())
+    val result get() = slot.value
     private var requested: String? = null
     private var pending: Job? = null
 
     fun cancel() { pending?.cancel() }
 
-    // Requests and publication are confined to the composition's main dispatcher.
+    // The main thread owns the active slot and the unfiltered page cache.
+    // Only the request's own slot may be written by its worker. Even A→B→A
+    // cannot let a late result replace the last edit, irrespective of timing.
     fun request(scope: CoroutineScope, query: String) {
         if (query == requested) return
         requested = query
         cancel()
-        if (query.isEmpty() && unfiltered != null) {
-            result = unfiltered
-            return
-        }
-        pending = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-            val next = withContext(Dispatchers.Default) { build(query) }
+        val target = mutableStateOf(if (query.isEmpty()) unfiltered else null)
+        slot = target
+        if (target.value != null) return
+        pending = scope.launch(Dispatchers.Default) {
+            val next = build(query)
             ensureActive()
-            if (requested == query) {
-                if (query.isEmpty()) {
+            if (query.isEmpty()) withContext(Dispatchers.Main.immediate) {
+                if (slot === target) {
                     unfiltered = next
                     if (group.isEmpty()) pages.put(tab, sort, next)
                 }
-                result = next
             }
+            target.value = next
         }
     }
 
     private suspend fun build(query: String): BrowseResult {
         val context = kotlin.coroutines.coroutineContext
-        val terms = query.trim().split(Regex("""\s+""")).filter { it.isNotEmpty() }
+        val terms = searchTerms(query.trim())
         val albums = tab == LibraryTab.ALBUMS && group.isEmpty()
         // Search whole albums below, so one matching track never shrinks the card's count or artwork.
         val matches = if (albums) data else trackSearch.filter(terms)
-        val groups = linkedMapOf<String,MutableList<TrackEntity>>()
-        fun put(key:String,t:TrackEntity) { groups.getOrPut(key){mutableListOf()}.add(t) }
-        val songs = mutableListOf<TrackEntity>()
+        val byName = linkedMapOf<String,MutableList<TrackEntity>>()
+        fun put(key:String,t:TrackEntity) { byName.getOrPut(key){mutableListOf()}.add(t) }
+        var lastArtist: String? = null
+        var credits = emptyList<String>()
+        val songs = ArrayList<TrackEntity>(if (tab == LibraryTab.SONGS) matches.size else 0)
         if (tab == LibraryTab.RECENT) {
             val byId = matches.associateBy { it.id }
             songs.addAll(recent.split(',').mapNotNull { byId[it.toLongOrNull()] })
         } else if (tab == LibraryTab.PLAYLISTS) {
             val byId = matches.associateBy { it.id }
             for ((name, ids) in lists) {
-                val members = ids.mapNotNull { byId[it] }
+                val members = ids.mapNotNullTo(ArrayList()) { byId[it] }
                 if (group == name) songs.addAll(members)
                 else if (group.isEmpty() && (query.isBlank() || members.isNotEmpty() || name.contains(query,true)))
-                    groups[name] = members.toMutableList()
+                    byName[name] = members
             }
-        } else if (tab == LibraryTab.SONGS) {
-            // Already filtered and in catalogue order. Copy references in bulk
-            // for the display sort; don't walk the generic folder/group path.
-            songs.addAll(matches)
-        } else for (t in matches) {
+        } else if (tab != LibraryTab.SONGS && !albums) for (t in matches) {
             context.ensureActive()
             when (tab) {
                 LibraryTab.FOLDERS -> {
@@ -1058,13 +1063,27 @@ private class BrowseSnapshot(val data: List<TrackEntity>, val tab:LibraryTab, va
                         !flat && path.startsWith(prefix) -> put(prefix + path.removePrefix(prefix).substringBefore('/'),t)
                     }
                 }
-                LibraryTab.ARTISTS -> if (group.isEmpty()) t.artists().forEach { put(it,t) } else if (group in t.artists()) songs.add(t)
+                LibraryTab.ARTISTS -> {
+                    if (lastArtist != t.artist) {
+                        credits = t.artists()
+                        lastArtist = t.artist
+                    }
+                    if (group.isEmpty()) credits.forEach { put(it,t) } else if (group in credits) songs.add(t)
+                }
                 LibraryTab.ALBUMS -> {
                     val key = albumIndex.value.keyOf(t.id) ?: AlbumKey.UNKNOWN
-                    if (group.isEmpty()) put(key.encode(),t) else if (group == key.encode()) songs.add(t)
+                    if (group == key.encode()) songs.add(t)
                 }
             }
         }
+        // The album root always uses the complete post-correction snapshot.
+        // Reuse its first-appearance order and immutable members; never regroup
+        // filtered hits, or encode and immediately decode a key for every track.
+        val albumKeys = if (albums) albumIndex.value.keys.associateBy {
+            context.ensureActive()
+            it.encode()
+        } else emptyMap()
+        val groups = if (albums) albumKeys.mapValues { albumIndex.value.members(it.value) } else byName
         val ordering = LibraryOrdering(sort)
         val songIndex = linkedMapOf<String, Int>()
         when {
@@ -1086,11 +1105,12 @@ private class BrowseSnapshot(val data: List<TrackEntity>, val tab:LibraryTab, va
                     if (comparisons++ % 32 == 0) context.ensureActive()
                     ordering.songs.compare(left, right)
                 }
-                if (songs.isNotEmpty() && lookup.field(songs.first(), sort.field) != null) {
+                val source = if (tab == LibraryTab.SONGS) matches else songs
+                if (source.isNotEmpty() && lookup.field(source.first(), sort.field) != null) {
                     // Classify once, not twice per comparison and again for the rail.
                     // Sorting each bucket preserves the old primary key and id tie-break.
                     val buckets = mutableMapOf<String, MutableList<TrackEntity>>()
-                    for ((i, t) in songs.withIndex()) {
+                    for ((i, t) in source.withIndex()) {
                         if (i % 32 == 0) context.ensureActive()
                         val section = lookup.section(checkNotNull(lookup.field(t, sort.field)))
                         buckets.getOrPut(section) { mutableListOf() }.add(t)
@@ -1102,7 +1122,10 @@ private class BrowseSnapshot(val data: List<TrackEntity>, val tab:LibraryTab, va
                         if (groups.isEmpty()) songIndex[letter] = songs.size
                         songs.addAll(rows)
                     }
-                } else songs.sortWith(comparator)
+                } else {
+                    if (source !== songs) songs.addAll(source)
+                    songs.sortWith(comparator)
+                }
                 context.ensureActive()
             }
         }
@@ -1110,8 +1133,7 @@ private class BrowseSnapshot(val data: List<TrackEntity>, val tab:LibraryTab, va
             LibraryTab.FOLDERS -> name.substringAfterLast('/')
             LibraryTab.ALBUMS -> {
                 val members = groups[name].orEmpty()
-                val key = AlbumKey.decode(name)
-                if (key != null) AlbumGrouping.albumTitle(key, members) else AlbumGrouping.albumTitle(members)
+                AlbumGrouping.albumTitle(albumKeys.getValue(name), members)
             }
             else -> name
         }
@@ -1119,7 +1141,7 @@ private class BrowseSnapshot(val data: List<TrackEntity>, val tab:LibraryTab, va
         val indexed = tab == LibraryTab.ARTISTS || tab == LibraryTab.FOLDERS || albums
         val filtered = if (!albums || terms.isEmpty()) groups.toList() else groups.toList().filter { (id, members) ->
             context.ensureActive()
-            val artist = AlbumGrouping.artistLabel(members, AlbumKey.decode(id) ?: AlbumKey.UNKNOWN)
+            val artist = AlbumGrouping.artistLabel(members, albumKeys.getValue(id))
             terms.all { term ->
                 lookup.matches(names.getValue(id), term) || lookup.matches(artist, term) ||
                     members.any { t ->

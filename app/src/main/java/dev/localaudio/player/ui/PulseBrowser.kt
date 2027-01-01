@@ -43,7 +43,6 @@ private class Directory(val path: String, val count: Int) {
 private data class Hits(val songs: List<TrackEntity>, val albums: List<TrackEntity>, val artists: List<ArtistCount>,
     val folders: List<Directory>, val complete: Boolean = true)
 private class Categories(val albums: AlbumIndex, val artists: List<ArtistCount>, val folders: List<Directory>)
-private val separators = Regex("""\s+""")
 
 private suspend fun directories(tracks: List<TrackEntity>): List<Directory> {
     val ctx = currentCoroutineContext()
@@ -92,7 +91,7 @@ private suspend fun findHits(
     categories: Deferred<Categories>, publishSongs: (Hits) -> Unit
 ): Hits {
     val needle = input.trim()
-    val terms = if (needle.isEmpty()) emptyList() else needle.split(separators).filter { it.isNotEmpty() }
+    val terms = searchTerms(needle)
     val ctx = currentCoroutineContext()
     val songs=ArrayList<TrackEntity>()
     val exact=ArrayList<TrackEntity>()
