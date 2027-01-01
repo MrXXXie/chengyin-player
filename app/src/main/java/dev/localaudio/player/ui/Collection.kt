@@ -446,14 +446,20 @@ internal fun LibraryScreen(
         }
     }
     val shortConfig = androidx.compose.ui.platform.LocalConfiguration.current
-    val shortIme = search && WindowInsets.ime.getBottom(LocalDensity.current) > 0 &&
-        shortConfig.screenHeightDp <= 420 && shortConfig.screenWidthDp >= 480
+    // Only visibility matters here. Recompose this screen at the edges, not
+    // for every pixel of the IME animation. The layout still owns its insets.
+    val keyboardSearch = if (search) {
+        val imeInsets = WindowInsets.ime
+        val density = LocalDensity.current
+        remember(imeInsets, density) {
+            derivedStateOf { imeInsets.getBottom(density) > 0 }
+        }.value
+    } else false
+    val shortIme = keyboardSearch && shortConfig.screenHeightDp <= 420 && shortConfig.screenWidthDp >= 480
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         // Bound the toolbar independently so landscape, search and selection leave room for songs.
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val controls = rememberScrollState()
-            val density = LocalDensity.current
-            val keyboardSearch = search && WindowInsets.ime.getBottom(density) > 0
             val ime = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
             val shortWindow = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp <= 420
             val inlineActions = keyboardSearch && !choosing && maxWidth >= 480.dp &&
